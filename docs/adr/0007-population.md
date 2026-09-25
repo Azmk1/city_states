@@ -1,7 +1,16 @@
 # ADR-0007: Population is a settlement field, grown once a simulated day by a subsystem
 
-- **Status:** accepted
+- **Status:** accepted; the *rule* below superseded by [ADR-0009](0009-subsistence-capacity.md)
 - **Date:** 2026-09-24
+
+> **Superseded in part.** The population rule documented here — unconditional `+1` per day — is no
+> longer what the code does. Population now moves towards each settlement's subsistence capacity and
+> stops there; see [ADR-0009](0009-subsistence-capacity.md) for the current rule and the field that
+> drives it. Everything else in this record still holds: the daily cadence, absolute day boundary,
+> package-private ownership, snapshot immutability, per-tick cost of zero, and the decision to
+> record no history facts for ordinary population changes. The code examples below describing
+> `growPopulationByOnePerDay()` are historical; the current method is
+> `applyDailyPopulationStep()`.
 
 ## Context
 

@@ -49,9 +49,9 @@ class SimulationDataMigrationsTest {
     }
 
     /**
-     * The newest chain link: a v3 world becomes a v4 world with everything it already had. The step
-     * stamps the version and nothing else — the population baseline is applied while the document is
-     * decoded, not manufactured here, and no history is back-filled.
+     * A v3 world becomes a v5 world with everything it already had. The 3→4 and 4→5 steps stamp the
+     * version and nothing else — the population and capacity baselines are applied while the
+     * document is decoded, not manufactured here, and no history is back-filled.
      */
     @Test
     void migratesVersionThreeStampingTheVersionAndAddingNothing() {
@@ -61,9 +61,29 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionThree);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(4, migrated.dataVersion());
+        assertEquals(5, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
+        assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
+    }
+
+    /**
+     * The newest chain link: a v4 world becomes a v5 world with its population intact. The step
+     * stamps the version and nothing else — the capacity baseline is applied while the document is
+     * decoded, not manufactured here, and no history is back-filled.
+     */
+    @Test
+    void migratesVersionFourStampingTheVersionAndAddingNothing() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        SimulationData versionFour = new SimulationData(4, 4800L, settlements, List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionFour);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(5, migrated.dataVersion());
+        assertEquals(4800L, migrated.tick());
+        assertEquals(settlements, migrated.settlements());
+        assertEquals(137L, migrated.settlements().get(0).population());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
     }
 
@@ -158,5 +178,11 @@ class SimulationDataMigrationsTest {
     private static Settlement settlement(long id, String name, long foundedAt) {
         SimulationTime at = SimulationTime.of(foundedAt);
         return new Settlement(SettlementId.of(id), name, at, WorldPosition.overworld(0, 0));
+    }
+
+    private static Settlement settlementWithPopulation(long id, String name, long foundedAt, long population) {
+        SimulationTime at = SimulationTime.of(foundedAt);
+        return new Settlement(SettlementId.of(id), name, at, WorldPosition.overworld(0, 0), population,
+                Settlement.INITIAL_CAPACITY);
     }
 }

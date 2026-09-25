@@ -99,7 +99,7 @@ class SettlementTest {
     @Test
     void populationIsPartOfTheValue() {
         Settlement founded = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION);
-        Settlement grown = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 137L);
+        Settlement grown = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 137L, 200L);
 
         assertEquals(Settlement.INITIAL_POPULATION, founded.population());
         assertEquals(137L, grown.population());
@@ -108,10 +108,46 @@ class SettlementTest {
 
     @Test
     void acceptsAZeroPopulationButNeverANegativeOne() {
-        assertEquals(0L, new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 0L).population());
+        assertEquals(0L, new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 0L, 10L).population());
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                () -> new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, -1L));
+                () -> new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, -1L, 10L));
         assertTrue(thrown.getMessage().contains("must not be negative"));
+    }
+
+    /**
+     * The founding defaults are chosen so the world is observably alive: a settlement starts below
+     * its own capacity, so autonomous growth has somewhere to go. A default that started at
+     * capacity would be a settlement that never changes, which would look like a working subsystem
+     * while proving nothing.
+     */
+    @Test
+    void aNewSettlementStartsBelowItsCapacity() {
+        Settlement founded = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION);
+
+        assertEquals(Settlement.INITIAL_POPULATION, founded.population());
+        assertEquals(Settlement.INITIAL_CAPACITY, founded.subsistenceCapacity());
+        assertEquals(founded.subsistenceCapacity(), founded.capacity());
+        assertTrue(founded.population() < founded.subsistenceCapacity(),
+                "the founding population must leave room for growth");
+    }
+
+    @Test
+    void capacityIsStateAndSoIsPartOfEquality() {
+        Settlement roomy = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 100L, 200L);
+        Settlement cramped = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 100L, 150L);
+
+        assertEquals(200L, roomy.capacity());
+        assertEquals(150L, cramped.capacity());
+        assertNotEquals(roomy, cramped, "two settlements with different capacity are different states");
+    }
+
+    @Test
+    void acceptsAZeroCapacityButNeverANegativeOne() {
+        assertEquals(0L, new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 0L, 0L).capacity());
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 0L, -1L));
+        assertTrue(thrown.getMessage().contains("subsistence capacity must not be negative"));
     }
 }

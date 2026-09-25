@@ -87,6 +87,7 @@ class SimulationDataCodecTest {
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_NAME));
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_FOUNDED_AT));
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_POPULATION));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY));
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_DIMENSION));
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_X));
             assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_Z));
@@ -204,18 +205,20 @@ class SimulationDataCodecTest {
     }
 
     /**
-     * The upgrade path for the build that shipped history: a version 3 document has no population
-     * field anywhere, and every settlement it does have — and every settlement its founding facts
-     * carry — takes the founding baseline. The baseline is written back on the next save, and no
-     * time is credited for however long the world has been running.
+     * The upgrade path for the build that shipped history: a version 3 document has neither a
+     * population nor a subsistence capacity field anywhere, and every settlement it does have — and
+     * every settlement its founding facts carry — takes the founding baselines. The baselines are
+     * written back on the next save, and no time is credited for however long the world has been
+     * running.
      */
     @Test
-    void decodesAVersionThreeDocumentWithoutPopulationUsingTheFoundingBaseline() {
+    void decodesAVersionThreeDocumentWithoutPopulationOrCapacityUsingTheFoundingBaselines() {
         CompoundTag writtenByVersionThree = encode(dataWithHistory());
         writtenByVersionThree.putInt(PersistedFields.DATA_VERSION, 3);
-        stripPopulation(writtenByVersionThree.getList(PersistedFields.SETTLEMENTS).orElseThrow());
+        stripDemographicFields(writtenByVersionThree.getList(PersistedFields.SETTLEMENTS).orElseThrow());
         for (Tag fact : writtenByVersionThree.getList(PersistedFields.HISTORY).orElseThrow()) {
-            stripPopulation(((CompoundTag) fact).getCompound(PersistedFields.HISTORY_SETTLEMENT).orElseThrow());
+            stripDemographicFields(
+                    ((CompoundTag) fact).getCompound(PersistedFields.HISTORY_SETTLEMENT).orElseThrow());
         }
 
         SimulationData decoded = SimulationDataCodec.CODEC
@@ -225,10 +228,12 @@ class SimulationDataCodecTest {
         assertEquals(3, decoded.dataVersion());
         for (Settlement settlement : decoded.settlements()) {
             assertEquals(Settlement.INITIAL_POPULATION, settlement.population());
+            assertEquals(Settlement.INITIAL_CAPACITY, settlement.subsistenceCapacity());
         }
         for (HistoricalFact fact : decoded.history()) {
-            assertEquals(Settlement.INITIAL_POPULATION,
-                    ((SettlementFounded) fact).settlement().population());
+            Settlement founded = ((SettlementFounded) fact).settlement();
+            assertEquals(Settlement.INITIAL_POPULATION, founded.population());
+            assertEquals(Settlement.INITIAL_CAPACITY, founded.subsistenceCapacity());
         }
 
         SimulationData migrated = SimulationDataMigrations.migrate(decoded);
@@ -238,7 +243,90 @@ class SimulationDataCodecTest {
         assertEquals(2, migrated.history().size());
         for (Settlement settlement : migrated.settlements()) {
             assertEquals(Settlement.INITIAL_POPULATION, settlement.population());
+            assertEquals(Settlement.INITIAL_CAPACITY, settlement.subsistenceCapacity());
         }
+    }
+
+    /**
+     * The upgrade path for the build that shipped population but not subsistence capacity: a version
+     * 4 document has a population on every settlement and no capacity, and the capacity takes the
+     * founding baseline rather than being rejected or invented per settlement. The saved population
+     * is kept exactly, so a world at its old equilibrium resumes where it was.
+     */
+    @Test
+    void decodesAVersionFourDocumentWithoutCapacityUsingTheFoundingBaseline() {
+        CompoundTag writtenByVersionFour = encode(dataWithTwoSettlements());
+        writtenByVersionFour.putInt(PersistedFields.DATA_VERSION, 4);
+        stripCapacity(writtenByVersionFour.getList(PersistedFields.SETTLEMENTS).orElseThrow());
+        for (Tag settlement : writtenByVersionFour.getList(PersistedFields.SETTLEMENTS).orElseThrow()) {
+            ((CompoundTag) settlement).putLong(PersistedFields.SETTLEMENT_POPULATION, 137L);
+        }
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionFour)
+                .getOrThrow();
+
+        assertEquals(4, decoded.dataVersion());
+        for (Settlement settlement : decoded.settlements()) {
+            assertEquals(137L, settlement.population());
+            assertEquals(Settlement.INITIAL_CAPACITY, settlement.subsistenceCapacity());
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertTrue(migrated.isCurrent());
+        assertEquals(2, migrated.settlements().size());
+        for (Settlement settlement : migrated.settlements()) {
+            assertEquals(137L, settlement.population());
+            assertEquals(Settlement.INITIAL_CAPACITY, settlement.subsistenceCapacity());
+        }
+    }
+
+    /** A v4 file is rewritten as v5 with the capacity actually present, not merely defaulted. */
+    @Test
+    void reSavingAVersionFourDocumentWritesTheFoundingCapacityExplicitly() {
+        CompoundTag writtenByVersionFour = encode(dataWithTwoSettlements());
+        writtenByVersionFour.putInt(PersistedFields.DATA_VERSION, 4);
+        stripCapacity(writtenByVersionFour.getList(PersistedFields.SETTLEMENTS).orElseThrow());
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionFour)
+                .getOrThrow();
+        CompoundTag reSaved = encode(SimulationDataMigrations.migrate(decoded));
+
+        assertEquals(SimulationData.CURRENT_VERSION, reSaved.getInt(PersistedFields.DATA_VERSION).orElseThrow());
+        for (Tag settlement : reSaved.getList(PersistedFields.SETTLEMENTS).orElseThrow()) {
+            CompoundTag asCompound = (CompoundTag) settlement;
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY),
+                    "the baseline must be written explicitly so the next build does not have to guess");
+            assertEquals(Settlement.INITIAL_CAPACITY,
+                    asCompound.getLong(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY).orElseThrow());
+        }
+    }
+
+    /**
+     * A negative capacity is a corrupt file, not a settlement that needs clamping. Repairing it
+     * would silently invent a number of people the file never claimed the settlement could feed.
+     */
+    @Test
+    void rejectsANegativeCapacityInsteadOfClampingIt() {
+        CompoundTag corrupted = encode(dataWithTwoSettlements());
+        ((CompoundTag) corrupted.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(0))
+                .putLong(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY, -1L);
+
+        assertThrows(RuntimeException.class, () -> SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, corrupted));
+    }
+
+    /** Zero capacity is a legal, meaningful value: a settlement whose conditions support nobody. */
+    @Test
+    void acceptsAZeroCapacityAsWritten() {
+        CompoundTag tagged = encode(dataWithTwoSettlements());
+        ((CompoundTag) tagged.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(0))
+                .putLong(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY, 0L);
+
+        SimulationData decoded = decode(tagged);
+
+        assertEquals(0L, decoded.settlements().get(0).subsistenceCapacity());
     }
 
     /**
@@ -268,14 +356,21 @@ class SimulationDataCodecTest {
         assertEquals(first, second);
     }
 
-    private static void stripPopulation(ListTag settlements) {
+    private static void stripDemographicFields(ListTag settlements) {
         for (Tag settlement : settlements) {
-            stripPopulation((CompoundTag) settlement);
+            stripDemographicFields((CompoundTag) settlement);
         }
     }
 
-    private static void stripPopulation(CompoundTag settlement) {
+    private static void stripDemographicFields(CompoundTag settlement) {
         settlement.remove(PersistedFields.SETTLEMENT_POPULATION);
+        settlement.remove(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY);
+    }
+
+    private static void stripCapacity(ListTag settlements) {
+        for (Tag settlement : settlements) {
+            ((CompoundTag) settlement).remove(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY);
+        }
     }
 
     /** Built by simulation and advanced a simulated year, with no hand-written state. */

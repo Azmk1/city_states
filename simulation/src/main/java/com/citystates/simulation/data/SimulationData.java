@@ -40,9 +40,10 @@ public record SimulationData(int dataVersion, long tick, List<Settlement> settle
      *   <li><b>2</b> — adds the settlement list.
      *   <li><b>3</b> — adds a dimension to settlement locations, and adds history.
      *   <li><b>4</b> — adds settlement population.
+     *   <li><b>5</b> — adds settlement subsistence capacity.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 4;
+    public static final int CURRENT_VERSION = 5;
 
     public SimulationData {
         if (tick < 0L) {

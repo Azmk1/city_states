@@ -30,9 +30,10 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
- *       location and no history, and schema 3 files have no population; all of them must still
- *       decode. The default a missing field takes is its historical meaning — see the comments on
- *       each field — and files written now always carry them.
+ *       location and no history, schema 3 files have no population, and schema 4 files have no
+ *       subsistence capacity; all of them must still decode. The default a missing field takes is
+ *       its historical meaning — see the comments on each field — and files written now always
+ *       carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
  *       exception escape is intentional: the caller treats an undecodable file as unreadable and
  *       leaves it alone, rather than silently repairing somebody's world into something plausible.
@@ -69,6 +70,19 @@ final class SimulationDataCodec {
             .xmap(optionalPopulation -> optionalPopulation.orElse(Settlement.INITIAL_POPULATION),
                     population -> Optional.of(population));
 
+    /**
+     * A settlement's subsistence capacity, always written and tolerated as absent.
+     *
+     * <p>Absent means "the build that wrote this file had no capacity", which has only one sensible
+     * reading: the settlement takes the founding capacity, exactly as an absent population takes the
+     * founding population. That is a stated modelling decision, not a fact recovered from the file —
+     * see {@code docs/adr/0009-subsistence-capacity.md}.
+     */
+    private static final MapCodec<Long> CAPACITY_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.SETTLEMENT_SUBSISTENCE_CAPACITY)
+            .xmap(optionalCapacity -> optionalCapacity.orElse(Settlement.INITIAL_CAPACITY),
+                    capacity -> Optional.of(capacity));
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
@@ -76,14 +90,15 @@ final class SimulationDataCodec {
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_FOUNDED_AT)
                             .forGetter(settlement -> settlement.foundedAt().tick()),
                     POPULATION_CODEC.forGetter(Settlement::population),
+                    CAPACITY_CODEC.forGetter(Settlement::subsistenceCapacity),
                     DIMENSION_CODEC.forGetter(settlement -> settlement.location().dimension()),
                     Codec.INT.fieldOf(PersistedFields.SETTLEMENT_X)
                             .forGetter(settlement -> settlement.location().x()),
                     Codec.INT.fieldOf(PersistedFields.SETTLEMENT_Z)
                             .forGetter(settlement -> settlement.location().z()))
-            .apply(instance, (id, name, foundedAt, population, dimension, x, z) -> new Settlement(
+            .apply(instance, (id, name, foundedAt, population, capacity, dimension, x, z) -> new Settlement(
                     SettlementId.of(id), name, SimulationTime.of(foundedAt),
-                    new WorldPosition(dimension, x, z), population)));
+                    new WorldPosition(dimension, x, z), population, capacity)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

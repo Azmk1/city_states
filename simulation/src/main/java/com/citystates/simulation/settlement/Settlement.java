@@ -5,26 +5,28 @@ import com.citystates.simulation.WorldPosition;
 import java.util.Objects;
 
 /**
- * A settlement, at the smallest size that is still honest.
+ * A persistent settlement identity and the state that belongs to it.
  *
- * <p>It has identity, a name, when it was founded, where it is, and its current population. Nothing
- * else: resources, buildings, jobs, territory, politics and history all belong to future work, and
- * inventing their shape now would mean guessing at systems that have not been thought about yet.
- * This type is immutable and self-validating; population changes replace a settlement through the
- * simulation rather than mutating this value.
+ * <p>Subsistence capacity is an abstract limit on how many people the settlement's current conditions
+ * can sustainably support. It is deliberately not a food inventory or an economic model. Population
+ * moves one person towards it once per simulated day, which is the smallest causal relationship the
+ * simulation can carry. See {@code docs/adr/0009-subsistence-capacity.md}.
  *
  * <p>A settlement does not tick. It is state that other systems read and update at their own coarse
  * cadence; nothing iterates settlements per Minecraft tick merely because they exist. See
- * {@code docs/adr/0004-settlements.md} and {@code docs/adr/0007-population.md}.
+ * {@code docs/adr/0004-settlements.md}, {@code docs/adr/0007-population.md} and
+ * {@code docs/adr/0009-subsistence-capacity.md}.
  *
  * @param id stable identity, allocated by {@link Settlements}
  * @param name display name; stripped on construction
  * @param foundedAt the simulation time the settlement came into existence
  * @param location the settlement's anchor position in the world
  * @param population current population; always non-negative
+ * @param subsistenceCapacity how many people the settlement's conditions currently sustain; never negative
  */
 public record Settlement(
-        SettlementId id, String name, SimulationTime foundedAt, WorldPosition location, long population) {
+        SettlementId id, String name, SimulationTime foundedAt, WorldPosition location, long population,
+        long subsistenceCapacity) {
 
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
@@ -33,11 +35,20 @@ public record Settlement(
     public static final long INITIAL_POPULATION = 100L;
 
     /**
-     * Compatibility/convenience constructor for a newly founded settlement. Persisted settlements
-     * are decoded with the canonical constructor so their saved population is retained.
+     * Capacity assigned to a new settlement and to a legacy save with no capacity field.
+     *
+     * <p>The founding default is greater than {@link #INITIAL_POPULATION} so a new settlement has
+     * room for autonomous growth to be observed.
+     */
+    public static final long INITIAL_CAPACITY = 200L;
+
+    /**
+     * Convenience constructor for a newly founded settlement: the founding population and the
+     * founding capacity. Persisted settlements are decoded with the canonical constructor so their
+     * saved numbers are retained.
      */
     public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location) {
-        this(id, name, foundedAt, location, INITIAL_POPULATION);
+        this(id, name, foundedAt, location, INITIAL_POPULATION, INITIAL_CAPACITY);
     }
 
     public Settlement {
@@ -48,16 +59,27 @@ public record Settlement(
         if (population < 0L) {
             throw new IllegalArgumentException("population must not be negative but was " + population);
         }
+        if (subsistenceCapacity < 0L) {
+            throw new IllegalArgumentException(
+                    "subsistence capacity must not be negative but was " + subsistenceCapacity);
+        }
     }
 
     /**
-     * An internal immutable replacement used only by the settlement population simulation. There
-     * is deliberately no public setter or general-purpose population mutation API.
+     * The internal immutable replacement used only by the settlement population simulation. There
+     * is deliberately no public setter and no general-purpose mutation API, and in particular no
+     * way to change subsistence capacity: nothing in the simulation can change it yet, and an
+     * operation that could would be one nobody had earned.
      */
     Settlement withPopulation(long newPopulation) {
         return newPopulation == population
                 ? this
-                : new Settlement(id, name, foundedAt, location, newPopulation);
+                : new Settlement(id, name, foundedAt, location, newPopulation, subsistenceCapacity);
+    }
+
+    /** What this settlement's conditions can sustain today. Never negative. */
+    public long capacity() {
+        return subsistenceCapacity;
     }
 
     /**

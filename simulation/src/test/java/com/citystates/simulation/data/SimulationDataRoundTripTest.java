@@ -14,6 +14,7 @@ import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -113,11 +114,13 @@ class SimulationDataRoundTripTest {
     }
 
     /**
-     * Population is accumulated state, so the projection has to carry it: save, reload, and the
-     * settlement is the settlement that was saved, several simulated days on.
+     * Population and capacity are accumulated state, so the projection has to carry both: save,
+     * reload, and the settlement is the settlement that was saved, mid-growth, several simulated
+     * days on. The days chosen here stay below the capacity, so a regression that drops capacity
+     * from the projection shows up as a different population, not just a different value.
      */
     @Test
-    void populationSurvivesSavingAndReloadingUnchanged() {
+    void populationAndCapacitySurviveSavingAndReloadingUnchanged() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
@@ -125,9 +128,7 @@ class SimulationDataRoundTripTest {
                 List.of(new PopulationSubsystem()));
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        for (int day = 0; day < 137; day++) {
-            advanceDays(simulation, 1L);
-        }
+        advanceDays(simulation, 37L);
 
         SimulationData saved = new SimulationData(
                 SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
@@ -136,11 +137,41 @@ class SimulationDataRoundTripTest {
         Settlements reloaded = Settlements.restore(loaded.settlements());
 
         assertEquals(settlements.all(), reloaded.all());
-        assertEquals(Settlement.INITIAL_POPULATION + 137L, reloaded.all().get(0).population());
-        // The founding fact still holds the population the settlement was founded with: a growing
-        // settlement must not rewrite its own history.
+        assertEquals(137L, reloaded.all().get(0).population());
+        assertEquals(Settlement.INITIAL_CAPACITY, reloaded.all().get(0).subsistenceCapacity());
+        // The founding fact still holds the population and capacity the settlement was founded with:
+        // a growing settlement must not rewrite its own history.
         SettlementFounded foundingFact = (SettlementFounded) history.all().get(0);
         assertEquals(Settlement.INITIAL_POPULATION, foundingFact.settlement().population());
+        assertEquals(Settlement.INITIAL_CAPACITY, foundingFact.settlement().subsistenceCapacity());
+    }
+
+    /**
+     * A world that reached equilibrium and saved there reloads at equilibrium, and a resumed world
+     * stays there instead of resuming its old growth: the daily step is a function of the saved
+     * population and capacity, not of a counter the projection forgot.
+     */
+    @Test
+    void anEquilibriumWorldReloadsAndStaysAtItsCapacity() {
+        Settlements settlements = Settlements.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
+                List.of(new PopulationSubsystem()));
+        simulation.restoreTick(0L);
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        advanceDays(simulation, 365L);
+        assertEquals(Settlement.INITIAL_CAPACITY, settlements.all().get(0).population());
+
+        SimulationData loaded = SimulationDataMigrations.migrate(new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all()));
+        WorldSimulation resumed = new WorldSimulation(
+                new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
+                        Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
+                List.of(new PopulationSubsystem()));
+        advanceDays(resumed, 30L);
+
+        assertEquals(Settlement.INITIAL_CAPACITY, resumed.settlements().all().get(0).population());
     }
 
     /**
@@ -211,12 +242,13 @@ class SimulationDataRoundTripTest {
 
     /**
      * The compatibility guarantee for the build that shipped history: a v3 world keeps its
-     * settlements, keeps its history, and takes the founding population baseline, which is the only
-     * reading a document with no population field can have. No fact is invented and no time is
-     * credited: the settlement is a day old, not a day old and counting.
+     * settlements, keeps its history, and takes the founding population and capacity baselines,
+     * which are the only readings a document with no population and no capacity field can have. No
+     * fact is invented and no time is credited: the settlement is a day old, not a day old and
+     * counting.
      */
     @Test
-    void aVersionThreeWorldKeepsItsSettlementsAndTakesTheFoundingPopulation() {
+    void aVersionThreeWorldKeepsItsSettlementsAndTakesTheFoundingBaselines() {
         Settlements fromOlderBuild = Settlements.empty();
         fromOlderBuild.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         SettlementFounded fact = new SettlementFounded(SimulationTime.of(1200L), fromOlderBuild.all().get(0));
@@ -224,13 +256,34 @@ class SimulationDataRoundTripTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionThree);
 
-        assertEquals(4, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(1, migrated.settlements().size());
         assertEquals(Settlement.INITIAL_POPULATION, migrated.settlements().get(0).population());
+        assertEquals(Settlement.INITIAL_CAPACITY, migrated.settlements().get(0).subsistenceCapacity());
         assertEquals(1, migrated.history().size());
         assertEquals(Settlement.INITIAL_POPULATION,
                 ((SettlementFounded) migrated.history().get(0)).settlement().population());
+    }
+
+    /**
+     * The compatibility guarantee for the build that shipped population but not subsistence
+     * capacity: a v4 world keeps its population exactly, takes the founding capacity baseline, and
+     * is still able to move the next day rather than being frozen at a value it never modelled.
+     */
+    @Test
+    void aVersionFourWorldKeepsItsPopulationAndTakesTheFoundingCapacity() {
+        Settlement fromOlderBuild = new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(1200L),
+                WorldPosition.overworld(64, -32), 137L, Settlement.INITIAL_CAPACITY);
+        SimulationData versionFour = new SimulationData(4, 4800L, List.of(fromOlderBuild), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionFour);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(1, migrated.settlements().size());
+        assertEquals(137L, migrated.settlements().get(0).population());
+        assertEquals(Settlement.INITIAL_CAPACITY, migrated.settlements().get(0).subsistenceCapacity());
+        assertTrue(migrated.history().isEmpty(), "migration must not invent historical facts");
     }
 
     @Test

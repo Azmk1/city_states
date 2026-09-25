@@ -204,13 +204,13 @@ class SettlementsTest {
      */
     @Test
     void aReloadedWorldResumesFromItsSavedPopulation() {
-        Settlement founded = new Settlement(SettlementId.of(1L), "Aquileia", FOUNDED_AT, LOCATION, 500L);
+        Settlement founded = new Settlement(SettlementId.of(1L), "Aquileia", FOUNDED_AT, LOCATION, 150L, 500L);
 
         Settlements restored = Settlements.restore(List.of(founded));
-        restored.growPopulationByOnePerDay();
-        restored.growPopulationByOnePerDay();
+        restored.applyDailyPopulationStep();
+        restored.applyDailyPopulationStep();
 
-        assertEquals(502L, restored.find(SettlementId.of(1L)).orElseThrow().population());
+        assertEquals(152L, restored.find(SettlementId.of(1L)).orElseThrow().population());
     }
 
     /** The daily step moves every settlement and leaves creation order intact. */
@@ -218,7 +218,7 @@ class SettlementsTest {
     void theDailyStepMovesEverySettlementAndPreservesOrder() {
         Settlements settlements = world();
 
-        settlements.growPopulationByOnePerDay();
+        settlements.applyDailyPopulationStep();
 
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
                 settlements.all().stream().map(Settlement::name).toList());

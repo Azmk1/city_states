@@ -3,8 +3,9 @@
 How simulation state is stored, when it is written, and what to do when its shape changes.
 
 Decisions behind this document: [adr/0003-persistence.md](adr/0003-persistence.md), with schema
-shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md)
-and [adr/0006-world-history.md](adr/0006-world-history.md).
+shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
+[adr/0006-world-history.md](adr/0006-world-history.md), [adr/0007-population.md](adr/0007-population.md)
+and [adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md).
 
 ## What is on disk
 
@@ -18,13 +19,14 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `4`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `5`. |
 | `tick` | long | The simulation clock. |
 | `settlements` | list of compound | Every settlement in the world. |
 | `settlements[].id` | long | Stable identity, `>= 1`. |
 | `settlements[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
 | `settlements[].founded_at` | long | Simulation tick the settlement was founded at. |
 | `settlements[].population` | long | Current population, `>= 0`. Absent before schema 4, where it means the founding baseline (100). |
+| `settlements[].subsistence_capacity` | long | How many people the settlement's conditions sustain, `>= 0`. Absent before schema 5, where it means the founding baseline (200). |
 | `settlements[].dimension` | string | Namespaced dimension id, e.g. `minecraft:overworld`. Absent before schema 3, where it means the overworld. |
 | `settlements[].x`, `settlements[].z` | int | Anchor block coordinates. |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
@@ -58,7 +60,8 @@ contractual; the layout of anything else may change.
 | 1 | clock only | the bootstrap build |
 | 2 | clock + settlements (locations read as overworld) | the settlements build |
 | 3 | + `dimension` on each location, + `history` | the history build |
-| 4 | + `population` on each settlement | this build |
+| 4 | + `population` on each settlement | the population build |
+| 5 | + `subsistence_capacity` on each settlement | this build |
 
 ## When it is written
 
@@ -80,8 +83,9 @@ most a hard crash can lose is a few minutes of simulation.
 1. The server reads `simulation.dat` (creating a fresh state if the world is new).
 2. The codec decodes it. A missing `settlements` list or `history` decodes as empty — that is how v1
    and v2 files load — a missing `dimension` decodes as the overworld, which is what a location
-   written before schema 3 could only have meant, and a missing `population` decodes as the founding
-   baseline, which is the only population a pre-schema-4 world can be said to have.
+   written before schema 3 could only have meant, a missing `population` decodes as the founding
+   baseline, which is the only population a pre-schema-4 world can be said to have, and a missing
+   `subsistence_capacity` decodes as the founding capacity, for the same reason.
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
 4. `Settlements.restore(...)` rebuilds the settlement set, rejecting duplicate identity.
@@ -102,6 +106,7 @@ most a hard crash can lose is a few minutes of simulation.
 | `data_version` missing or `< 1` | Same as above: treated as unreadable, not as "version 1". |
 | Payload fails to decode or validate (bad name, off-world coordinate, negative tick, malformed dimension id) | Same as above. |
 | A negative population | Same as above. A settlement cannot have negative people, so the file is treated as corrupt rather than clamped to a plausible number. |
+| A negative `subsistence_capacity` | Same as above. The same argument as population: a capacity the player never wrote is not a value to repair, it is a file we do not understand. |
 | Duplicate settlement ids | Same as above. Two settlements sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
 | A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
 | A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
@@ -135,18 +140,20 @@ version — and the migration is the point: the chain now has a real, exercised 
 migration that has to transform data. **A step always produces the literal version it owns**, never
 `CURRENT_VERSION`, so that a later version 3 does not retroactively change what v1 upgrades to.
 
-Version 2 → 3 (dimension-aware locations and history) and version 3 → 4 (population) are the same
-shape for the same reason, plus the standing rule below.**A step stamps the version and carries the payload forward; it never manufactures data.** Absent
+Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population) and version 4 → 5
+(subsistence capacity) are the same shape for the same reason, plus the standing rule below.
+**A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
-settlements, no dimension meant the overworld, no history meant nothing recorded, no population
-meant the founding baseline — so by the time a step runs the payload already has the current shape.
-The consequence worth stating plainly: a v2 world with settlements and no history migrates to a v3
-world with settlements and **no history**, even though every founding time is known and a fact could
-be reconstructed from it. History means "this was recorded", not "this can be deduced". A step must
-also never drop a field it did not create, even if the old schema looks like it could not have
+settlements, no dimension meant the overworld, no history meant nothing recorded, no population or
+capacity meant the founding baseline — so by the time a step runs the payload already has the current
+shape. The consequence worth stating plainly: a v2 world with settlements and no history migrates to
+a v3 world with settlements and **no history**, even though every founding time is known and a fact
+could be reconstructed from it. History means "this was recorded", not "this can be deduced". A step
+must also never drop a field it did not create, even if the old schema looks like it could not have
 contained it. See [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
-[adr/0006-world-history.md](adr/0006-world-history.md) and
-[adr/0007-population.md](adr/0007-population.md).
+[adr/0006-world-history.md](adr/0006-world-history.md),
+[adr/0007-population.md](adr/0007-population.md) and
+[adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md).
 
 **Renaming or restructuring a field.** Bump the version and migrate. The field names in
 `PersistedFields` are contract, not implementation detail.
@@ -185,7 +192,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v4, 2 settlement(s), 2 historical fact(s), 1 subsystem(s), persistent=true)
+City States simulation started at tick 2400 (data schema v5, 2 settlement(s), 2 historical fact(s), 1 subsystem(s), persistent=true)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -194,4 +201,7 @@ path together. A v2 file is the shape in the table above without `dimension` or 
 must log `Upgraded simulation data from schema v2 to v3`, report `0 historical fact(s)` — no facts
 invented — and, on the next save, come back as a v3 document whose locations carry an explicit
 `dimension` and which contains an empty `history`. Both of those were wrong the first time they were
-checked by hand, which is the argument for doing it by hand.
+checked by hand, which is the argument for doing it by hand. The same applies to the newest link: a
+v4 file with no `subsistence_capacity` must log `Upgraded simulation data from schema v4 to v5`, keep
+its saved populations exactly, take the founding capacity (200) for each settlement, and write that
+capacity back explicitly on the next save.

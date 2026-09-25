@@ -6,9 +6,13 @@ import com.citystates.simulation.Subsystem;
 import java.util.Objects;
 
 /**
- * The first autonomous settlement behavior: a settlement gains one person per simulated in-game
- * day. This is intentionally a deterministic placeholder for a future demographic model, not a
- * claim about how real populations behave.
+ * The autonomous settlement behavior: once per simulated in-game day, every settlement moves one
+ * person towards the number of people its conditions sustain, and a settlement already at that
+ * number does not move at all.
+ *
+ * <p>This is intentionally a deterministic placeholder for a future demographic model, not a claim
+ * about how real populations behave. See {@code docs/adr/0007-population.md} and
+ * {@code docs/adr/0009-subsistence-capacity.md}.
  *
  * <p>The engine invokes this once on each day boundary, not once per Minecraft tick. The subsystem
  * then makes one O(n) pass over settlements, so settlement count contributes no cost to an ordinary
@@ -30,6 +34,6 @@ public final class PopulationSubsystem implements Subsystem {
 
     @Override
     public void tick(SimulationContext context) {
-        Objects.requireNonNull(context, "context").settlements().growPopulationByOnePerDay();
+        Objects.requireNonNull(context, "context").settlements().applyDailyPopulationStep();
     }
 }

@@ -19,10 +19,10 @@ import java.util.Objects;
  *
  * A field that is absent from an older schema is given its <i>historical</i> meaning while the
  * document is decoded — an absent settlement list meant no settlements, an absent dimension meant the
- * overworld, an absent history meant nothing had been recorded, an absent population meant the
- * settlement was never modelled demographically and takes the founding baseline — so by the time a
- * step runs, the payload already has the current shape. Steps therefore <b>stamp the version and
- * carry the data forward unchanged</b>. Two rules follow, and they are the whole policy:
+ * overworld, an absent history meant nothing had been recorded, an absent population or capacity
+ * meant the settlement was never modelled demographically and takes the founding baseline — so by the
+ * time a step runs, the payload already has the current shape. Steps therefore <b>stamp the version
+ * and carry the data forward unchanged</b>. Two rules follow, and they are the whole policy:
  *
  * <ol>
  *   <li><b>Never invent data.</b> A step must not manufacture anything the old schema could not have
@@ -30,8 +30,8 @@ import java.util.Objects;
  *       history empty, even though each settlement's founding time is known and a founding fact could
  *       be reconstructed from it. History means "this was recorded", not "this can be deduced". The
  *       one sanctioned default is a value whose absence has only one sensible reading: a
- *       populationless settlement takes the founding baseline, which is a stated modelling decision
- *       rather than a fact dug up from a file.
+ *       populationless or capacityless settlement takes the founding baseline, which is a stated
+ *       modelling decision rather than a fact dug up from a file.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -39,8 +39,8 @@ import java.util.Objects;
  * <p>The alternative — version-aware decoding with one codec per schema — would let a step do
  * transformative work, at the cost of moving schema knowledge into the codec and multiplying the
  * decode paths that every future version has to keep working. See
- * {@code docs/adr/0005-dimension-aware-locations.md} and
- * {@code docs/adr/0007-population.md}.
+ * {@code docs/adr/0005-dimension-aware-locations.md}, {@code docs/adr/0007-population.md} and
+ * {@code docs/adr/0009-subsistence-capacity.md}.
  */
 public final class SimulationDataMigrations {
 
@@ -54,13 +54,14 @@ public final class SimulationDataMigrations {
      * Registered steps, keyed by the version they upgrade <i>from</i>.
      *
      * <p>A step must always produce the literal version it is responsible for, never
-     * {@link SimulationData#CURRENT_VERSION}: the day a fifth version exists, the step below must
-     * still turn v1 into v2, not into v5.
+     * {@link SimulationData#CURRENT_VERSION}: the day a sixth version exists, the step below must
+     * still turn v1 into v2, not into v6.
      */
     private static final Map<Integer, Step> STEPS = Map.of(
             1, data -> stampAs(2, data),
             2, data -> stampAs(3, data),
-            3, data -> stampAs(4, data));
+            3, data -> stampAs(4, data),
+            4, data -> stampAs(5, data));
 
     private SimulationDataMigrations() {
     }

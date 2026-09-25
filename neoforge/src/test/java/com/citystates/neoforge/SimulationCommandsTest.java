@@ -163,7 +163,8 @@ class SimulationCommandsTest {
         assertEquals(3, lines.size(), String.join("\n", lines));
         assertTrue(lines.get(0).contains("2 settlement(s)"), lines.get(0));
         assertTrue(lines.get(1).contains("[1] Aquileia"), lines.get(1));
-        assertTrue(lines.get(1).contains("population " + (Settlement.INITIAL_POPULATION + 5L)), lines.get(1));
+        assertTrue(lines.get(1).contains("population " + (Settlement.INITIAL_POPULATION + 5L)
+                + " of " + Settlement.INITIAL_CAPACITY), lines.get(1));
         assertTrue(lines.get(1).contains("minecraft:overworld (64, -32)"), lines.get(1));
         assertTrue(lines.get(2).contains("[2] Ravenna"), lines.get(2));
         assertTrue(lines.get(2).contains("minecraft:the_nether (-40, 200)"), lines.get(2));
@@ -184,6 +185,8 @@ class SimulationCommandsTest {
      *
      * <p>Two things are easy to get wrong and are asserted separately below: showing the current
      * population instead of the one it was founded with, and showing another settlement's facts.
+     * The population line shows the capacity beside it, because an operator looking at a number
+     * that does not move needs to be able to see that the target moved too — or did not.
      */
     @Test
     void inspectReportsOneSettlementIncludingItsOwnHistory() {
@@ -193,7 +196,8 @@ class SimulationCommandsTest {
         assertTrue(text.contains("name: Aquileia"), text);
         assertTrue(text.contains("location: minecraft:overworld (64, -32)"), text);
         assertTrue(text.contains("founded at: tick 0 (day 0)"), text);
-        assertTrue(text.contains("population: " + (Settlement.INITIAL_POPULATION + 5L)), text);
+        assertTrue(text.contains("population: " + (Settlement.INITIAL_POPULATION + 5L)
+                + " of " + Settlement.INITIAL_CAPACITY + " supported"), text);
         assertTrue(text.contains("history: 1 fact(s)"), text);
         // The founding population, not the current one: the same number twice would hide the
         // difference between what a settlement is and what it was.

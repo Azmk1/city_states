@@ -33,8 +33,9 @@ import java.util.Optional;
  *       same settlements created in the same order get the same ids in every run and every test.
  *   <li><b>Names are not identities.</b> Two settlements may share a name, intentionally.
  *   <li><b>Population is replaced as immutable state.</b> The only normal update is the
- *       package-private daily operation called by {@link PopulationSubsystem}; there is no public
- *       setter and callers holding a {@link Settlement} cannot mutate it.
+ *       package-private daily operation called by {@link PopulationSubsystem}, which moves each
+ *       settlement one person towards its subsistence capacity; there is no public setter and
+ *       callers holding a {@link Settlement} cannot mutate it.
  *   <li><b>Server thread only.</b> Like the rest of the simulation, this is not synchronised.
  * </ul>
  *
@@ -138,14 +139,15 @@ public final class Settlements {
     }
 
     /**
-     * One deterministic population step for every settlement. Package-private so population changes
-     * enter live state only through the simulation subsystem, not through an arbitrary caller or a
-     * public storage mutation API.
+     * One deterministic population step for every settlement: each moves one person towards its
+     * subsistence capacity, and stops there. Package-private so population changes enter live state
+     * only through the simulation subsystem, not through an arbitrary caller or a public storage
+     * mutation API.
      *
      * <p>Called once per simulated day. One pass rebuilds the two immutable snapshots, O(n) total;
      * it does not perform n separate copy-on-write insertions.
      */
-    void growPopulationByOnePerDay() {
+    void applyDailyPopulationStep() {
         if (ordered.isEmpty()) {
             return;
         }
@@ -154,9 +156,7 @@ public final class Settlements {
         List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
         boolean changed = false;
         for (Settlement settlement : ordered) {
-            long population = settlement.population();
-            long nextPopulation = population == Long.MAX_VALUE ? population : population + 1L;
-            Settlement updated = settlement.withPopulation(nextPopulation);
+            Settlement updated = settlement.withPopulation(nextPopulation(settlement));
             updatedById.put(updated.id(), updated);
             updatedInOrder.add(updated);
             changed |= updated != settlement;
@@ -166,6 +166,26 @@ public final class Settlements {
             this.byId = Map.copyOf(updatedById);
             this.ordered = List.copyOf(updatedInOrder);
         }
+    }
+
+    /**
+     * The whole demographic rule, in one readable place: a settlement moves one person a day towards
+     * the number its conditions sustain, and a step of one cannot carry it past that number — so
+     * equilibrium is reached exactly and held, from either side.
+     */
+    private static long nextPopulation(Settlement settlement) {
+        long population = settlement.population();
+        long capacity = settlement.subsistenceCapacity();
+        if (population < capacity) {
+            return population + 1L;
+        }
+        if (population > capacity) {
+            // Population is validated non-negative, and capacity is too, so a settlement above zero
+            // has at least one person to lose; the floor is therefore unreachable and population can
+            // never cross it.
+            return population - 1L;
+        }
+        return population;
     }
 
     /** The ids of all settlements, in creation order. Diagnostics and tests. */

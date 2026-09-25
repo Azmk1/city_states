@@ -44,6 +44,12 @@ public final class PersistedFields {
      */
     public static final String SETTLEMENT_POPULATION = "population";
 
+    /**
+     * How many people the settlement's conditions currently sustain. Absent before schema 5, where
+     * it is read as the founding capacity: see {@code docs/adr/0009-subsistence-capacity.md}.
+     */
+    public static final String SETTLEMENT_SUBSISTENCE_CAPACITY = "subsistence_capacity";
+
     /** Settlement anchor X coordinate. */
     public static final String SETTLEMENT_X = "x";
 

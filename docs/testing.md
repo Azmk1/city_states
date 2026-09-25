@@ -56,6 +56,22 @@ The properties currently pinned:
 - the v3 → v4 upgrade keeps settlements and history and gives every settlement the founding
   population baseline, crediting no elapsed time.
 
+The capacity rule ([ADR-0009](adr/0009-subsistence-capacity.md)) is pinned as a group, because
+its value is that the *whole* rule is one story rather than a set of independent numbers:
+
+- a newly founded settlement starts at 100 people with capacity 200, so growth is observable;
+- below capacity, population grows by one; at capacity it is stable, and the settlement value is not
+  even replaced (`assertSame`); above capacity, population declines by one;
+- a unit step cannot overshoot: a simulated year from either side reaches exactly 200 and holds;
+- population never becomes negative, including a settlement that declines to 0 against capacity 0;
+- two identical worlds advanced a year remain identical (populations and settlement lists);
+- save → reload resumes at the saved population and capacity, including a world already at
+  equilibrium, which stays there rather than resuming its old growth;
+- the v4 → v5 upgrade keeps saved populations exactly and gives every settlement the founding
+  capacity baseline;
+- the daily step preserves creation order, and a settlement at capacity is left untouched while its
+  neighbours are not.
+
 ## Glue integration tests
 
 `:neoforge:test` runs JUnit against the Minecraft classpath, configured by ModDevGradle's
@@ -65,16 +81,21 @@ real migration chain.
 
 What it pins:
 
-- settlement state, population, and founding history survive an NBT round trip unchanged;
+- settlement state, population, subsistence capacity, and founding history survive an NBT round
+  trip unchanged;
 - the encoded document uses the field names the core declares in `PersistedFields`, and always
   contains `settlements` and `history` **even when they are empty** — a regression test for a defect
   that silently emptied the history field of every file this build wrote (see below);
 - **a version 1 document with no `settlements` field at all still decodes and migrates**, a
   version 2 document with no `dimension` and no `history` decodes with the overworld and no facts,
-  and a version 3 document with no `population` decodes with the founding baseline everywhere,
-  which is the compatibility guarantee the schema version exists for;
-- invalid values (a negative tick, a negative population, a fact that contradicts its settlement)
-  are rejected rather than repaired into something plausible;
+  a version 3 document with no `population` and no `subsistence_capacity` decodes with the founding
+  baselines everywhere, and a version 4 document with no `subsistence_capacity` decodes with the
+  founding capacity while keeping its saved populations exactly, which is the compatibility
+  guarantee the schema version exists for;
+- re-saving a migrated document writes the defaulted capacity **explicitly**, so the next build
+  does not have to guess it again;
+- invalid values (a negative tick, a negative population, a negative capacity, a fact that
+  contradicts its settlement) are rejected rather than repaired into something plausible;
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
   the determinism claim asserted at the bytes rather than argued in prose.
 
@@ -158,6 +179,26 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
    v4 save with one founding fact per settlement, and came back intact after a full stop and start.
    This is also the layer that found the three defects the unit tests could not: an unparseable
    dimension argument, a blank name reported as a crash, and non-ASCII output mangled in the console.
+6. **Subsistence capacity, on a real server.** Four server runs:
+   - A hand-written schema v4 file — two settlements with `population: 100` and no
+     `subsistence_capacity` — loaded as `Upgraded simulation data from schema v4 to v5` and
+     `2 settlement(s), 0 historical fact(s)`. `/citystates list` showed
+     `population 101 of 200` and `/citystates info 1` showed `population: 101 of 200 supported`: the
+     founding capacity was applied on upgrade and the day boundary moved the population by one.
+     `save-all flush` wrote an explicit `subsistence_capacity: 200` on both settlements and
+     `history: LIST[0]` — no facts invented for the migration.
+   - A restart read the saved 101 back at v5 rather than re-baselining, and `list` still showed
+     `population 101 of 200`.
+   - A second schema v4 fixture with `population: 200` — already equal to the capacity it would be
+     given — upgraded to `population 200 of 200` and then **stayed at 200** across a day boundary
+     (the clock advanced 23,999 → 24,677 while the population did not move), and the saved file
+     still read `population: LONG 200`. This is the real-server check of the at-capacity rule and of
+     a world that resumes at equilibrium rather than resuming its old growth.
+   - Every run stopped cleanly with `BUILD SUCCESSFUL` and **zero** error, exception or severe lines
+     across all four logs.
+
+   This layer is also the one that proves the admin output is readable over RCON: the capacity pair
+   survives the console's ASCII, which is why the format is plain ASCII.
 
 This layer earned its keep on the first run. Loading a real v2 world is what revealed that an empty
 `history` was being omitted from every file the mod wrote, because DFU's `optionalFieldOf(name,
@@ -185,15 +226,92 @@ asserts something structural (an order, an invariant), it should assert it in a 
 pass by accident, and the suite is worth re-running — a cache makes it cheap, and a passing run is
 the one place a flake hides.
 
+## Scale measurements
+
+**These are observations, not assertions.** There is no benchmark task, no JMH harness and no CI
+timing threshold, and adding one is not justified until there is a regression that a threshold
+would actually catch. Each figure below came from a throwaway `main` compiled against the already
+built `simulation` classes and run from a scratch directory, using only the core's public API. The
+harness is not committed; it is reproduced here so the numbers can be re-derived.
+
+Environment for the 2026-09-25 run:
+
+| | |
+| --- | --- |
+| CPU | Intel Core i5-10500H @ 2.50GHz, 6 cores / 12 threads |
+| RAM | 15.8 GiB; JVM max heap 4,052 MiB |
+| JDK | Eclipse Adoptium OpenJDK 25.0.4.1 |
+| OS | Windows 11 (build 26200), x64 |
+| Build | Gradle 9.2.1 |
+
+### The daily population pass
+
+A world of `n` settlements, bulk-loaded with `Settlements.restore` (the shape a real server load
+takes), advanced 100 simulated days, settlements growing from 100 toward their capacity of 200. Best
+of three runs:
+
+| Settlements | ms per day | µs per settlement-day |
+| --- | --- | --- |
+| 12,500 | 1.84 | 0.15 |
+| 25,000 | 4.09 | 0.16 |
+| 50,000 | 8.98 | 0.18 |
+| 100,000 | 28.43 | 0.28 |
+
+Roughly linear in settlement count up to 50,000, with a visible superlinear tail at 100,000 that
+tracks allocation pressure rather than the comparison itself: the pass rebuilds two immutable
+snapshots and allocates one new `Settlement` per changed settlement per day. A full simulated year
+(365 days) over 50,000 growing settlements is 1.5 s, or about 4 ms per day.
+
+**At equilibrium the same pass is roughly 3–4× cheaper** — 7.85 ms/day at 100,000 settlements
+versus 28.43 ms/day growing — because at capacity nothing is replaced, so no new records are
+allocated and the candidate snapshots are discarded. The pass is still O(n); it just stops paying
+for the copying it does not need. That difference is a direct consequence of the
+`changed |= updated != settlement` guard in `Settlements.applyDailyPopulationStep()`, and it is the
+reason an at-capacity settlement is asserted to be the *same object* rather than merely an equal one.
+
+### Per-Minecraft-tick cost
+
+23,998 ticks from tick 0 cross no day boundary, so the population subsystem is never dispatched:
+
+| Settlements | Total for 23,998 ticks | ms per tick |
+| --- | --- | --- |
+| 50,000 | 0.65 ms | 0.000027 |
+| 100,000 | 1.05 ms | 0.000044 |
+
+Settlement count contributes nothing measurable: 24,000 ticks of a 100,000-settlement world cost
+about a millisecond in total. This is the scale measurement of the "state is not a system"
+invariant in [ADR-0004](adr/0004-settlements.md) — at 100,000 settlements it still holds.
+
+### Founding one settlement at a time is quadratic — a finding, not a gate
+
+`Settlements.create` is copy-on-write, so founding `n` settlements one at a time is O(n²). Measured:
+
+| Settlements | Total | ms each | settlements/s |
+| --- | --- | --- | --- |
+| 2,000 | 101 ms | 0.051 | 19,800 |
+| 4,000 | 365 ms | 0.091 | 10,970 |
+| 8,000 | 1,271 ms | 0.159 | 6,290 |
+| 16,000 | 5,542 ms | 0.346 | 2,890 |
+
+Doubling the count roughly quadruples the time. Extrapolating, 50,000 would take around a minute and
+100,000 several minutes. **This does not affect a running server**, which loads a world in one bulk
+`restore` and thereafter only adds settlements as players found them one at a time — a few thousand
+over a world's life, where the whole sequence costs a few seconds in total. It is recorded because
+it is the one place where settlement count could become visible, and because a future system that
+founds settlements in bulk (a migration, a generator, an event-driven founding rule) would hit it.
+
+The obvious fix, if it is ever needed, is a bulk operation on `Settlements` that builds the two
+snapshots once — the same shape as the existing daily pass — rather than a per-create optimisation.
+That is a decision for whoever first needs it, not a speculative change now.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed:
 
 - nothing about world interaction, because nothing interacts with the world yet;
-- no scale test. The population pass is linear per day and a simulated year runs in a fraction of a
-  second, but that is a measurement of the current size, not of a large world: nothing here says
-  what a world with thousands of settlements costs, and the daily pass is the first thing that would
-  care;
+- no recurring scale measurement. The figures above are dated observations from a throwaway harness;
+  there is no benchmark task and no timing threshold, so a regression in the daily pass would not
+  be caught automatically. That is an accepted gap until a change makes it matter;
 - no test that the connection between a settlement and anything in the world is correct, because
   there is no such connection yet — `WorldPosition` is where a settlement is, not what it occupies,
   and population does not consult the world at all;

@@ -212,10 +212,13 @@ public final class SimulationCommands {
         List<String> lines = new ArrayList<>();
         lines.add(settlements.size() + " settlement(s):");
         for (Settlement settlement : settlements.subList(0, Math.min(settlements.size(), LIST_LIMIT))) {
-            lines.add(String.format("  [%d] %s - population %d - %s (%d, %d) - founded at tick %d",
+            // The population/capacity pair is the useful pair: it says whether a settlement is
+            // growing, already at its equilibrium, or shrinking, without the operator having to know
+            // the rule.
+            lines.add(String.format("  [%d] %s - population %d of %d - %s (%d, %d) - founded at tick %d",
                     settlement.id().value(), settlement.name(), settlement.population(),
-                    settlement.location().dimension(), settlement.location().x(), settlement.location().z(),
-                    settlement.foundedAt().tick()));
+                    settlement.subsistenceCapacity(), settlement.location().dimension(),
+                    settlement.location().x(), settlement.location().z(), settlement.foundedAt().tick()));
         }
         if (settlements.size() > LIST_LIMIT) {
             lines.add("  ... and " + (settlements.size() - LIST_LIMIT)
@@ -243,7 +246,8 @@ public final class SimulationCommands {
                 + " (" + settlement.location().x() + ", " + settlement.location().z() + ")");
         lines.add("  founded at: tick " + settlement.foundedAt().tick()
                 + " (day " + settlement.foundedAt().day() + ")");
-        lines.add("  population: " + settlement.population());
+        lines.add("  population: " + settlement.population()
+                + " of " + settlement.subsistenceCapacity() + " supported");
 
         List<HistoricalFact> relevant = factsAbout(simulation, settlement.id());
         lines.add("  history: " + relevant.size() + " fact(s)");

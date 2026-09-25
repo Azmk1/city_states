@@ -3,14 +3,15 @@
 A Minecraft Java mod for a living world: settlements, kingdoms, economies, conflicts and history
 that evolve on their own. The player is an ordinary participant in that world, not its centre.
 
-**Status: the first autonomous behaviour.** Settlements exist as data — identity, name, founding
-time, a dimension-aware location and a population — the world records that they were founded,
-chronologically, and each settlement gains one person at every simulated day boundary whether or not
-a player is watching. Everything persists, survives a restart and validates itself. There is no
-gameplay: no people or NPCs, births, resources, buildings, jobs, territory or politics. What exists
-is the target platform decision, the module boundaries, the persistence contract, the settlement
-model, the history model, one deterministic subsystem and the test setup the simulation will be
-built on.
+**Status: the first causal relationship.** Settlements exist as data — identity, name, founding
+time, a dimension-aware location, a population and a subsistence capacity — the world records that
+they were founded, chronologically, and at every simulated day boundary each settlement moves one
+person **towards** the number its conditions can sustain, whether or not a player is watching. A
+settlement starts with 100 people and capacity 200, so it grows to equilibrium and then holds.
+Everything persists, survives a restart and validates itself. There is no gameplay: no people or
+NPCs, births, resources, buildings, jobs, territory or politics. What exists is the target platform
+decision, the module boundaries, the persistence contract, the settlement model, the history model,
+one deterministic subsystem and the test setup the simulation will be built on.
 
 ## Target platform
 
@@ -36,7 +37,7 @@ neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence code
               commands (SimulationCommands), (later) rendering.
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
-              0007 population, 0008 admin commands)
+              0007 population, 0008 admin commands, 0009 subsistence capacity)
 docs/         persistence.md (schema runbook), testing.md, provenance.md
 ```
 
@@ -74,10 +75,15 @@ expensive to retrofit later.
    simulation, not a second way in: every one of them that changes anything calls a
    `WorldSimulation` operation, and there is no command that can do what the model cannot. See
    [docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md).
-7. **Tests are part of the foundation.** The core has unit tests that run in under a second with
+7. **A number needs a reason.** Population moves towards each settlement's subsistence capacity
+   rather than rising unconditionally, so a settlement can be growing, shrinking or at equilibrium
+   and that is a visible, testable state. Capacity is a validated, persistent field with **no
+   mutator** — nothing in the simulation changes it yet, so no public setter was earned. See
+   [docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md).
+8. **Tests are part of the foundation.** The core has unit tests that run in under a second with
    no game, the glue's codec is tested against real NBT without launching one, and the whole chain
    is verified by launching the dev server. See [docs/testing.md](docs/testing.md).
-8. **No third-party code without provenance.** Source, licence and what we took must be recorded
+9. **No third-party code without provenance.** Source, licence and what we took must be recorded
    in [docs/provenance.md](docs/provenance.md) before code is copied.
 
 ## Build, test, run
@@ -100,7 +106,7 @@ level. Not gameplay, and deliberately not a framework.
 
 ```
 /citystates status                      clock, schema version, subsystem ids, counts, persistence
-/citystates list                        one line per settlement
+/citystates list                        one line per settlement, with population of capacity
 /citystates info <id>                   one settlement, including the history about it
 /citystates found <name> <x> <z> [dimension]
 ```
@@ -109,7 +115,11 @@ level. Not gameplay, and deliberately not a framework.
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
-Reasoning: [docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md).
+`list` and `info` show the population/capacity pair because that is what an operator needs to tell
+"not growing" from "growing toward a target it has not reached" — but there is deliberately no
+command to *set* capacity, because the simulation has no operation that does. Reasoning:
+[docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md) and
+[docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md).
 
 ### Verifying the dev server headlessly
 
@@ -134,19 +144,19 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 4` with a tick
+The simulation data file is compressed NBT whose payload should read `data_version: 5` with a tick
 matching how long the server has been running (at most one save interval behind). Restarting must log
 the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v4, 2 settlement(s), 2 historical fact(s), 1 subsystem(s), persistent=true)
+City States simulation started at tick 24000 (data schema v5, 2 settlement(s), 0 historical fact(s), 1 subsystem(s), persistent=true)
 ```
 
 Loading a world written by an older build must additionally log the upgrade, must not invent history
 it never had, and should come back with the fields it was missing:
 
 ```
-Upgraded simulation data from schema v3 to v4
+Upgraded simulation data from schema v4 to v5
 ```
 
 See [docs/testing.md](docs/testing.md) for what each layer of testing covers, and
@@ -160,21 +170,32 @@ See [docs/testing.md](docs/testing.md) for what each layer of testing covers, an
 - **Package namespace.** `com.citystates` is a placeholder; it should match wherever this is
   eventually published.
 - **Version line.** We target a single game version exactly and port deliberately. When NeoForge
-  ships a stable build for 26.3, moving is a decision, not an automatic upgrade.- **What a settlement's location means.** `WorldPosition` is a dimension plus an (x, z) anchor: no
+  ships a stable build for 26.3, moving is a decision, not an automatic upgrade.
+- **What a settlement's location means.** `WorldPosition` is a dimension plus an (x, z) anchor: no
   height, and no notion of what the settlement occupies in the world. Height has a genuinely awkward
   migration (it is not recoverable from an old file, so it would have to stay absent rather than
   defaulted), and the index that answers "which settlement owns this chunk?" without scanning is the
   next architectural question.
 - **What owns settlement mutation.** Population has one owner already: `PopulationSubsystem`, through
   a package-private operation with no public setter. Founding has another: `WorldSimulation`.
-  Everything else (rename, move, merge, destruction) still has none, and the next subsystem or
-  command surface will have to be given that job explicitly and narrowly rather than by default.
+  Subsistence capacity has **none at all** — nothing can change it yet, which is the point
+  ([ADR-0009](docs/adr/0009-subsistence-capacity.md)); the first system with a reason to move it gets
+  that job explicitly and narrowly. Everything else (rename, move, merge, destruction) still has
+  none, and the next subsystem or command surface will have to be given that job explicitly rather
+  than by default.
 - **Id allocation before deletion exists.** Ids are currently `max(existing) + 1`, which is only
   valid while settlements cannot cease to exist. See
   [docs/adr/0004-settlements.md](docs/adr/0004-settlements.md).
 - **How history stays bounded.** It grows for the life of a world, and `all()` copies it. Paging and
-  an index are the eventual answers; the trigger should be a measurement, not a feeling.
-- **What the second kind of fact is, and whether the on-disk history format needs a type field.**
-  The current format has no discriminator because there is exactly one kind of fact. The second one
+  an index are the eventual answers; the trigger should be a measurement, not a feeling.- **What the second kind of fact is, and whether the on-disk history format needs a type field.** The
+  current format has no discriminator because there is exactly one kind of fact. The second one
   is a schema change either way; deciding the shape once, with a real example, is worth more than
   guessing now.
+- **What eventually moves a settlement's capacity.** It is an abstract constant today. The first
+  system with an honest reason to change it — terrain, soil, a disaster, a build — will need a
+  narrow operation and a decision about whether capacity changes continuously or in steps
+  ([ADR-0009](docs/adr/0009-subsistence-capacity.md)).
+- **Founding is quadratic.** `Settlements.create` is copy-on-write, so founding settlements one at a
+  time is O(n²): ~5.5 s for 16,000, minutes by 100,000. A running server is unaffected (it bulk-loads
+  a world and adds settlements as players found them), but a future bulk-founder would need a
+  different operation. Measured figures in [docs/testing.md](docs/testing.md).
