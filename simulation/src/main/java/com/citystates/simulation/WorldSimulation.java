@@ -61,6 +61,17 @@ public final class WorldSimulation {
     }
 
     /**
+     * The world's random seed, as loaded from persistence or as supplied at construction.
+     *
+     * <p>Read-only. There is deliberately no way to reseed a running world: the seed identifies the
+     * world's random history, and changing it mid-life would silently fork that history in two.
+     * See {@code docs/adr/0010-deterministic-randomness.md}.
+     */
+    public long randomSeed() {
+        return context.random().seed();
+    }
+
+    /**
      * Founds a settlement at the current simulation time, and records that it happened.
      *
      * <p>This is the operation, rather than a convenience on top of one: the settlement and its

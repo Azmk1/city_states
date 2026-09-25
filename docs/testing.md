@@ -43,6 +43,12 @@ The properties currently pinned:
   paths are deliberately distinguishable, so the join that matters cannot be forgotten silently;
 - the projection round trip (create → project → migrate → restore), the v1 → v2 upgrade, and the
   v2 → v3 upgrade that keeps settlements and **adds no history it never recorded**;
+- **a world saved with a chosen seed reloads with that exact seed**, not the default — the
+  foundation for restart continuity;
+- **save and reload continues the random sequence rather than restarting it**: a world run straight
+  through and a world saved and rebuilt partway must end in the same place, checked over a further
+  thirty drift runs. A world that re-seeded itself on load, or replayed its generator, would repeat
+  values it had already used and diverge here;
 - history survives the same round trip, including a fact about a settlement in another dimension;
 - **population is never negative**, is part of settlement equality, and a reloaded world resumes
   from the population it saved rather than the founding baseline;
@@ -55,6 +61,40 @@ The properties currently pinned:
   day;
 - the v3 → v4 upgrade keeps settlements and history and gives every settlement the founding
   population baseline, crediting no elapsed time.
+
+Randomness and drift ([ADR-0010](adr/0010-deterministic-randomness.md)) are pinned as a group,
+because each test corresponds to a way a seeded source could plausibly go wrong:
+
+- **the same coordinates always give the same value**, in any instance — a draw is a pure function
+  of seed, stream, tick and subject id, not of call order;
+- **drawing the same coordinates twice is idempotent**, because the source is stateless and has no
+  cursor to advance;
+- **different seeds diverge** over hundreds of draws, and **adjacent seeds are uncorrelated**, so
+  the mixer's avalanche is actually doing something;
+- **every coordinate matters**: different tick, different subject, different stream each change the
+  result, and two streams produce all nine outcome pairs rather than being the same number twice;
+- **a subject's value does not depend on the order it was visited in**, which is what makes the
+  drift pass safe to iterate;
+- **two sources share no state**, so two simulations in one JVM cannot perturb each other;
+- **every `long` is a usable seed**, including zero, negatives, `Long.MIN_VALUE` and `MAX_VALUE`;
+- a non-positive bound is rejected rather than silently returning zero;
+- **drift changes capacity by at most one per run**, and capacity moves in **both** directions over
+  a long run — a drift that only ever grew would be a bug, not a model;
+- **capacity never leaves `[0, MAX_CAPACITY]`**, checked over hundreds of runs from each edge, not
+  just from the middle;
+- **two worlds with the same seed evolve identically** over 150 drift runs, in capacity and in the
+  population that reacts to it; **two worlds with different seeds diverge**;
+- **nothing happens between drift boundaries**, asserted by object identity rather than by value: a
+  settlement is not merely unchanged, it is the same object, so it cannot have been rewritten
+  every tick;
+- the drift interval is a whole number of days, and is rarer than the daily population step;
+- **drift alone changes no population**, because only `PopulationSubsystem` may move people;
+- **drift records no history facts** — 200 drift runs leave history empty;
+- an empty world drifts nothing and does not fail; a no-change draw does not replace the settlement;
+- an earlier snapshot is unaffected by a later drift run;
+- **capacity cannot be mutated from outside the package** — `withSubsistenceCapacity` is asserted
+  non-public, and `withPopulation` is held to the same standard, so neither field can be set by a
+  command.
 
 The capacity rule ([ADR-0009](adr/0009-subsistence-capacity.md)) is pinned as a group, because
 its value is that the *whole* rule is one story rather than a set of independent numbers:
@@ -89,13 +129,18 @@ What it pins:
 - **a version 1 document with no `settlements` field at all still decodes and migrates**, a
   version 2 document with no `dimension` and no `history` decodes with the overworld and no facts,
   a version 3 document with no `population` and no `subsistence_capacity` decodes with the founding
-  baselines everywhere, and a version 4 document with no `subsistence_capacity` decodes with the
-  founding capacity while keeping its saved populations exactly, which is the compatibility
-  guarantee the schema version exists for;
-- re-saving a migrated document writes the defaulted capacity **explicitly**, so the next build
-  does not have to guess it again;
-- invalid values (a negative tick, a negative population, a negative capacity, a fact that
-  contradicts its settlement) are rejected rather than repaired into something plausible;
+  baselines everywhere, a version 4 document with no `subsistence_capacity` decodes with the
+  founding capacity while keeping its saved populations exactly, and a version 5 document with no
+  `seed` decodes with the documented legacy default — which is the compatibility guarantee the
+  schema version exists for;
+- re-saving a migrated document writes the defaulted capacity **and** the legacy seed
+  **explicitly**, so the next build does not have to guess either again;
+- the seed is always written, even when it is the default, and a negative seed round-trips because
+  the whole `long` range is usable and nothing sorts or compares it;
+- two worlds differing only in seed encode to different documents, so the seed is genuinely part of
+  the saved state;
+- invalid values (a negative tick, a negative population, a negative or over-large capacity, a fact
+  that contradicts its settlement) are rejected rather than repaired into something plausible;
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
   the determinism claim asserted at the bytes rather than argued in prose.
 
@@ -179,7 +224,30 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
    v4 save with one founding fact per settlement, and came back intact after a full stop and start.
    This is also the layer that found the three defects the unit tests could not: an unparseable
    dimension argument, a blank name reported as a crash, and non-ASCII output mangled in the console.
-6. **Subsistence capacity, on a real server.** Four server runs:
+7. **Randomness and drift, on a real server.** Four server runs:
+   - A hand-written schema v5 file — two settlements at `population: 180, subsistence_capacity:
+     200`, no `seed` anywhere — loaded as `Upgraded simulation data from schema v5 to v6` and
+     `2 settlement(s), 0 historical fact(s), 2 subsystem(s), seed=4857541737535792485`. That seed
+     is `0x4369747953746565` in hex, which is exactly `SimulationData.DEFAULT_SEED`: the legacy
+     policy applied, with nothing invented.
+   - `/citystates status` showed the two subsystems (`population, subsistence-drift`) and the new
+     `random seed:` line, and `/citystates list` showed `population 181 of 199`. The clock had been
+     parked at tick 239,999, one tick before the first drift boundary at 240,000: the capacity
+     moved **200 → 199** (a seeded −1 draw) and population moved 180 → 181 in reaction through the
+     existing daily rule. Drift changed capacity; it did not touch population.
+   - `save-all flush` wrote the legacy seed back explicitly alongside the drifted capacities, with
+     `history: LIST[0]` — an ordinary fluctuation recorded no fact.
+   - **Restart continuity.** A restart logged no further upgrade, resumed the saved seed, and kept
+     `capacity 199`. A separate schema v6 fixture with a non-default seed (`424242`) and the clock
+     parked at tick 479,999 loaded with `seed=424242` and crossed the next boundary at 480,000 to
+     produce `population 199 of 198` — matching, to the digit, what the pure core produces for the
+     same seed, tick and starting state, and what the single draw independently predicts (draw `0`
+     → delta `−1` → 199 − 1 = 198). A restarted world therefore continues its sequence rather than
+     restarting it.
+   - All four runs stopped cleanly with `BUILD SUCCESSFUL` and **zero** error, exception or severe
+     lines.
+
+8. **Capacity, on a real server.** Four server runs:
    - A hand-written schema v4 file — two settlements with `population: 100` and no
      `subsistence_capacity` — loaded as `Upgraded simulation data from schema v4 to v5` and
      `2 settlement(s), 0 historical fact(s)`. `/citystates list` showed
@@ -198,7 +266,7 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
      across all four logs.
 
    This layer is also the one that proves the admin output is readable over RCON: the capacity pair
-   survives the console's ASCII, which is why the format is plain ASCII.
+   and the seed line survive the console's ASCII, which is why the format is plain ASCII.
 
 This layer earned its keep on the first run. Loading a real v2 world is what revealed that an empty
 `history` was being omitted from every file the mod wrote, because DFU's `optionalFieldOf(name,
@@ -304,14 +372,39 @@ The obvious fix, if it is ever needed, is a bulk operation on `Settlements` that
 snapshots once — the same shape as the existing daily pass — rather than a per-create optimisation.
 That is a decision for whoever first needs it, not a speculative change now.
 
+### The coarse drift pass
+
+The second subsystem's cost, measured the same way. A world of `n` settlements advanced 50 drift
+boundaries (12,000,000 ticks, 500 in-game days), with and without `SubsistenceDriftSubsystem`
+registered. Best of three:
+
+| Settlements | Without drift | With drift | Extra cost |
+| --- | --- | --- | --- |
+| 50,000 | 1,988 ms | 3,340 ms | +68% |
+| 100,000 | 6,793 ms | 9,151 ms | +35% |
+
+**A measurement trap worth recording.** The first version of this comparison showed drift costing
+2.4×, which was wrong. It started every settlement at its capacity, so the daily population pass
+computed its snapshots and discarded them (`changed == false`), while a drifting world left
+equilibrium and made the daily pass do real work. The comparison was measuring "population at
+equilibrium" against "population not at equilibrium", not drift. Starting both cases below capacity
+— so both do the same daily work — gives the figures above, which are consistent with one extra
+O(n) pass every 240,000 ticks. The lesson is the one this document already records about green runs:
+a benchmark that is not controlled measures the wrong thing, and it will report a confident number
+either way.
+
+The honest summary: drift roughly a third more CPU at 50k–100k settlements, paid once every ten
+in-game days, on top of a daily pass that already runs. It is linear in settlement count like every
+other coarse pass here, and it is not a per-tick cost at all.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed:
 
 - nothing about world interaction, because nothing interacts with the world yet;
 - no recurring scale measurement. The figures above are dated observations from a throwaway harness;
-  there is no benchmark task and no timing threshold, so a regression in the daily pass would not
-  be caught automatically. That is an accepted gap until a change makes it matter;
+  there is no benchmark task and no timing threshold, so a regression in the daily or drift pass
+  would not be caught automatically. That is an accepted gap until a change makes it matter;
 - no test that the connection between a settlement and anything in the world is correct, because
   there is no such connection yet — `WorldPosition` is where a settlement is, not what it occupies,
   and population does not consult the world at all;

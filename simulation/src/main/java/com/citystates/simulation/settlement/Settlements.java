@@ -1,5 +1,6 @@
 package com.citystates.simulation.settlement;
 
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
 import java.util.ArrayList;
@@ -36,6 +37,9 @@ import java.util.Optional;
  *       package-private daily operation called by {@link PopulationSubsystem}, which moves each
  *       settlement one person towards its subsistence capacity; there is no public setter and
  *       callers holding a {@link Settlement} cannot mutate it.
+ *   <li><b>Capacity is replaced as immutable state too.</b> It changes only through the
+ *       package-private drift operation called by {@link SubsistenceDriftSubsystem}. No public
+ *       setter, and no admin command to set it: the simulation is the only writer.
  *   <li><b>Server thread only.</b> Like the rest of the simulation, this is not synchronised.
  * </ul>
  *
@@ -186,6 +190,38 @@ public final class Settlements {
             return population - 1L;
         }
         return population;
+    }
+
+    /**
+     * One deterministic subsistence-drift step for every settlement: each may gain or lose a little
+     * capacity, clamped to the model's bounds, because its conditions changed. Package-private for
+     * the same reason as {@link #applyDailyPopulationStep()} — the simulation owns this mutation,
+     * not an arbitrary caller.
+     *
+     * <p>Called on a coarse cadence, not every tick. One pass rebuilds the two immutable snapshots,
+     * O(n) total, exactly as the population step does. Iteration is over the creation-ordered list,
+     * never the lookup index, so the outcome cannot depend on a hash map's iteration order.
+     */
+    void applySubsistenceDrift(SimulationRandom random, long tick) {
+        if (ordered.isEmpty()) {
+            return;
+        }
+
+        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>();
+        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
+        boolean changed = false;
+        for (Settlement settlement : ordered) {
+            Settlement updated = settlement.withSubsistenceCapacity(
+                    SubsistenceDriftSubsystem.nextCapacity(random, tick, settlement));
+            updatedById.put(updated.id(), updated);
+            updatedInOrder.add(updated);
+            changed |= updated != settlement;
+        }
+
+        if (changed) {
+            this.byId = Map.copyOf(updatedById);
+            this.ordered = List.copyOf(updatedInOrder);
+        }
     }
 
     /** The ids of all settlements, in creation order. Diagnostics and tests. */

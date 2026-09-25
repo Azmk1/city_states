@@ -19,6 +19,12 @@ public final class PersistedFields {
     /** The simulation clock. */
     public static final String TICK = "tick";
 
+    /**
+     * The world's random seed. Absent before schema 6, where it is read as
+     * {@link SimulationData#DEFAULT_SEED}: see {@code docs/adr/0010-deterministic-randomness.md}.
+     */
+    public static final String SEED = "seed";
+
     /** The settlement list. */
     public static final String SETTLEMENTS = "settlements";
 

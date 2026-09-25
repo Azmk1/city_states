@@ -3,15 +3,17 @@
 A Minecraft Java mod for a living world: settlements, kingdoms, economies, conflicts and history
 that evolve on their own. The player is an ordinary participant in that world, not its centre.
 
-**Status: the first causal relationship.** Settlements exist as data — identity, name, founding
+**Status: the first cause that is not a rule.** Settlements exist as data — identity, name, founding
 time, a dimension-aware location, a population and a subsistence capacity — the world records that
 they were founded, chronologically, and at every simulated day boundary each settlement moves one
 person **towards** the number its conditions can sustain, whether or not a player is watching. A
-settlement starts with 100 people and capacity 200, so it grows to equilibrium and then holds.
-Everything persists, survives a restart and validates itself. There is no gameplay: no people or
-NPCs, births, resources, buildings, jobs, territory or politics. What exists is the target platform
-decision, the module boundaries, the persistence contract, the settlement model, the history model,
-one deterministic subsystem and the test setup the simulation will be built on.
+settlement starts with 100 people and capacity 200, so it grows to equilibrium; every ten in-game
+days its capacity drifts by at most one, because conditions change. That drift is seeded and
+deterministic: the same world always evolves the same way, and a restart continues where it left
+off. Everything persists, survives a restart and validates itself. The drift is deliberately
+artificial — a placeholder until farming, resources, weather and trade give the number a real
+cause. There is no gameplay: no people or NPCs, births, resources, buildings, jobs, territory or
+politics.
 
 ## Target platform
 
@@ -30,14 +32,16 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 ```
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
-                    WorldPosition, WorldDimension
+                    SubsistenceDriftSubsystem, WorldPosition, WorldDimension
   .../history/      HistoricalFact, SettlementFounded, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
+  SimulationRandom, SimulationContext, WorldSimulation at the root
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
               commands (SimulationCommands), (later) rendering.
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
-              0007 population, 0008 admin commands, 0009 subsistence capacity)
+              0007 population, 0008 admin commands, 0009 subsistence capacity,
+              0010 deterministic randomness)
 docs/         persistence.md (schema runbook), testing.md, provenance.md
 ```
 
@@ -63,7 +67,10 @@ expensive to retrofit later.
    does not tick, nothing iterates settlements per tick, and a world with a thousand of them costs
    the same to tick as an empty one. The world's first autonomous behaviour follows the same rule:
    population is updated once per simulated day by a subsystem, which is zero per-tick cost and one
-   O(n) pass per day. See [docs/adr/0007-population.md](docs/adr/0007-population.md).
+   O(n) pass per day; capacity drifts once every ten days, also off the tick loop. Neither a
+   settlement nor its randomness is ever consulted between its own cadence. See
+   [docs/adr/0007-population.md](docs/adr/0007-population.md) and
+   [docs/adr/0010-deterministic-randomness.md](docs/adr/0010-deterministic-randomness.md).
 4. **Persistent data is versioned from day one.** Every save file carries a `data_version`, only
    forward migrations are allowed, and unreadable data is never overwritten. See
    [docs/persistence.md](docs/persistence.md) and [docs/adr/0003-persistence.md](docs/adr/0003-persistence.md).
@@ -77,13 +84,18 @@ expensive to retrofit later.
    [docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md).
 7. **A number needs a reason.** Population moves towards each settlement's subsistence capacity
    rather than rising unconditionally, so a settlement can be growing, shrinking or at equilibrium
-   and that is a visible, testable state. Capacity is a validated, persistent field with **no
-   mutator** — nothing in the simulation changes it yet, so no public setter was earned. See
-   [docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md).
-8. **Tests are part of the foundation.** The core has unit tests that run in under a second with
+   and that is a visible, testable state. Capacity is a validated, persistent field with **no public
+   mutator** — only the simulation's own coarse drift changes it, and no admin command can set it.
+   See [docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md).
+8. **Randomness is reproducible or it is a bug.** A draw is a pure function of a persisted seed, the
+   subsystem's stream, the simulation tick and a subject's id — stateless, so a restart cannot
+   desynchronise it and there is no wall clock, global state or iteration order anywhere in the
+   path. Two worlds with one seed evolve identically; two seeds diverge. See
+   [docs/adr/0010-deterministic-randomness.md](docs/adr/0010-deterministic-randomness.md).
+9. **Tests are part of the foundation.** The core has unit tests that run in under a second with
    no game, the glue's codec is tested against real NBT without launching one, and the whole chain
    is verified by launching the dev server. See [docs/testing.md](docs/testing.md).
-9. **No third-party code without provenance.** Source, licence and what we took must be recorded
+10. **No third-party code without provenance.** Source, licence and what we took must be recorded
    in [docs/provenance.md](docs/provenance.md) before code is copied.
 
 ## Build, test, run
@@ -105,7 +117,7 @@ Developer and administrative tooling, server-side, gated at the vanilla **gamema
 level. Not gameplay, and deliberately not a framework.
 
 ```
-/citystates status                      clock, schema version, subsystem ids, counts, persistence
+/citystates status                      clock, schema, subsystems, counts, random seed, persistence
 /citystates list                        one line per settlement, with population of capacity
 /citystates info <id>                   one settlement, including the history about it
 /citystates found <name> <x> <z> [dimension]
@@ -116,10 +128,12 @@ settlement created from a command is indistinguishable from one the simulation c
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
 `list` and `info` show the population/capacity pair because that is what an operator needs to tell
-"not growing" from "growing toward a target it has not reached" — but there is deliberately no
-command to *set* capacity, because the simulation has no operation that does. Reasoning:
-[docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md) and
-[docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md).
+"not growing" from "growing toward a target it has not reached", and `status` shows the seed so a
+surprising world can be reproduced — but there is deliberately no command to *set* capacity or to
+*change* the seed, because the simulation has no operation that does. Reasoning:
+[docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md),
+[docs/adr/0009-subsistence-capacity.md](docs/adr/0009-subsistence-capacity.md) and
+[docs/adr/0010-deterministic-randomness.md](docs/adr/0010-deterministic-randomness.md).
 
 ### Verifying the dev server headlessly
 
@@ -144,19 +158,19 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 5` with a tick
+The simulation data file is compressed NBT whose payload should read `data_version: 6` with a tick
 matching how long the server has been running (at most one save interval behind). Restarting must log
 the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v5, 2 settlement(s), 0 historical fact(s), 1 subsystem(s), persistent=true)
+City States simulation started at tick 24000 (data schema v6, 2 settlement(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true)
 ```
 
 Loading a world written by an older build must additionally log the upgrade, must not invent history
 it never had, and should come back with the fields it was missing:
 
 ```
-Upgraded simulation data from schema v4 to v5
+Upgraded simulation data from schema v5 to v6
 ```
 
 See [docs/testing.md](docs/testing.md) for what each layer of testing covers, and
@@ -191,10 +205,15 @@ See [docs/testing.md](docs/testing.md) for what each layer of testing covers, an
   current format has no discriminator because there is exactly one kind of fact. The second one
   is a schema change either way; deciding the shape once, with a real example, is worth more than
   guessing now.
-- **What eventually moves a settlement's capacity.** It is an abstract constant today. The first
-  system with an honest reason to change it — terrain, soil, a disaster, a build — will need a
-  narrow operation and a decision about whether capacity changes continuously or in steps
+- **What eventually moves a settlement's capacity.** Today it moves only because a seeded random
+  walk nudges it every ten days, which is a placeholder and not a cause. The first system with an
+  honest reason to change it — terrain, soil, a disaster, a build — will need a narrow operation and
+  a decision about whether capacity changes continuously or in steps
   ([ADR-0009](docs/adr/0009-subsistence-capacity.md)).
+- **The second thing that wants randomness.** `SimulationRandom` has one method, sized for one
+  consumer. A second random behaviour has to decide whether it belongs in that class, needs its own
+  stream, and is worth persisting — before it is added
+  ([ADR-0010](docs/adr/0010-deterministic-randomness.md)).
 - **Founding is quadratic.** `Settlements.create` is copy-on-write, so founding settlements one at a
   time is O(n²): ~5.5 s for 16,000, minutes by 100,000. A running server is unaffected (it bulk-loads
   a world and adds settlements as players found them), but a future bulk-founder would need a

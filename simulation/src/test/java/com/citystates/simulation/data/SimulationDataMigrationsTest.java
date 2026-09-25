@@ -17,14 +17,15 @@ class SimulationDataMigrationsTest {
 
     @Test
     void currentVersionPassesThroughUnchanged() {
-        SimulationData data = new SimulationData(SimulationData.CURRENT_VERSION, 4321L, List.of(), List.of());
+        SimulationData data = new SimulationData(
+                SimulationData.CURRENT_VERSION, 4321L, 98765L, List.of(), List.of());
 
         assertEquals(data, SimulationDataMigrations.migrate(data));
     }
 
     @Test
     void migratesVersionOneAllTheWayToTheCurrentVersion() {
-        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(1, 5000L, List.of(), List.of()));
+        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(1, 5000L, SimulationData.DEFAULT_SEED, List.of(), List.of()));
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(5000L, migrated.tick());
@@ -40,7 +41,7 @@ class SimulationDataMigrationsTest {
     @Test
     void migratesVersionTwoKeepingSettlementsAndInventingNoHistory() {
         List<Settlement> settlements = List.of(settlement(1L, "Aquileia", 1200L), settlement(2L, "Ravenna", 3600L));
-        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(2, 4800L, settlements, List.of()));
+        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(2, 4800L, SimulationData.DEFAULT_SEED, settlements, List.of()));
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
@@ -56,12 +57,12 @@ class SimulationDataMigrationsTest {
     @Test
     void migratesVersionThreeStampingTheVersionAndAddingNothing() {
         List<Settlement> settlements = List.of(settlement(1L, "Aquileia", 1200L));
-        SimulationData versionThree = new SimulationData(3, 4800L, settlements, List.of());
+        SimulationData versionThree = new SimulationData(3, 4800L, SimulationData.DEFAULT_SEED, settlements, List.of());
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionThree);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(5, migrated.dataVersion());
+        assertEquals(6, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
@@ -75,26 +76,82 @@ class SimulationDataMigrationsTest {
     @Test
     void migratesVersionFourStampingTheVersionAndAddingNothing() {
         List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
-        SimulationData versionFour = new SimulationData(4, 4800L, settlements, List.of());
+        SimulationData versionFour = new SimulationData(4, 4800L, SimulationData.DEFAULT_SEED, settlements, List.of());
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionFour);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(5, migrated.dataVersion());
+        assertEquals(6, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
         assertEquals(137L, migrated.settlements().get(0).population());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
     }
 
+    /**
+     * The newest chain link: a v5 world becomes a v6 world with its settlements and capacities
+     * intact, and takes the one documented legacy seed.
+     *
+     * <p>The seed policy is the interesting part. A v5 file predates randomness, so there is nothing
+     * in it to recover a seed from, and inventing one per world from its clock or contents would be
+     * exactly the wall-clock dependence the seed exists to prevent. So every seedless world — every
+     * upgraded world and every brand new one — takes the same fixed constant, and the value is
+     * asserted here so that changing the policy is a visible, deliberate edit.
+     */
+    @Test
+    void migratesVersionFiveTakingTheDocumentedLegacySeed() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        SimulationData versionFive = new SimulationData(
+                5, 4800L, SimulationData.DEFAULT_SEED, settlements, List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionFive);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(6, migrated.dataVersion());
+        assertEquals(4800L, migrated.tick());
+        assertEquals(settlements, migrated.settlements());
+        assertEquals(SimulationData.DEFAULT_SEED, migrated.seed());
+        assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
+    }
+
+    /**
+     * The legacy policy in its strongest form: a v5 world and a brand new one end on the same seed,
+     * and that seed is a constant rather than something derived from the world. Pinned because a
+     * policy that quietly started deriving seeds per world would be a wall-clock dependency wearing
+     * a migration's clothes.
+     */
+    @Test
+    void aSeedlessWorldAndAFreshOneShareTheSameDocumentedSeed() {
+        SimulationData upgraded = SimulationDataMigrations.migrate(
+                new SimulationData(5, 4800L, SimulationData.DEFAULT_SEED, List.of(), List.of()));
+        SimulationData fresh = SimulationData.fresh();
+
+        assertEquals(SimulationData.DEFAULT_SEED, upgraded.seed());
+        assertEquals(SimulationData.DEFAULT_SEED, fresh.seed());
+        // And the constant is a fixed value, not a function of anything in the data.
+        assertEquals(0x4369747953746565L, SimulationData.DEFAULT_SEED,
+                "the legacy seed policy changed; that is a decision, not a refactor");
+    }
+
+    /** An existing seed is carried forward by the step rather than overwritten by the default. */
+    @Test
+    void aStepNeverOverwritesASeedThatIsAlreadyPresent() {
+        SimulationData withOwnSeed = new SimulationData(
+                SimulationData.CURRENT_VERSION, 4800L, 4242L, List.of(), List.of());
+
+        assertEquals(4242L, SimulationDataMigrations.migrate(withOwnSeed).seed());
+        assertEquals(4242L, withOwnSeed.withTick(9999L).seed(),
+                "withTick must not disturb the seed either");
+    }
+
     /** A step owns its literal version: the v1 step must still produce v2 once v4 exists. */
     @Test
     void aStepProducesItsOwnLiteralVersionNotTheCurrentOne() {
         Map<Integer, SimulationDataMigrations.Step> steps = Map.of(
-                1, data -> new SimulationData(2, data.tick(), data.settlements(), data.history()),
-                2, data -> new SimulationData(3, data.tick(), data.settlements(), data.history()));
+                1, data -> new SimulationData(2, data.tick(), data.seed(), data.settlements(), data.history()),
+                2, data -> new SimulationData(3, data.tick(), data.seed(), data.settlements(), data.history()));
 
-        SimulationData onlyOneStep = SimulationDataMigrations.migrate(new SimulationData(1, 7L, List.of(), List.of()), steps, 2);
+        SimulationData onlyOneStep = SimulationDataMigrations.migrate(new SimulationData(1, 7L, SimulationData.DEFAULT_SEED, List.of(), List.of()), steps, 2);
 
         assertEquals(2, onlyOneStep.dataVersion());
     }
@@ -102,7 +159,7 @@ class SimulationDataMigrationsTest {
     @Test
     void rejectsDataWrittenByANewerBuild() {
         SimulationData fromTheFuture =
-                new SimulationData(SimulationData.CURRENT_VERSION + 1, 0L, List.of(), List.of());
+                new SimulationData(SimulationData.CURRENT_VERSION + 1, 0L, SimulationData.DEFAULT_SEED, List.of(), List.of());
 
         UnsupportedDataVersionException thrown = assertThrows(UnsupportedDataVersionException.class,
                 () -> SimulationDataMigrations.migrate(fromTheFuture));
@@ -115,7 +172,7 @@ class SimulationDataMigrationsTest {
     @Test
     void rejectsUnversionedOrCorruptData() {
         UnsupportedDataVersionException thrown = assertThrows(UnsupportedDataVersionException.class,
-                () -> SimulationDataMigrations.migrate(new SimulationData(0, 10L, List.of(), List.of())));
+                () -> SimulationDataMigrations.migrate(new SimulationData(0, 10L, SimulationData.DEFAULT_SEED, List.of(), List.of())));
 
         assertEquals(0, thrown.foundVersion());
         assertTrue(thrown.getMessage().contains("not versioned"));
@@ -124,7 +181,7 @@ class SimulationDataMigrationsTest {
     @Test
     void rejectsAnOlderVersionWithNoRegisteredStep() {
         UnsupportedDataVersionException thrown = assertThrows(UnsupportedDataVersionException.class,
-                () -> SimulationDataMigrations.migrate(new SimulationData(1, 0L, List.of(), List.of()), Map.of(), 2));
+                () -> SimulationDataMigrations.migrate(new SimulationData(1, 0L, SimulationData.DEFAULT_SEED, List.of(), List.of()), Map.of(), 2));
 
         assertTrue(thrown.getMessage().contains("no migration step"));
     }
@@ -132,12 +189,12 @@ class SimulationDataMigrationsTest {
     @Test
     void appliesStepsInOrderUntilTheTargetVersion() {
         Map<Integer, SimulationDataMigrations.Step> steps = Map.of(
-                1, data -> new SimulationData(2, data.tick() + 100L, data.settlements(), data.history()),
-                2, data -> new SimulationData(3, data.tick() * 2L, data.settlements(), data.history()));
+                1, data -> new SimulationData(2, data.tick() + 100L, data.seed(), data.settlements(), data.history()),
+                2, data -> new SimulationData(3, data.tick() * 2L, data.seed(), data.settlements(), data.history()));
 
-        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(1, 5L, List.of(), List.of()), steps, 3);
+        SimulationData migrated = SimulationDataMigrations.migrate(new SimulationData(1, 5L, SimulationData.DEFAULT_SEED, List.of(), List.of()), steps, 3);
 
-        assertEquals(new SimulationData(3, (5L + 100L) * 2L, List.of(), List.of()), migrated);
+        assertEquals(new SimulationData(3, (5L + 100L) * 2L, SimulationData.DEFAULT_SEED, List.of(), List.of()), migrated);
     }
 
     @Test
@@ -145,24 +202,24 @@ class SimulationDataMigrationsTest {
         Map<Integer, SimulationDataMigrations.Step> broken = Map.of(1, data -> data);
 
         IllegalStateException thrown = assertThrows(IllegalStateException.class,
-                () -> SimulationDataMigrations.migrate(new SimulationData(1, 0L, List.of(), List.of()), broken, 2));
+                () -> SimulationDataMigrations.migrate(new SimulationData(1, 0L, SimulationData.DEFAULT_SEED, List.of(), List.of()), broken, 2));
 
         assertTrue(thrown.getMessage().contains("must produce v2"));
     }
 
     @Test
     void rejectsANegativeTick() {
-        assertThrows(IllegalArgumentException.class, () -> new SimulationData(1, -1L, List.of(), List.of()));
+        assertThrows(IllegalArgumentException.class, () -> new SimulationData(1, -1L, SimulationData.DEFAULT_SEED, List.of(), List.of()));
     }
 
     @Test
     void rejectsMissingLists() {
-        assertThrows(NullPointerException.class, () -> new SimulationData(3, 0L, null, null));
-        assertThrows(NullPointerException.class, () -> new SimulationData(3, 0L, List.of(), null));
+        assertThrows(NullPointerException.class, () -> new SimulationData(3, 0L, SimulationData.DEFAULT_SEED, null, null));
+        assertThrows(NullPointerException.class, () -> new SimulationData(3, 0L, SimulationData.DEFAULT_SEED, List.of(), null));
         assertThrows(NullPointerException.class,
-                () -> new SimulationData(3, 0L, Arrays.asList(null, null), List.of()));
+                () -> new SimulationData(3, 0L, SimulationData.DEFAULT_SEED, Arrays.asList(null, null), List.of()));
         assertThrows(NullPointerException.class,
-                () -> new SimulationData(3, 0L, List.of(), Arrays.asList(null, null)));
+                () -> new SimulationData(3, 0L, SimulationData.DEFAULT_SEED, List.of(), Arrays.asList(null, null)));
     }
 
     @Test

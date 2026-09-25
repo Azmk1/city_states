@@ -10,7 +10,9 @@ import java.util.Objects;
  * <p>Subsistence capacity is an abstract limit on how many people the settlement's current conditions
  * can sustainably support. It is deliberately not a food inventory or an economic model. Population
  * moves one person towards it once per simulated day, which is the smallest causal relationship the
- * simulation can carry. See {@code docs/adr/0009-subsistence-capacity.md}.
+ * simulation can carry, and {@link SubsistenceDriftSubsystem} nudges it now and then as conditions
+ * change. See {@code docs/adr/0009-subsistence-capacity.md} and
+ * {@code docs/adr/0010-deterministic-randomness.md}.
  *
  * <p>A settlement does not tick. It is state that other systems read and update at their own coarse
  * cadence; nothing iterates settlements per Minecraft tick merely because they exist. See
@@ -43,6 +45,22 @@ public record Settlement(
     public static final long INITIAL_CAPACITY = 200L;
 
     /**
+     * Smallest capacity a settlement may have. Zero, and not below: a place can sustain nobody, but
+     * a negative number of people is not a state the model can describe.
+     */
+    public static final long MIN_CAPACITY = 0L;
+
+    /**
+     * Largest capacity a settlement may have.
+     *
+     * <p>A named, obviously artificial ceiling. The drift subsystem is the only thing that changes
+     * capacity, and it clamps to these bounds, so no sequence of draws can walk a settlement past
+     * them however long the world runs. The number is not a claim about how many people a real
+     * place feeds; it is the edge of the placeholder until farming, resources and weather exist.
+     */
+    public static final long MAX_CAPACITY = 500L;
+
+    /**
      * Convenience constructor for a newly founded settlement: the founding population and the
      * founding capacity. Persisted settlements are decoded with the canonical constructor so their
      * saved numbers are retained.
@@ -59,22 +77,40 @@ public record Settlement(
         if (population < 0L) {
             throw new IllegalArgumentException("population must not be negative but was " + population);
         }
-        if (subsistenceCapacity < 0L) {
+        if (subsistenceCapacity < MIN_CAPACITY) {
             throw new IllegalArgumentException(
                     "subsistence capacity must not be negative but was " + subsistenceCapacity);
+        }
+        if (subsistenceCapacity > MAX_CAPACITY) {
+            throw new IllegalArgumentException(
+                    "subsistence capacity must not exceed " + MAX_CAPACITY + " but was " + subsistenceCapacity);
         }
     }
 
     /**
      * The internal immutable replacement used only by the settlement population simulation. There
-     * is deliberately no public setter and no general-purpose mutation API, and in particular no
-     * way to change subsistence capacity: nothing in the simulation can change it yet, and an
-     * operation that could would be one nobody had earned.
+     * is deliberately no public setter and no general-purpose mutation API. Capacity has its own
+     * package-private replacement below, so neither field is writable by a command or any caller
+     * outside this package.
      */
     Settlement withPopulation(long newPopulation) {
         return newPopulation == population
                 ? this
                 : new Settlement(id, name, foundedAt, location, newPopulation, subsistenceCapacity);
+    }
+
+    /**
+     * The internal immutable replacement used only by the settlement subsistence-drift simulation.
+     *
+     * <p>Package-private, like {@link #withPopulation}, and for the same reason: the simulation owns
+     * its own state, and a public setter would be the way a command or a careless caller bypasses
+     * the rule that capacity changes by small bounded steps rather than to any chosen number. No
+     * public mutation API exists, and none is added for convenience.
+     */
+    Settlement withSubsistenceCapacity(long newCapacity) {
+        return newCapacity == subsistenceCapacity
+                ? this
+                : new Settlement(id, name, foundedAt, location, population, newCapacity);
     }
 
     /** What this settlement's conditions can sustain today. Never negative. */

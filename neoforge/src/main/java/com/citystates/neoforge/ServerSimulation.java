@@ -2,6 +2,7 @@ package com.citystates.neoforge;
 
 import com.citystates.neoforge.persistence.SavedSimulationState;
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
@@ -9,6 +10,7 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlements;
+import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,22 +90,29 @@ public final class ServerSimulation {
                             + "so the existing data file is preserved for inspection.");
         }
 
+        // The random source is rebuilt from the persisted seed on every load. It is stateless, so
+        // there is no cursor to restore: the same seed and the same tick always give the same draw,
+        // which is what lets a restarted world continue its random sequence rather than restart it.
+        SimulationRandom random = new SimulationRandom(restored.seed());
         SimulationContext context = new SimulationContext(
-                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history);
+                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random);
 
-        // The world's autonomous systems, registered here and nowhere else. Population is the
-        // first, and it runs once per simulated day: no player action, no per-tick cost, and
-        // settlements themselves remain state that nothing ticks. See
-        // docs/adr/0007-population.md.
-        WorldSimulation simulation = new WorldSimulation(context, List.of(new PopulationSubsystem()));
+        // The world's autonomous systems, registered here and nowhere else. Both run on a coarse
+        // cadence: population once per simulated day, subsistence drift once every ten days. No
+        // player action, no per-tick cost, and settlements themselves remain state that nothing
+        // ticks. Order is the order listed: population reacts to the capacity as of the previous
+        // drift on a shared boundary, which is a fixed, documented rule rather than an accident.
+        // See docs/adr/0007-population.md and docs/adr/0010-deterministic-randomness.md.
+        WorldSimulation simulation = new WorldSimulation(context,
+                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
         simulation.restoreTick(restored.tick());
 
         ACTIVE.put(server, new ServerSimulation(simulation, savedState, persistent));
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
-                        + "{} historical fact(s), {} subsystem(s), persistent={})",
+                        + "{} historical fact(s), {} subsystem(s), seed={}, persistent={})",
                 simulation.tickCount(), restored.dataVersion(), settlements.size(), history.size(),
-                simulation.subsystemIds().size(), persistent);
+                simulation.subsystemIds().size(), restored.seed(), persistent);
     }
 
     @SubscribeEvent
@@ -135,6 +144,7 @@ public final class ServerSimulation {
         savedState.applyData(new SimulationData(
                 SimulationData.CURRENT_VERSION,
                 simulation.tickCount(),
+                simulation.randomSeed(),
                 simulation.settlements().all(),
                 simulation.history().all()));
     }
@@ -157,6 +167,17 @@ public final class ServerSimulation {
     /** The live simulation. The only way to reach simulation state from outside this class. */
     WorldSimulation simulation() {
         return simulation;
+    }
+
+    /**
+     * The world's persisted random seed, for the admin status output.
+     *
+     * <p>Readable but not settable. There is no command to change it, because changing a world's
+     * seed is a decision about replaying that world from the beginning rather than an operation the
+     * running simulation has; see {@code docs/adr/0010-deterministic-randomness.md}.
+     */
+    long randomSeed() {
+        return simulation.randomSeed();
     }
 
     /**

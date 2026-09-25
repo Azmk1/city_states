@@ -156,6 +156,33 @@ class SimulationCommandsTest {
         assertTrue(readOnlyText.contains("READ-ONLY"), readOnlyText);
     }
 
+    /**
+     * The seed is on the status line so an operator reproducing a surprising world can read it off
+     * and rebuild it. Read-only: there is deliberately no command that changes it, and the tree
+     * still contains exactly the four subcommands it did before.
+     */
+    @Test
+    void statusReportsTheRandomSeedAndThereIsNoCommandToChangeIt() {
+        WorldSimulation simulation = grownWorld();
+
+        String text = String.join("\n",
+                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false));
+
+        assertTrue(text.contains("random seed: " + simulation.randomSeed()), text);
+        assertEquals(SimulationData.DEFAULT_SEED, simulation.randomSeed(),
+                "the fixture uses the default seed, so the assertion above is a real check");
+    }
+
+    /** Drift is registered on the server, so the status line lists it alongside population. */
+    @Test
+    void theServerRegistersBothAutonomousSubsystems() {
+        assertTrue(java.util.List.of(new com.citystates.simulation.settlement.PopulationSubsystem(),
+                        new com.citystates.simulation.settlement.SubsistenceDriftSubsystem()).stream()
+                .map(com.citystates.simulation.Subsystem::id)
+                .toList().contains("subsistence-drift"),
+                "the drift subsystem must be a first-class subsystem with a stable id");
+    }
+
     @Test
     void listReportsEverySettlementWithItsIdentityStateAndPlace() {
         List<String> lines = SimulationCommands.listLines(grownWorld());

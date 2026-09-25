@@ -1,10 +1,12 @@
 package com.citystates.simulation.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
@@ -16,6 +18,7 @@ import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
+import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -27,6 +30,12 @@ import org.junit.jupiter.api.Test;
  * a simulation actually loses data when it loses data.
  */
 class SimulationDataRoundTripTest {
+
+    /**
+     * The seed these worlds are built and saved with. Not the default: a round-trip test that used
+     * the default could not tell "the seed survived" from "the default was re-applied on read".
+     */
+    private static final long SEED = 0x5EED_1234_ABCDL;
 
     /** The core needs almost nothing from the world to run, which is the point of the port. */
     private static final WorldView NO_WORLD = new WorldView() {
@@ -47,7 +56,7 @@ class SimulationDataRoundTripTest {
         live.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         live.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
 
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, 4800L, live.all(), List.of());
+        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, live.all(), List.of());
 
         SimulationData loaded = SimulationDataMigrations.migrate(saved);
         Settlements reloaded = Settlements.restore(loaded.settlements());
@@ -77,7 +86,7 @@ class SimulationDataRoundTripTest {
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
 
         SimulationData saved = new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
 
         SimulationData loaded = SimulationDataMigrations.migrate(saved);
         Settlements reloadedSettlements = Settlements.restore(loaded.settlements());
@@ -105,7 +114,7 @@ class SimulationDataRoundTripTest {
         live.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
 
         Settlements reloaded = Settlements.restore(SimulationDataMigrations.migrate(
-                        new SimulationData(SimulationData.CURRENT_VERSION, 4800L, live.all(), List.of()))
+                        new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, live.all(), List.of()))
                 .settlements());
 
         Settlement next = reloaded.create("Verona", SimulationTime.of(7200L), WorldPosition.overworld(0, 0));
@@ -131,7 +140,7 @@ class SimulationDataRoundTripTest {
         advanceDays(simulation, 37L);
 
         SimulationData saved = new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
 
         SimulationData loaded = SimulationDataMigrations.migrate(saved);
         Settlements reloaded = Settlements.restore(loaded.settlements());
@@ -164,7 +173,7 @@ class SimulationDataRoundTripTest {
         assertEquals(Settlement.INITIAL_CAPACITY, settlements.all().get(0).population());
 
         SimulationData loaded = SimulationDataMigrations.migrate(new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all()));
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all()));
         WorldSimulation resumed = new WorldSimulation(
                 new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
                         Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
@@ -172,6 +181,110 @@ class SimulationDataRoundTripTest {
         advanceDays(resumed, 30L);
 
         assertEquals(Settlement.INITIAL_CAPACITY, resumed.settlements().all().get(0).population());
+    }
+
+    /**
+     * The seed is world state, so the projection has to carry it: a world saved with a chosen seed
+     * reloads with that exact seed, not the default.
+     *
+     * <p>This is the foundation the restart-continuity proof stands on. If the seed were not
+     * persisted, a restarted world would silently be a different world, and every claim of
+     * reproducibility would quietly be false.
+     */
+    @Test
+    void theSeedSurvivesSavingAndReloadingUnchanged() {
+        SimulationData saved = new SimulationData(
+                SimulationData.CURRENT_VERSION, 4800L, SEED, List.of(), List.of());
+
+        SimulationData loaded = SimulationDataMigrations.migrate(saved);
+
+        assertEquals(SEED, loaded.seed());
+        assertTrue(loaded.isCurrent());
+    }
+
+    /**
+     * A world saved with one seed and resumed with a different one is a different world. Asserted
+     * so the seed cannot quietly stop mattering: it is the input, not decoration.
+     */
+    @Test
+    void aDifferentSeedMakesADifferentWorld() {
+        List<Long> first = capacitiesAfterRuns(60L, SEED);
+        List<Long> second = capacitiesAfterRuns(60L, SEED + 1L);
+
+        assertNotEquals(first, second, "changing the seed must change how the world evolves");
+    }
+
+    /**
+     * Save, reload, and the random sequence continues rather than restarting.
+     *
+     * <p>The strong form of the property: a world run straight through and a world that was saved
+     * and reloaded partway must end up in the same place. A world that re-seeded itself on load, or
+     * restarted its generator, would repeat values it had already used and diverge here.
+     */
+    @Test
+    void saveAndReloadContinuesTheRandomSequenceRatherThanRestartingIt() {
+        Settlements straightThrough = Settlements.empty();
+        WorldSimulation continuous = worldWith(straightThrough, SEED);
+        continuous.restoreTick(0L);
+        continuous.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+
+        // The same world, but saved and rebuilt from its data halfway through.
+        Settlements interrupted = Settlements.empty();
+        WorldSimulation beforeReload = worldWith(interrupted, SEED);
+        beforeReload.restoreTick(0L);
+        beforeReload.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+
+        long reloadAfter = 30L * SubsistenceDriftSubsystem.DRIFT_INTERVAL_DAYS * SimulationTime.TICKS_PER_DAY;
+        for (long run = 1L; run <= 30L; run++) {
+            advanceToDriftBoundary(continuous, run);
+            advanceToDriftBoundary(beforeReload, run);
+        }
+
+        SimulationData reloaded = SimulationDataMigrations.migrate(new SimulationData(
+                SimulationData.CURRENT_VERSION, beforeReload.tickCount(), beforeReload.randomSeed(),
+                interrupted.all(), beforeReload.history().all()));
+        WorldSimulation resumed = new WorldSimulation(
+                new SimulationContext(SimulationTime.of(reloaded.tick()), NO_WORLD,
+                        Settlements.restore(reloaded.settlements()), WorldHistory.restore(reloaded.history()),
+                        new SimulationRandom(reloaded.seed())),
+                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+
+        // Finish both worlds over the same remaining span and compare.
+        long driftRunsLeft = 60L - 30L;
+        for (long run = 30L + 1L; run <= 60L; run++) {
+            advanceToDriftBoundary(continuous, run);
+            advanceToDriftBoundary(resumed, run);
+        }
+
+        assertEquals(continuous.settlements().all(), resumed.settlements().all(),
+                "a reloaded world must continue the sequence, not restart it (checked over "
+                        + driftRunsLeft + " further drift runs)");
+    }
+
+    private static WorldSimulation worldWith(Settlements settlements, long seed) {
+        return new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, WorldHistory.empty(),
+                        new SimulationRandom(seed)),
+                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+    }
+
+    private static void advanceToDriftBoundary(WorldSimulation simulation, long run) {
+        long interval = SubsistenceDriftSubsystem.DRIFT_INTERVAL_DAYS * SimulationTime.TICKS_PER_DAY;
+        long target = run * interval;
+        while (simulation.tickCount() < target) {
+            simulation.tick();
+        }
+    }
+
+    private static List<Long> capacitiesAfterRuns(long driftRuns, long seed) {
+        Settlements settlements = Settlements.empty();
+        WorldSimulation simulation = worldWith(settlements, seed);
+        simulation.restoreTick(0L);
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+        for (long run = 1L; run <= driftRuns; run++) {
+            advanceToDriftBoundary(simulation, run);
+        }
+        return settlements.all().stream().map(Settlement::subsistenceCapacity).toList();
     }
 
     /**
@@ -199,9 +312,8 @@ class SimulationDataRoundTripTest {
         simulation.foundSettlement("Ravenna", WorldPosition.overworld(-40, 200));
         advanceDays(simulation, 10L);
         return new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
     }
-
     private static void advanceDays(WorldSimulation simulation, long days) {
         long ticks = days * SimulationTime.TICKS_PER_DAY;
         for (long i = 0L; i < ticks; i++) {
@@ -211,7 +323,7 @@ class SimulationDataRoundTripTest {
 
     @Test
     void aVersionOneWorldReloadsAsAWorldWithoutSettlementsOrHistory() {
-        SimulationData fromOlderBuild = new SimulationData(1, 12_000L, List.of(), List.of());
+        SimulationData fromOlderBuild = new SimulationData(1, 12_000L, SimulationData.DEFAULT_SEED, List.of(), List.of());
 
         SimulationData migrated = SimulationDataMigrations.migrate(fromOlderBuild);
 
@@ -231,7 +343,7 @@ class SimulationDataRoundTripTest {
         Settlements fromOlderBuild = Settlements.empty();
         fromOlderBuild.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         fromOlderBuild.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
-        SimulationData versionTwo = new SimulationData(2, 4800L, fromOlderBuild.all(), List.of());
+        SimulationData versionTwo = new SimulationData(2, 4800L, SimulationData.DEFAULT_SEED, fromOlderBuild.all(), List.of());
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionTwo);
 
@@ -252,7 +364,7 @@ class SimulationDataRoundTripTest {
         Settlements fromOlderBuild = Settlements.empty();
         fromOlderBuild.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         SettlementFounded fact = new SettlementFounded(SimulationTime.of(1200L), fromOlderBuild.all().get(0));
-        SimulationData versionThree = new SimulationData(3, 4800L, fromOlderBuild.all(), List.of(fact));
+        SimulationData versionThree = new SimulationData(3, 4800L, SimulationData.DEFAULT_SEED, fromOlderBuild.all(), List.of(fact));
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionThree);
 
@@ -275,7 +387,7 @@ class SimulationDataRoundTripTest {
     void aVersionFourWorldKeepsItsPopulationAndTakesTheFoundingCapacity() {
         Settlement fromOlderBuild = new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(1200L),
                 WorldPosition.overworld(64, -32), 137L, Settlement.INITIAL_CAPACITY);
-        SimulationData versionFour = new SimulationData(4, 4800L, List.of(fromOlderBuild), List.of());
+        SimulationData versionFour = new SimulationData(4, 4800L, SimulationData.DEFAULT_SEED, List.of(fromOlderBuild), List.of());
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionFour);
 
@@ -295,7 +407,7 @@ class SimulationDataRoundTripTest {
                 SimulationTime.of(1200L), live.all().get(0)));
 
         SimulationData data = new SimulationData(
-                SimulationData.CURRENT_VERSION, 4800L, live.all(), history.all());
+                SimulationData.CURRENT_VERSION, 4800L, SEED, live.all(), history.all());
 
         live.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
         history.record(new SettlementFounded(
@@ -312,7 +424,7 @@ class SimulationDataRoundTripTest {
     void reTickKeepsTheSchemaVersionAndEverythingElse() {
         Settlements live = Settlements.empty();
         live.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
-        SimulationData data = new SimulationData(SimulationData.CURRENT_VERSION, 100L, live.all(), List.of());
+        SimulationData data = new SimulationData(SimulationData.CURRENT_VERSION, 100L, SEED, live.all(), List.of());
 
         SimulationData later = data.withTick(200L);
 

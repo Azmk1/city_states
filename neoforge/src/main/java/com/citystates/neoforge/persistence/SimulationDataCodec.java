@@ -30,10 +30,10 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
- *       location and no history, schema 3 files have no population, and schema 4 files have no
- *       subsistence capacity; all of them must still decode. The default a missing field takes is
- *       its historical meaning — see the comments on each field — and files written now always
- *       carry them.
+ *       location and no history, schema 3 files have no population, schema 4 files have no
+ *       subsistence capacity, and schema 5 files have no seed; all of them must still decode. The
+ *       default a missing field takes is its historical meaning — see the comments on each field —
+ *       and files written now always carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
  *       exception escape is intentional: the caller treats an undecodable file as unreadable and
  *       leaves it alone, rather than silently repairing somebody's world into something plausible.
@@ -83,6 +83,21 @@ final class SimulationDataCodec {
             .xmap(optionalCapacity -> optionalCapacity.orElse(Settlement.INITIAL_CAPACITY),
                     capacity -> Optional.of(capacity));
 
+    /**
+     * The world's random seed, always written and tolerated as absent.
+     *
+     * <p>Absent means "the build that wrote this file had no seed", which means the world predates
+     * randomness. There is nothing in such a file to recover a seed from, and deriving one from the
+     * clock or the contents would be inventing a fact — and would reintroduce the wall-clock
+     * dependence the seed exists to prevent — so every seedless world takes the one documented
+     * default. A world that has a seed keeps exactly the seed it had, which is what makes a
+     * restarted world continue its random sequence rather than starting a new one.
+     * See {@code docs/adr/0010-deterministic-randomness.md}.
+     */
+    private static final MapCodec<Long> SEED_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.SEED)
+            .xmap(optionalSeed -> optionalSeed.orElse(SimulationData.DEFAULT_SEED), Optional::of);
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
@@ -100,6 +115,7 @@ final class SimulationDataCodec {
                     SettlementId.of(id), name, SimulationTime.of(foundedAt),
                     new WorldPosition(dimension, x, z), population, capacity)));
 
+
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact
      * records what was true when it happened rather than pointing at whatever is true later.
@@ -113,6 +129,9 @@ final class SimulationDataCodec {
     static final Codec<SimulationData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.INT.fieldOf(PersistedFields.DATA_VERSION).forGetter(SimulationData::dataVersion),
                     Codec.LONG.fieldOf(PersistedFields.TICK).forGetter(SimulationData::tick),
+                    // Tolerated as absent because schemas 1 to 5 had no seed; a world without one
+                    // takes the single documented default, and keeps its own once it has one.
+                    SEED_CODEC.forGetter(SimulationData::seed),
                     // Tolerated as absent because schema 1 had no settlement list — and it can only
                     // ever have meant "no settlements", so no default is at risk here.
                     optionalOnReadAlwaysWritten(SETTLEMENT_CODEC, PersistedFields.SETTLEMENTS)

@@ -1,6 +1,8 @@
 package com.citystates.neoforge.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +37,12 @@ import org.junit.jupiter.api.Test;
  * schema still loads.
  */
 class SimulationDataCodecTest {
+
+    /**
+     * The seed these fixtures carry. Deliberately not {@link SimulationData#DEFAULT_SEED}, so a test
+     * can tell "the seed was written and read back" from "the default was applied on read".
+     */
+    private static final long SEED = 0xA5A5_1234_5678L;
 
     private static final WorldView NO_WORLD = new WorldView() {
         @Override
@@ -248,6 +256,120 @@ class SimulationDataCodecTest {
     }
 
     /**
+     * The seed is written explicitly, even when it is the default, so a file this build writes
+     * describes its own reproducibility rather than leaving a reader to infer it from a constant.
+     */
+    @Test
+    void alwaysWritesTheSeedEvenWhenItIsTheDefault() {
+        CompoundTag encoded = encode(SimulationData.fresh());
+
+        assertTrue(encoded.contains(PersistedFields.SEED),
+                "the seed must be written, or a reader has to guess how this world was generated");
+        assertEquals(SimulationData.DEFAULT_SEED,
+                encoded.getLong(PersistedFields.SEED).orElseThrow());
+    }
+
+    /** A chosen seed survives the NBT round trip exactly, rather than being defaulted on read. */
+    @Test
+    void roundTripsAChosenSeedUnchanged() {
+        SimulationData data = new SimulationData(
+                SimulationData.CURRENT_VERSION, 4800L, SEED, List.of(), List.of());
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(SEED, decoded.seed());
+        assertEquals(SEED, decode(encode(decoded)).seed());
+    }
+
+    /**
+     * The upgrade path for the build that shipped subsistence capacity but no seed: a version 5
+     * document has no seed anywhere, and the world takes the one documented legacy seed.
+     *
+     * <p>The point of the test is the absence. There is nothing in a v5 file to recover a seed from,
+     * so a decoder that invented one — from the tick, the settlements, anything — would pass a
+     * round-trip test and fail here. Every seedless world gets the same constant, which is what
+     * makes an upgraded world's evolution reproducible across installs.
+     */
+    @Test
+    void decodesAVersionFiveDocumentWithoutASeedUsingTheLegacyDefault() {
+        CompoundTag writtenByVersionFive = encode(dataWithTwoSettlements());
+        writtenByVersionFive.putInt(PersistedFields.DATA_VERSION, 5);
+        writtenByVersionFive.remove(PersistedFields.SEED);
+
+        assertFalse(writtenByVersionFive.contains(PersistedFields.SEED),
+                "the fixture must actually lack a seed, or this proves nothing");
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionFive)
+                .getOrThrow();
+
+        assertEquals(5, decoded.dataVersion());
+        assertEquals(SimulationData.DEFAULT_SEED, decoded.seed());
+        assertEquals(2, decoded.settlements().size());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertTrue(migrated.isCurrent());
+        assertEquals(SimulationData.DEFAULT_SEED, migrated.seed(),
+                "a seedless world must keep the documented default after migration");
+    }
+
+    /** Re-saving a migrated seedless document writes the legacy seed explicitly. */
+    @Test
+    void reSavingAVersionFiveDocumentWritesTheLegacySeedExplicitly() {
+        CompoundTag writtenByVersionFive = encode(dataWithTwoSettlements());
+        writtenByVersionFive.putInt(PersistedFields.DATA_VERSION, 5);
+        writtenByVersionFive.remove(PersistedFields.SEED);
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionFive)
+                .getOrThrow();
+        CompoundTag reSaved = encode(SimulationDataMigrations.migrate(decoded));
+
+        assertEquals(SimulationData.CURRENT_VERSION, reSaved.getInt(PersistedFields.DATA_VERSION).orElseThrow());
+        assertEquals(SimulationData.DEFAULT_SEED, reSaved.getLong(PersistedFields.SEED).orElseThrow(),
+                "the legacy seed must be written out, so the next build reads a value rather than a default");
+    }
+
+    /** A v1 file has no seed either, and takes the same default: every seedless world agrees. */
+    @Test
+    void aVersionOneDocumentAlsoTakesTheLegacySeed() {
+        CompoundTag writtenByVersionOne = new CompoundTag();
+        writtenByVersionOne.putInt(PersistedFields.DATA_VERSION, 1);
+        writtenByVersionOne.putLong(PersistedFields.TICK, 12_000L);
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionOne)
+                .getOrThrow();
+
+        assertEquals(SimulationData.DEFAULT_SEED, decoded.seed());
+        assertEquals(SimulationData.DEFAULT_SEED, SimulationDataMigrations.migrate(decoded).seed());
+    }
+
+    /** A negative seed is legal: the whole long range is usable and nothing sorts or compares it. */
+    @Test
+    void acceptsANegativeSeed() {
+        SimulationData data = new SimulationData(
+                SimulationData.CURRENT_VERSION, 0L, Long.MIN_VALUE, List.of(), List.of());
+
+        assertEquals(Long.MIN_VALUE, decode(encode(data)).seed());
+    }
+
+    /**
+     * Two worlds that differ only in their seed encode to different documents, so the seed is
+     * genuinely part of the saved state rather than a field that happens to be written.
+     */
+    @Test
+    void twoSeedsEncodeToDifferentDocuments() {
+        CompoundTag first = encode(new SimulationData(
+                SimulationData.CURRENT_VERSION, 0L, 1L, List.of(), List.of()));
+        CompoundTag second = encode(new SimulationData(
+                SimulationData.CURRENT_VERSION, 0L, 2L, List.of(), List.of()));
+
+        assertNotEquals(first, second);
+    }
+
+    /**
      * The upgrade path for the build that shipped population but not subsistence capacity: a version
      * 4 document has a population on every settlement and no capacity, and the capacity takes the
      * founding baseline rather than being rejected or invented per settlement. The saved population
@@ -389,7 +511,7 @@ class SimulationDataCodecTest {
             }
         }
         return new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
     }
 
     /**
@@ -420,7 +542,7 @@ class SimulationDataCodecTest {
         settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         settlements.create("Ravenna", SimulationTime.of(3600L),
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
-        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, settlements.all(), List.of());
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(), List.of());
     }
 
     /** Built through the simulation, so the history under test is history the model actually produced. */
@@ -439,7 +561,7 @@ class SimulationDataCodecTest {
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
 
         return new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
     }
 
     private static CompoundTag encode(SimulationData data) {

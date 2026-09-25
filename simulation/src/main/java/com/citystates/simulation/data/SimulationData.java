@@ -27,10 +27,28 @@ import java.util.Objects;
  *
  * @param dataVersion the schema version this data was written in
  * @param tick the simulation clock at the time it was written
+ * @param seed the world's random seed
  * @param settlements every settlement in the world
  * @param history every recorded historical fact, oldest first
  */
-public record SimulationData(int dataVersion, long tick, List<Settlement> settlements, List<HistoricalFact> history) {
+public record SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
+        List<HistoricalFact> history) {
+
+    /**
+     * The seed given to a world that has never had one: a brand new world, and every world
+     * migrated from a schema older than 6.
+     *
+     * <p>A fixed constant on purpose. The legacy policy has to be deterministic and it has to be
+     * the <i>same</i> for every upgraded world, because there is nothing in an old save to derive a
+     * seed from — inventing one per world from its clock, its name or its contents would be exactly
+     * the wall-clock and guesswork dependence the seed exists to forbid. So every pre-schema-6
+     * world, and every new world, starts from one documented value.
+     *
+     * <p>Once written, a seed belongs to its world: it is persisted from then on and only changes
+     * if somebody deliberately changes the save. This constant is the policy for what "no seed
+     * yet" means, not a way to reset a running world.
+     */
+    public static final long DEFAULT_SEED = 0x4369747953746565L; // "CityStee"
 
     /**
      * The schema version this build writes.
@@ -41,9 +59,10 @@ public record SimulationData(int dataVersion, long tick, List<Settlement> settle
      *   <li><b>3</b> — adds a dimension to settlement locations, and adds history.
      *   <li><b>4</b> — adds settlement population.
      *   <li><b>5</b> — adds settlement subsistence capacity.
+     *   <li><b>6</b> — adds the world seed.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 5;
+    public static final int CURRENT_VERSION = 6;
 
     public SimulationData {
         if (tick < 0L) {
@@ -59,12 +78,12 @@ public record SimulationData(int dataVersion, long tick, List<Settlement> settle
 
     /** Data for a world that has never been simulated. */
     public static SimulationData fresh() {
-        return new SimulationData(CURRENT_VERSION, 0L, List.of(), List.of());
+        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of());
     }
 
-    /** The same data at a different tick, preserving the schema version and everything else. */
+    /** The same data at a different tick, preserving the schema version, seed and everything else. */
     public SimulationData withTick(long newTick) {
-        return new SimulationData(dataVersion, newTick, settlements, history);
+        return new SimulationData(dataVersion, newTick, seed, settlements, history);
     }
 
     /** Whether this data is already written in the schema this build produces. */

@@ -196,6 +196,9 @@ public final class SimulationCommands {
                 : String.join(", ", simulation.subsystemIds())));
         lines.add("  settlements: " + simulation.settlements().size());
         lines.add("  historical facts: " + simulation.history().size());
+        // The seed is here so an operator reproducing a surprising world can read it off the status
+        // line and reproduce it. Read-only: there is no command that changes it.
+        lines.add("  random seed: " + simulation.randomSeed());
         lines.add("  persistence: " + (readOnly
                 ? "READ-ONLY this session - the save could not be read, so nothing will be written"
                 : "normal - written on the usual schedule and at shutdown"));
