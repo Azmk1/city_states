@@ -63,9 +63,9 @@ same change.
 ## Scope discipline
 
 - **Prefer the smallest feature-specific solution over generalized infrastructure.** No event bus,
-  entity-component system, generic repository, scheduler framework or materialization framework
-  without a concrete second use case. This is the single most-repeated decision in the ADRs and the
-  most expensive one to reverse.
+  entity-component system, generic repository, general-purpose scheduler framework or
+  materialization framework without a concrete second use case. This is the single most-repeated
+  decision in the ADRs and the most expensive one to reverse.
 - **No economic or resource side effects in materialization code.** A projection makes the world
   look like the model; it does not simulate. If a projection changes what a settlement can support,
   that belongs in the model, as a domain operation.

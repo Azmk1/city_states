@@ -187,6 +187,14 @@ explicitly, and this ADR is partly a record of that. One consumer does not justi
 [ADR-0006](0006-world-history.md) already established that history is a record rather than a
 mechanism; an event bus would be the same mistake in a new place.
 
+**Clarification added after the research review (2026-09-25).** This remains a rejection of a
+general framework for one consumer, not a categorical rejection of a domain-specific sparse event
+queue when a concrete feature earns one. Coarse cadence remains the default, and a universal
+discrete-event engine remains out of scope. A future queue must define deterministic total ordering
+and must not make correctness depend on unspecified priority-queue tie behaviour. Timing wheels
+remain profiling-driven options. See
+[research/large-scale-simulation.md](../research/large-scale-simulation.md).
+
 **Make capacity a random walk every tick, with smaller steps.** Rejected. It would give a settlement
 per-Minecraft-tick work for the first time in the project, which is the exact failure the cadence
 model exists to prevent. Coarse and rare is not a compromise here; it is the requirement. Related:

@@ -253,9 +253,11 @@ or ordered reduction rather than racing threads.
 
 Not "planned" — absent, with an argument recorded:
 
-- **No event bus, scheduler framework, ECS, generic repository, or materialization framework.**
-  One consumer does not demonstrate a useful abstraction. This is the most-repeated decision in the
-  ADRs and the most expensive to reverse.
+- **No event bus, general-purpose scheduler framework, ECS, generic repository, or materialization
+  framework.** One consumer does not demonstrate a useful abstraction. This is the most-repeated
+  decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
+  queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
+  universal discrete-event engine remains out of scope.
 - **No NPCs, individuals, births, families, buildings, jobs, terrain, resources, food, economy,
   trade, territory, kingdoms, politics, war, weather or disasters.** Each is absent because the
   systems that would produce it do not exist, and guessing their shape produces fields that are

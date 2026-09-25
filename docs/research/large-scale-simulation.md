@@ -18,7 +18,9 @@
 | **Candidate** | A technique with a plausible story. Needs a measurement on this workload, or a concrete feature that makes it necessary, before adoption. |
 | **Deferred** | A question noticed, with the reasoning recorded and no answer chosen. |
 
-Adopting anything on this page is a decision with an ADR, not a consequence of it existing here.
+A concrete feature can earn future architecture; a performance treatment waits for profiling to identify
+a bottleneck. Neither is current policy merely because it appears here. Adopting anything on this
+page is a decision with an ADR, not a consequence of it existing here.
 
 ## The current position, so the candidates have a baseline
 
@@ -93,21 +95,25 @@ cost.
 
 ## Candidate: scheduling
 
-**Sparse event scheduling** (a priority queue of "remind me at tick T") and **timing wheels /
-hierarchical buckets** for millions of delayed events cheaply. *Would need:* a system whose rules
-are genuinely per-object and time-based. *Risk, and the reason to be careful:* the absolute-cadence
-model currently makes these unnecessary. A settlement needs no timer because "midnight" is the same
-tick for everyone. A sparse scheduler would reintroduce exactly the hidden per-object state that
-[ADR-0007](../adr/0007-population.md) removed, and would make determinism depend on tie-breaking
-order in a queue — which is the class of bug the creation-ordered list was built to prevent.
+The **default remains the existing coarse absolute cadence**: a settlement does not need a timer
+merely because it exists. A universal discrete-event engine is not the intended replacement.
 
-If a future system genuinely needs delayed per-object work, the cheaper answer is usually a coarser
-absolute cadence for everyone, which is a one-line change rather than a data structure.
+**Sparse deterministic scheduled events are an earned future architecture, not a categorically
+rejected direction.** Introduce a queue only for a concrete sparse feature that benefits from it —
+for example, a caravan arrival, project completion, treaty expiry, or a life transition. The queue
+must have a deterministic total order, including an explicit tie-breaker, and correctness must not
+depend on unspecified priority-queue tie behaviour. If the rule is actually shared, a coarser
+absolute cadence remains the simpler answer.
+
+**Timing wheels / hierarchical buckets** are a more sophisticated scheduler and remain
+profiling-driven: consider one only after a real queue exists and measurement shows that its
+ordering or scan cost is a bottleneck.
 
 ## Candidate: persistence
 
-**Sharding** — per-subsystem files, or per-region files, to cut save/load time and the blast radius
-of a schema change. *Would need:* save or load time measured as a problem.
+**Persistence sharding** — per-subsystem files, or per-region files, to cut save/load time and the
+blast radius of a schema change. *Would need:* a second subsystem with genuinely independent
+persisted state, or save/load time measured as a problem.
 [ADR-0003](../adr/0003-persistence.md) already defers per-subsystem files for exactly this reason:
 it multiplies the load/save surface and the version fields before there is a second subsystem to
 justify it. *Risk:* multiple version fields means multiple partial-failure states, and the current
@@ -128,13 +134,14 @@ settlements do not argue against it.
 
 ## Candidate: concurrency
 
-**Parallel coarse passes**, **worker pools**, and **alternative garbage collectors** are all
-candidates and none is on the table.
+**Parallel coarse passes**, **deterministic work sharding** (for example, static partitioning by
+settlement id), **worker pools**, and **alternative garbage collectors** are all candidates and
+none is current policy.
 
 *Would need:* a measurement showing a coarse pass becoming the tick's bottleneck — and, for
-parallelism specifically, a plan that preserves determinism. Static partitioning by settlement id,
-or an ordered reduction, could work. Racing threads and taking whatever finished first cannot: it
-would make the result depend on scheduling, which is the property
+parallelism specifically, a plan that preserves determinism. Deterministic work sharding or an
+ordered reduction could work. Racing threads and taking whatever finished first cannot: it would
+make the result depend on scheduling, which is the property
 [ADR-0010](../adr/0010-deterministic-randomness.md) exists to protect.
 
 *Current position:* the simulation is single-threaded and server-thread-only by design. `Settlements`
@@ -144,9 +151,10 @@ a performance tweak, and it would have to be the last thing tried.
 
 ## Candidate: measurement infrastructure
 
-**JFR custom events, allocation profiling, a proper benchmark harness.** *Would need:* nothing.
-This is the one item on the page that could be adopted on contact, because it is the thing that
-makes every other decision on this page well-founded rather than speculative.
+**JFR custom events, allocation profiling, a proper benchmark harness.** *Would need:* a concrete
+profiling question. This is **profiling-driven** measurement infrastructure, not an optimisation to
+adopt on contact. It is still the first thing to add when a bottleneck needs investigating, because
+it is the thing that makes every other decision on this page well-founded rather than speculative.
 
 *Current position:* the measurements so far came from throwaway `main` programs compiled against
 the built core, run from a scratch directory, deliberately not committed. That was cheap and it has
@@ -163,6 +171,8 @@ Concrete events, not elapsed time:
 - a measured coarse pass exceeding a noticeable fraction of a tick budget;
 - a new domain object type whose count grows fast enough that linear passes stop being affordable;
 - a feature that needs a spatial query;
+- a concrete sparse delayed feature, such as a caravan arrival, project completion, treaty expiry, or
+  life transition;
 - a second subsystem with genuinely independent persisted state, which is the condition
   [ADR-0003](../adr/0003-persistence.md) names for sharding;
 - save or load time becoming a player-visible cost.

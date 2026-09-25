@@ -154,28 +154,29 @@ Not a benchmark — a list of properties the code has by construction, each with
 None of the following is in the project. They are listed so that when a bottleneck is actually
 measured, the candidate is already written down — and so that nobody adopts one of them as a
 refactor in passing. **Every one of them needs a measurement on this workload, or a concrete
-feature that makes it necessary, before adoption.**
+feature that makes it necessary, before adoption.** A concrete feature can earn future architecture;
+a performance treatment remains research until profiling identifies the bottleneck it addresses.
 
 | Candidate | Would address | What would have to be true first |
 | --- | --- | --- |
 | **Primitive collections** (fastutil or similar) | Allocation and boxing in hot settlement paths | A measured allocation bottleneck *and* a dependency with a provenance entry |
 | **Structure-of-arrays layout** | Cache locality over tens of thousands of settlements | A settlement population that actually hurts, and evidence that objects are the problem rather than the passes |
 | **Spatial index** (chunk buckets, quadtree) | "Which settlements are near this block" | A feature that needs the query. Today nothing does, and growing `WorldView` to support it is prohibited |
-| **Sparse event scheduling** | Many independent reminders without scanning everything | A system with per-object timers. The absolute-cadence model currently makes these unnecessary |
-| **Timing wheels / hierarchical buckets** | Scheduling millions of delayed events cheaply | The above, at a scale that makes linear scanning of the queue the bottleneck |
-| **Persistence sharding** (per-subsystem or per-region files) | Save/load time and the blast radius of a schema change | Save or load time measured as a problem. [ADR-0003](adr/0003-persistence.md) already defers per-subsystem files for this reason |
-| **Parallel coarse passes** | A coarse pass becoming the tick's bottleneck | A measurement, *and* a plan that preserves determinism — static partitioning or ordered reduction, not racing threads |
+| **Sparse deterministic events** | A genuinely sparse delayed feature without scanning everything | A concrete feature that benefits from it, such as a caravan arrival, project completion, treaty expiry, or life transition. Coarse cadence remains the default; the queue must define deterministic total ordering rather than rely on priority-queue tie behaviour |
+| **Timing wheels / hierarchical buckets** | Scheduling millions of delayed events cheaply | A real queue whose measured ordering or scan cost is a bottleneck |
+| **Persistence sharding** (per-subsystem or per-region files) | Save/load time and the blast radius of a schema change | A second subsystem with genuinely independent persisted state, or save/load time measured as a problem. [ADR-0003](adr/0003-persistence.md) already defers per-subsystem files for this reason |
+| **Parallel coarse passes** | A coarse pass becoming the tick's bottleneck | A measurement, *and* a plan that preserves determinism — deterministic work sharding or ordered reduction, not racing threads |
 | **Worker pools / async persistence** | Overlapping I/O with simulation | A measurement of I/O in the tick. Currently there is none: saves are the game's job |
-| **JFR custom events / profiling instrumentation** | Seeing where time actually goes | Nothing — this one is cheap and is arguably the first thing to add *if* a bottleneck appears |
+| **JFR custom events / profiling instrumentation** | Seeing where time actually goes | A concrete profiling question. This is profiling-driven infrastructure, not an optimisation to adopt on contact |
 | **Alternative GC (Shenandoah, ZGC)** | Pause behaviour at large heaps | A measured pause problem. The core's heap is small and the game owns the rest |
 | **Dirty queues / incremental rebuilds** | Avoiding full snapshot rebuilds | A measured rebuild cost, and a correctness argument for what "dirty" means — which is easy to get subtly wrong |
 
 Two of these deserve a note because they are easy to mistake for settled:
 
-- **Concurrency is not on this list as an optimisation.** The simulation is single-threaded and
-  server-thread-only by design, and `Settlements` is documented as not synchronised. Parallelism
-  would be an architectural decision with a measurement behind it, not a performance tweak, and it
-  would have to preserve determinism.
+- **Concurrency is not a current optimisation.** The simulation is single-threaded and
+  server-thread-only by design, and `Settlements` is documented as not synchronised. Parallel coarse
+  passes appear above only as a future, measurement-backed architectural decision, not a performance
+  tweak; they would have to preserve determinism.
 - **A spatial index is not a prerequisite for scale.** The measured numbers above are all
   settlement-count-driven linear passes that need no index. An index would only pay off for a query
   that does not exist yet.
