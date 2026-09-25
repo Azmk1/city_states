@@ -1,12 +1,13 @@
-# Materialization (V0 slice and north star)
+# Materialization (person V1 slice and north star)
 
-> **One narrow slice is implemented:** a logical `Person` can exist with no entity, be explicitly
-> materialized as a villager, be dematerialized, and be materialized again with the same `PersonId`.
-> There is no automatic proximity system, building projection, caravan, person progression or
-> generalized materialization framework.
+> **One narrow slice is implemented:** a logical `Person` can exist with no entity, materialize as a
+> villager when a server-side player-interest check finds it relevant, remain projected through a
+> hysteresis band, dematerialize when nobody remains relevant, and later materialize again with the
+> same `PersonId`. Explicit operator commands remain available for debugging.
 >
-> The current V0 slice is described below. Every broader section remains **north star**. If you are
-> looking for the logical model, read [SIMULATION.md](SIMULATION.md).
+> There is no building projection, caravan, person progression, travel model or generalized
+> materialization framework. The current person V1 slice is described below; every broader section
+> remains **north star**. If you are looking for the logical model, read [SIMULATION.md](SIMULATION.md).
 
 The reasoning that made simulation-only the right first step is in
 [ADR-0004](adr/0004-settlements.md). This document is about the step after that.
@@ -37,20 +38,47 @@ authoritative whether or not anyone is within render distance. Loading its chunk
 its id, and does not alter its trajectory. See
 [ARCHITECTURE.md](ARCHITECTURE.md#civilization-state-exists-independently-of-loaded-chunks).
 
-### Current V0: one person projection
+### Current V1: one player-interest person projection
 
-- `Person` lives in `:simulation` and contains a deterministic `PersonId`, name, settlement id,
-  projection epoch and active flag. It is saved in `SimulationData` schema 7.
-- `/citystates person materialize <id> <x> <y> <z>` creates a no-AI, no-gravity, invulnerable
-  villager subclass in an already-loaded chunk. Its NeoForge persistent data carries only
-  `PersonId` and projection epoch.
-- A repeated materialize returns the existing valid entity. Rematerializing after dematerializing
-  may give the new entity a different UUID; the logical `PersonId` does not change.
+- `Person` still lives in `:simulation` and contains only a deterministic `PersonId`, name,
+  settlement id, projection epoch and active flag. It remains saved in `SimulationData` schema 7.
+  V1 adds no person coordinate, dimension, travel state or persisted interest field.
+- A person's V1 interest anchor is its associated settlement's existing `WorldPosition`: a dimension
+  plus horizontal x/z. This is a rule for deciding when to show the person, not a claim that the
+  person has an exact physical position.
+- Every 20 simulation ticks (about one second), `ServerSimulation` takes one server-side snapshot of
+  online players and visits people in creation order with a resumable cursor. No client participates
+  and no world entity or chunk collection is scanned.
+- In the anchor's dimension, a player at or inside 32 horizontal blocks acquires an abstract person.
+  Once automatic, that projection remains while any player is at or inside 48 horizontal blocks and
+  is dematerialized after all players are outside 48. The 32/48 band is hysteresis: crossing back
+  and forth over 32 cannot recreate an existing projection.
+- With multiple players, each poll makes one any-player decision per person, and the existing
+  epoch/map lifecycle still permits at most one current valid entity. One player leaving does not
+  dematerialize while another remains relevant; a teleport, dimension change or disconnect is just
+  a new server-side snapshot and therefore needs no permanent per-player ownership record.
+- Automatic materialization resolves the settlement anchor to the first surface position above a
+  primed `MOTION_BLOCKING_NO_LEAVES` heightmap only when `getChunkNow` returns the already-loaded
+  FULL chunk, that chunk is entity-ticking, and the height is in bounds. Otherwise it leaves logical
+  state alone and retries on a later poll. It never calls a loading chunk API or adds a forceload
+  entry.
+- `/citystates person materialize <id> <x> <y> <z>` still creates the same no-AI, no-gravity,
+  invulnerable villager subclass at an already-loaded operator position. An explicit materialization
+  takes ownership from the automatic policy, so the debugging projection remains until explicitly
+  dematerialized. Explicit dematerialization releases automatic ownership as well as the projection.
+- A repeated automatic or explicit materialize returns the existing valid entity. Rematerializing
+  after dematerializing may give the new entity a different UUID; the logical `PersonId` does not
+  change. NeoForge persistent data on the entity carries only `PersonId` and projection epoch.
 - Dematerialization discards a loaded entity and clears the active projection. It never removes the
-  person. If an entity is unloaded, the logical invalidation still makes its old epoch stale; the
-  entity discards itself when next ticked after loading.
-- Restart invalidates every persisted active projection before accepting any loaded entity. V0 does
-  not guess that an entity survived; the next explicit materialize creates a new generation.
+  person. If an entity unloads, logical invalidation still makes its old epoch stale; the entity
+  discards itself when next ticked after loading. If a relevant automatic projection is merely
+  unloaded, the next ready poll may create a new generation at the same semantic anchor.
+- One poll attempts at most 16 physical/logical projection changes. If more work is waiting, the
+  creation-order cursor resumes on the next poll instead of draining an unbounded backlog into one
+  server tick.
+- Restart remains conservative: every persisted active projection is invalidated before any loaded
+  entity is trusted. Adapter-only automatic ownership is not persisted; after restart, a nearby
+  player may acquire a new generation at the next poll when the anchor is ready.
 - There is no entity-to-person writeback path. Entity state can never become authoritative.
 
 ## Logical objects versus physical projections
@@ -114,10 +142,11 @@ This is the mechanism that makes "physical state must never blindly replace newe
 enforceable rather than aspirational. Without it, staleness is undetectable; with it, staleness is
 a cheap comparison.
 
-**Epochs are current only for the V0 person projection.** A person stores a monotonic generation;
-an entity is valid only when its metadata carries that exact id and generation. Restart invalidates
-restored active generations, and stale entities discard themselves when loaded. No other physical
-domain has an epoch yet, and this one field is not a generalized reconciliation framework.
+**Epochs are current only for the person projection.** A person stores a monotonic generation;
+an entity is valid only when its metadata carries that exact id and generation. Both V1 automatic
+operations and explicit commands use this fence. Restart invalidates restored active generations,
+and stale entities discard themselves when loaded. No other physical domain has an epoch yet, and
+this one field is not a generalized reconciliation framework.
 
 ## Single outcome ownership
 
@@ -139,13 +168,14 @@ and this project has already established that determinism is not optional
 
 ## Person materialization and dematerialization
 
-**Current V0.** A person is a logical object with a stable id and settlement association. The
-villager entity is only a costume. Materialize, dematerialize and rematerialize preserve `PersonId`
-while the entity UUID may change. The simulation never reads entity state back, and a person remains
-present while no entity is loaded.
+**Current V1.** A person is a logical object with a stable id and settlement association. The
+villager entity is only a costume. Automatic and explicit materialize/dematerialize calls share the
+same projection-epoch lifecycle, preserve `PersonId`, and may change the entity UUID. The simulation
+never reads entity state back, and a person remains present while no entity is loaded. Automatic
+interest is server glue observing player positions; it is not a new source of logical truth.
 
-**North star beyond the proof.** People will eventually need age, life transitions and death as
-logical state. Those are deliberately absent from V0; entity disappearance must never manufacture
+**North star beyond the slice.** People will eventually need age, life transitions and death as
+logical state. Those are deliberately absent from V1; entity disappearance must never manufacture
 logical death, and a real death fact will need its own history type.
 
 ## Conservative building reconciliation
@@ -170,24 +200,27 @@ else is a discrepancy to surface, not a decision to take unilaterally.
 ## Crash-safe, idempotent, resumable projection work
 
 Physical world mutation is the first thing in this project that can stall a server tick, and the
-first thing that can be interrupted half-way by a crash.
+first thing that can be interrupted half-way by a crash. The narrow person V1 slice implements the
+first three properties directly: at most 16 projection changes are attempted per once-per-second
+poll, a creation-order cursor resumes the backlog, and repeated work goes through the existing
+person/epoch idempotence checks. Automatic ownership is adapter-only, so an interrupted poll can be
+retried without manufacturing persisted state. Server authority is structural: only
+`ServerSimulation` invokes the policy.
 
-- **Bounded.** A hard cap on physical work per server tick. Always. A projection backlog is
-  serviced over many ticks, not drained in one.
-- **Resumable.** Interrupted work continues from where it stopped, not from the beginning. This
-  requires the work to be *identifiable* — which is the other reason projection epochs exist.
-- **Idempotent.** Redoing a step is safe. A crash mid-projection must not duplicate blocks, spawn
-  two entities for one person, or apply a delta twice.
-- **Server-authoritative.** The server decides. A client never materializes and never reports
-  materialization as fact.
+The broader block/building projection case remains north star. When it arrives it must retain these
+properties rather than introduce a second scheduler or materialization path.
 
 ## Semantic locations
 
 A settlement's `WorldPosition` today is a dimension plus an (x, z) anchor: a point, with no height
 and no extent ([ADR-0004](adr/0004-settlements.md), [ADR-0005](adr/0005-dimension-aware-locations.md)).
+Person V1 deliberately reuses that existing anchor for interest and resolves height only in the
+Minecraft adapter when a ready chunk can answer. The person does not gain a duplicate location
+field.
 
-When things get built, a point is not a place. The intended direction is a **semantic location**: a
-logical region with identity, extent and maybe a kind — a site, a territory, a route node — that a
+When things get built, a point is not a place. The broader intended direction is a **semantic
+location**: a logical region with identity, extent and maybe a kind — a site, a territory, a route
+node — that a
 projection can resolve to a physical position at the moment it needs one, and that the model can
 reason about without any block coordinate in hand.
 
@@ -243,9 +276,10 @@ important process note on this page, and it is the project's established positio
 one ([ADR-0004](adr/0004-settlements.md), [ADR-0006](adr/0006-world-history.md)).
 
 A vertical slice means: one logical thing, one projection, proven end to end, with its invariants
-tested. The first slice is now the explicit person lifecycle. There is no proximity trigger,
-observation path or second projection type yet; the second slice is deliberately not built until the
-first has taught us what we got wrong.
+tested. The first slice established the explicit person lifecycle; V1 adds only the smallest
+server-side player-interest trigger around that same projection. There is no physical observation
+path or second projection type yet; that next slice is deliberately not built until the person slice
+has taught us what we got wrong.
 
 The failure mode to avoid is a `MaterializationService` with entity factories, reconcilers,
 schedulers, revision tracking and a plugin interface, written before any of it has ever been
@@ -258,8 +292,9 @@ That is the whole method.
 
 ## Summary of the constraints
 
-Everything above reduces to a short list. The V0 person slice meets the identity, authority, epoch
-and idempotence constraints; the remaining items are still north-star obligations for future types:
+Everything above reduces to a short list. The person V1 slice meets the identity, authority, epoch,
+idempotence and bounded-work constraints; the remaining items are still north-star obligations for
+future types:
 
 1. The model decides; the world is told. One direction of authority.
 2. Chunk loading changes fidelity, never existence.

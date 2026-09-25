@@ -9,7 +9,7 @@ read the documents below rather than guessing.
 | What the code is | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The world model | [docs/SIMULATION.md](docs/SIMULATION.md) |
 | Why an ADR exists | [docs/adr/](docs/adr/) |
-| Physical projection | [docs/MATERIALIZATION.md](docs/MATERIALIZATION.md) (V0 person slice and remaining north star) |
+| Physical projection | [docs/MATERIALIZATION.md](docs/MATERIALIZATION.md) (person V1 slice and remaining north star) |
 | Measured performance | [docs/PERFORMANCE.md](docs/PERFORMANCE.md) |
 | Save format and migrations | [docs/PERSISTENCE.md](docs/PERSISTENCE.md) |
 | How things are verified | [docs/TESTING.md](docs/TESTING.md) |

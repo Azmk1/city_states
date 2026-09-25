@@ -39,6 +39,13 @@ still call `WorldSimulation` first, and only the explicit materialization operat
 feature-specific Minecraft adapter. The permission boundary, model-first rule and rejection of a
 general command framework are unchanged.
 
+**Player-interest scope update (2026-09-25).** V1 automatic person interest is deliberately not a new
+command surface. The bounded server-side poller calls the same `WorldSimulation` projection
+operations and the same feature-specific adapter as the commands. An explicit materialization takes
+adapter ownership from the automatic policy, while explicit dematerialization still invalidates the
+projection. Thus the debugging commands retain their V0 behaviour, no arbitrary state-edit verb is
+added, and the model-first boundary is unchanged.
+
 Supporting decisions:
 
 1. **Minecraft types stop at `SimulationCommands`.** Brigadier, `CommandSourceStack`, `Component` and

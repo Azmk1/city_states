@@ -86,11 +86,13 @@ understand.
 This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
 contractual; the layout of anything else may change.
 
-**What is not in this file.** There is no entity UUID, position, equipment or whole entity snapshot.
-A person persists only logical identity/state plus the minimum projection epoch and active flag. The
-Minecraft entity has its own native persistence, but it is never authoritative and cannot write back.
-On load V0 invalidates all active projection generations; an entity from the previous run is stale
-until it discards itself.
+**What is not in this file.** There is no entity UUID, position, equipment, player-interest record or
+whole entity snapshot. A person persists only logical identity/state plus the minimum projection
+epoch and active flag. The V1 automatic/explicit ownership marker is adapter memory, deliberately
+not persisted; the existing logical active flag remains the durable generation fence. The Minecraft
+entity has its own native persistence, but it is never authoritative and cannot write back. On load
+the server invalidates all active projection generations; an entity from the previous run is stale
+until it discards itself. Schema 7 is therefore unchanged by player-interest V1.
 
 ### Schema history
 
@@ -136,7 +138,9 @@ most a hard crash can lose is a few minutes of simulation.
    rejecting duplicate identities and missing settlement references.
 5. `WorldHistory.restore(...)` rebuilds history, rejecting facts that are out of chronological order.
 6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
-   loaded entity with an older epoch is stale and discards itself; no entity UUID is restored.
+   loaded entity with an older epoch is stale and discards itself; no entity UUID or V1 automatic
+   ownership marker is restored. A currently connected relevant player can acquire a new generation
+   at the next once-per-second poll, but only when the settlement anchor's chunk is already ready.
 7. The upgraded data is written back on the next save, so an old file is normalised once rather than
    migrated on every start. A migrated world gains no people or historical facts it never recorded.
 8. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is

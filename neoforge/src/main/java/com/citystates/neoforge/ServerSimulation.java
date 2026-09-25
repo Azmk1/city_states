@@ -26,9 +26,9 @@ import net.neoforged.neoforge.event.tick.ServerTickEvent;
 /**
  * Owns the single live {@link WorldSimulation} for a running server and decides when it advances.
  *
- * <p>Three things, and only three things, happen here: build the simulation from persisted state
- * when a server starts, advance it from the server tick, and write it back periodically and on
- * shutdown. There is no client-side counterpart, on purpose.
+ * <p>This class owns the live simulation lifecycle: build it from persisted state when a server
+ * starts, advance it from the server tick, coordinate bounded automatic person interest, and write
+ * it back periodically and on shutdown. There is no client-side counterpart, on purpose.
  *
  * <p>Server-side authority is the invariant this class exists to hold: the world's simulation runs
  * once, in {@code ServerTickEvent}, and never anywhere else.
@@ -48,6 +48,7 @@ public final class ServerSimulation {
     private final WorldSimulation simulation;
     private final SavedSimulationState savedState;
     private final PersonProjector personProjector;
+    private final PersonInterest personInterest;
     private final boolean persistent;
 
     private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState, boolean persistent) {
@@ -55,6 +56,7 @@ public final class ServerSimulation {
         this.savedState = savedState;
         this.persistent = persistent;
         this.personProjector = new PersonProjector();
+        this.personInterest = new PersonInterest(personProjector);
     }
 
     @SubscribeEvent
@@ -138,6 +140,7 @@ public final class ServerSimulation {
         }
 
         active.simulation.tick();
+        active.personInterest.tick(active, event.getServer());
 
         if (active.persistent && active.simulation.tickCount() % SAVE_INTERVAL_TICKS == 0L) {
             active.save();

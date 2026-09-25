@@ -46,11 +46,13 @@ evidence.
 | OS | Windows 11 (build 26200), x64 |
 | Build | Gradle 9.2.1 |
 
-All figures below: measured 2026-09-25, on a pure-core world loaded with a single bulk
-`Settlements.restore` (the shape a real server load takes), best of three or five runs. The
-measurement harness was a throwaway `main` compiled against the built core and run from a scratch
-directory; it is not committed, and the method is reproduced in
-[TESTING.md](TESTING.md#scale-measurements) so the numbers can be re-derived.
+The simulation figures below were measured 2026-09-25 on a pure-core world loaded with a single
+bulk `Settlements.restore` (the shape a real server load takes), best of three or five runs. Their
+throwaway `main` was compiled against the built core and run from a scratch directory. The V1
+interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
+with a 512 MiB test-worker heap, but no running world. Neither measurement harness is committed; the
+methods are reproduced in [TESTING.md](TESTING.md#scale-measurements) so the numbers can be
+re-derived.
 
 ## Measured: the daily population pass
 
@@ -86,6 +88,28 @@ the *same object* rather than merely an equal one.
 Settlement count contributes nothing measurable. This is the scale measurement of the
 "state is not a system" invariant, and at 100,000 settlements it still holds: a quarter of a second
 of wall clock for a full in-game day of ticking.
+
+## Measured: V1 player-interest relevance scan
+
+The once-per-second interest poll compares each person with each immutable online-player snapshot.
+A throwaway JUnit method measured the real threshold component over deliberately far anchors, with
+20 warm-ups and the best of 11 runs in a 512 MiB JDK 25 test worker. It included both distance
+comparisons and the result allocation, but not Minecraft entity/chunk work:
+
+| People | Players | Best scan | Cadence |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 1 | 0.178 ms | 20 simulation ticks |
+| 1,000 | 16 | 0.245 ms | 20 simulation ticks |
+| 10,000 | 1 | 0.380 ms | 20 simulation ticks |
+| 10,000 | 16 | 0.766 ms | 20 simulation ticks |
+| 100,000 | 1 | 1.909 ms | 20 simulation ticks |
+| 100,000 | 16 | 6.688 ms | 20 simulation ticks |
+
+This is O(players × people) by design, not a hidden global world scan. At the largest synthetic
+case it is 6.688 ms once per simulated second on the recorded machine, and no real bottleneck was
+observed. A spatial index becomes justified when this server-thread query, or a second feature that
+needs the same repeated “which people are near this player?” lookup, is measured against the tick
+budget. It is not justified by population count alone.
 
 ## Measured: the coarse drift pass
 
@@ -139,7 +163,8 @@ Not a benchmark — a list of properties the code has by construction, each with
   empty one except when a subsystem chooses otherwise. This is the single largest performance
   property in the project and it costs nothing to maintain, because "state is not a system" is also
   what makes the model simple.
-- **No chunk loading, ever.** `WorldView` exposes no collection, so a global scan is not expressible.
+- **No forced chunk loading.** `WorldView` exposes no collection, so a core global scan is not
+  expressible; V1 interest uses `getChunkNow` and ready-state checks rather than a loading API.
 - **Coarse passes are one O(n) traversal each**, rebuilding both immutable snapshots together rather
   than doing n copy-on-write insertions.
 - **Snapshots are immutable and immutable collections are rebuilt, never re-derived.** Enumeration
@@ -161,7 +186,7 @@ a performance treatment remains research until profiling identifies the bottlene
 | --- | --- | --- |
 | **Primitive collections** (fastutil or similar) | Allocation and boxing in hot settlement paths | A measured allocation bottleneck *and* a dependency with a provenance entry |
 | **Structure-of-arrays layout** | Cache locality over tens of thousands of settlements | A settlement population that actually hurts, and evidence that objects are the problem rather than the passes |
-| **Spatial index** (chunk buckets, quadtree) | "Which settlements are near this block" | A feature that needs the query. Today nothing does, and growing `WorldView` to support it is prohibited |
+| **Spatial index** (chunk buckets, quadtree) | Repeated O(players × people) “which people/settlements are near this player?” queries | The V1 interest poll now performs the first such query once per second. Add an index only after that measured server-thread cost becomes a demonstrated tick-budget problem, or a second feature needs the same query; growing `WorldView` remains prohibited |
 | **Sparse deterministic events** | A genuinely sparse delayed feature without scanning everything | A concrete feature that benefits from it, such as a caravan arrival, project completion, treaty expiry, or life transition. Coarse cadence remains the default; the queue must define deterministic total ordering rather than rely on priority-queue tie behaviour |
 | **Timing wheels / hierarchical buckets** | Scheduling millions of delayed events cheaply | A real queue whose measured ordering or scan cost is a bottleneck |
 | **Persistence sharding** (per-subsystem or per-region files) | Save/load time and the blast radius of a schema change | A second subsystem with genuinely independent persisted state, or save/load time measured as a problem. [ADR-0003](adr/0003-persistence.md) already defers per-subsystem files for this reason |
@@ -177,9 +202,10 @@ Two of these deserve a note because they are easy to mistake for settled:
   server-thread-only by design, and `Settlements` is documented as not synchronised. Parallel coarse
   passes appear above only as a future, measurement-backed architectural decision, not a performance
   tweak; they would have to preserve determinism.
-- **A spatial index is not a prerequisite for scale.** The measured numbers above are all
-  settlement-count-driven linear passes that need no index. An index would only pay off for a query
-  that does not exist yet.
+- **A spatial index is not a prerequisite for scale.** The simulation figures are linear coarse
+  passes, while V1 interest has one deliberately measured O(players × people) query. An index would
+  only pay off if that query or a second consumer of the same access pattern is measured becoming a
+  server-thread bottleneck.
 
 ## How to add a measurement
 

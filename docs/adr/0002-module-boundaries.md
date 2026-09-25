@@ -86,6 +86,12 @@ depends on.
   candidate index is recorded, as a candidate, in
   [research/large-scale-simulation.md](../research/large-scale-simulation.md).
 
+**Player-interest scope note (2026-09-25).** V1 person interest is glue lifecycle, not a core
+subsystem: it observes Minecraft's online-player list and ready chunks, then invokes the existing
+`WorldSimulation` projection operations. Its bounded O(players × people) scan does not widen
+`WorldView` or enter the core. The measurement and conditional index trigger are recorded in
+[PERFORMANCE.md](../PERFORMANCE.md); the original architectural direction is unchanged.
+
 ## Alternatives considered
 
 **One module, disciplined by convention.** Rejected. "We will keep the model separate" is exactly

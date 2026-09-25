@@ -12,7 +12,7 @@ property it defends, and the properties are what the suite is for. The model the
 | Layer | Where | Cost | Catches |
 | --- | --- | --- | --- |
 | Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection, determinism |
-| Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec, real NBT, the real migration chain, the command tree, permissions, command output |
+| Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec/NBT/migrations, command surface, and pure person-interest policy/ownership decisions |
 | In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | world interaction — **not yet used, see below** |
 | Dev-server verification | `:neoforge:runServer` + RCON | minutes, manual | the whole thing: mod loads, ticks, persists, reloads |
 
@@ -36,6 +36,9 @@ Each of these has at least one test that fails if the property is broken.
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
 | An abstract person does not block simulation progression | `PersonLifecycleTest` |
 | Only the current projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
+| Player interest acquires inside 32, retains through 48, and any remaining relevant player prevents dematerialization | `PersonInterestTest` |
+| Movement inside the hysteresis band cannot recreate a projection; teleport/dimension change/disconnect makes it irrelevant | `PersonInterestTest` |
+| Automatic interest uses a once-per-second cadence, explicit ownership wins, and one poll has a hard physical-change budget | `PersonInterestTest` |
 | Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
@@ -51,11 +54,11 @@ Each of these has at least one test that fails if the property is broken.
 | The core is free of Minecraft types | `:simulation:checkNoMinecraftReferences` |
 | The world port cannot force-load a chunk or express a global scan | interface shape, documented in [adr/0002](adr/0002-module-boundaries.md) |
 
-Note the last one honestly: it is enforced by the *shape* of `WorldView` — two methods, no
-collections — and by the boundary check on its one implementation using `hasChunk`. It is not
-enforced by a test, because **no simulation subsystem currently calls `WorldView` at all**. When
-something does, a test asserting "this subsystem's result is identical whether or not the chunk is
-loaded" becomes both possible and necessary.
+Note the world-port row honestly: it is enforced by the *shape* of `WorldView` — two methods, no
+collections — and by the boundary check on its one implementation using `hasChunk`. No simulation
+subsystem calls `WorldView` at all. The separate V1 interest adapter uses `getChunkNow` plus explicit
+FULL/entity-ticking/primed-heightmap checks; its no-force-load behavior is exercised on the real dev
+server rather than mocked as a core result.
 
 ### Not yet enforceable
 
@@ -67,13 +70,11 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | Invariant | Why it is not testable yet |
 | --- | --- |
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object | Logical people already persist independently, but there is no broader physical object or observation whose behaviour can be varied yet. The core still cannot read chunk state. |
-| Ordinary simulation never requests forced chunk loading | No subsystem consults the world at all. Once one does, assert its result is identical with and without the chunk loaded. |
-| A stale physical projection cannot overwrite canonical state | The V0 person entity has no writeback path and old epochs are discarded. No physical observation types exist yet. |
-| Automatic proximity materialization stays within a tick budget | V0 has only explicit operator commands; no automatic projection policy exists. |
+| A stale physical projection cannot overwrite canonical state beyond the person fence | The person entity has no writeback path and old epochs are discarded. No physical observation types exist yet. |
 | A logical transaction commits at most once | There is no cross-object transaction concept; founding is single-object. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | Nothing is ever built or removed. This becomes the central test of reconciliation. |
-| Large physical world work is bounded, resumable and idempotent | V0 explicitly creates at most one person entity per command; there is no automatic projection workload yet. |
+| Large physical world work beyond bounded person projection is bounded, resumable and idempotent | Person V1 has a 16-change cap, creation-order cursor and epoch fence. No building/block projection workload exists to test the broader rule. |
 
 See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
@@ -207,7 +208,11 @@ What it pins:
 - invalid values (a negative tick, a negative population, a negative or over-large capacity, a fact
   that contradicts its settlement) are rejected rather than repaired into something plausible;
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
-  the determinism claim asserted at the bytes rather than argued in prose.
+  the determinism claim asserted at the bytes rather than argued in prose;
+- person interest is a pure decision over one immutable player snapshot and each creation-ordered
+  person's settlement anchor: same-dimension 32-block acquisition, 48-block retention, any-player
+  multiplayer semantics, hysteresis, teleport/dimension/disconnect irrelevance, explicit ownership,
+  unloaded-projection retry intent, the 20-tick cadence and the 16-change cap.
 
 ## What the command tests cover, and what they cannot
 
@@ -342,23 +347,38 @@ and step 2 above is the check that would catch it again by hand.
 
 ## Person projection, on a real server
 
-Verified against the NeoForge 26.2 dedicated development server on 2026-09-25. The operator used
-`/citystates person create Lucia 1` against an existing settlement, then exercised the lifecycle:
+Verified against the NeoForge 26.2 dedicated development server on 2026-09-25. A throwaway
+Mineflayer client was kept under ignored `build/tmp` only for this run and removed afterward. The
+main person was `Lucia` (id 1), associated with the existing `Aquileia` settlement at
+`minecraft:overworld (64, -32)`. The first pass retained
+the existing V0 command checks (including idempotence and rematerialization with a new UUID) and then
+exercised V1 through a real online player:
 
 - With no entity, the simulation clock continued and `person info` still showed the logical person.
-- `materialize` refused an unloaded position. A temporary vanilla `/forceload` was used only to make
-  the test chunk loaded, then removed; the mod command itself never force-loads a chunk.
-- The first materialization created a `citystates:person_projection` villager whose NeoForge data
-  was exactly `citystates_person_id: 1` and `citystates_projection_epoch: 1`. Repeating the command
-  returned the same entity UUID and explicitly created no duplicate.
-- Dematerialization removed the loaded entity; the next status tick still showed one logical person.
-  Rematerialization created a different entity UUID with the same `PersonId: 1` and a new epoch.
-- Altering the entity's stored epoch to an old value made it disappear on the next entity tick; the
-  logical person remained at its current epoch. There is no entity-to-person writeback path.
-- Saving while materialized and restarting logged `invalidated projection(s)=1`; the old entity was
-  gone and the person remained. The next materialization used a new epoch. Saving while abstract and
-  restarting left the person present with no active projection and invalidated nothing.
-- The final server run stopped cleanly with no error, exception, or severe log lines.
+- A player at the settlement anchor caused exactly one `citystates:person_projection`; waiting and
+  remaining near it retained the same UUID and projection epoch. The same explicit materialize
+  command returned the existing entity and created no duplicate. A repeated explicit materialize
+  remained idempotent, while the earlier dematerialize/rematerialize check changed the UUID but
+preserved `PersonId`.
+- Movement through the inner/outer hysteresis band (x/z points 92, 104, 80 and 100 around the
+  anchor) retained one UUID and epoch. Moving beyond the outer threshold (x 120) dematerialized;
+  the logical person and simulation clock continued. No force-load entry or loaded far chunk was
+  observed at the 5,000-block fixture.
+- Two online players near the anchor still produced one projection. Moving one beyond the outer
+  threshold retained it while the other remained relevant; moving both away removed it. A
+  same-dimension far teleport, a dimension change through the nether, and a disconnect each
+  removed the projection without removing the logical person. With no projection, the clock still
+  advanced.
+- A 20-person backlog at a far, already-naturally-loaded anchor completed through the bounded poll;
+  the per-poll 16-change cap itself is pinned by `PersonInterestTest` rather than inferred from
+  client packet timing. After the batch left, the far chunk returned to unloaded and unforced.
+- `save-all flush` was followed by a clean server stop. The next start logged schema v7 and
+  `invalidated projection(s)=1`; before a client returned, person 1 was inactive and no stale
+  projection entity existed. A nearby client then acquired epoch 33 with a new UUID, and leaving
+  again dematerialized it while the logical person remained. The old UUID was never accepted.
+- The dedicated server started and stopped cleanly. The temporary protocol client's RCON stop
+  response timed out during harness shutdown, so a second explicit stop was used; this was
+  harness/RCON cleanup behavior, not a mod failure.
 
 ## What these layers have already caught
 
@@ -383,9 +403,10 @@ the one place a flake hides.
 
 **These are observations, not assertions.** There is no benchmark task, no JMH harness and no CI
 timing threshold, and adding one is not justified until there is a regression that a threshold
-would actually catch. Each figure below came from a throwaway `main` compiled against the already
-built `simulation` classes and run from a scratch directory, using only the core's public API. The
-harness is not committed; it is reproduced here so the numbers can be re-derived.
+would actually catch. Most figures below came from a throwaway `main` compiled against the already built `simulation`
+classes and run from a scratch directory; the V1 relevance figure used a throwaway JUnit method
+against the real NeoForge adapter. Neither harness is committed; the methods are reproduced here so
+the numbers can be re-derived.
 
 Environment for the 2026-09-25 run:
 
@@ -434,6 +455,37 @@ reason an at-capacity settlement is asserted to be the *same object* rather than
 Settlement count contributes nothing measurable: 24,000 ticks of a 100,000-settlement world cost
 about a millisecond in total. This is the scale measurement of the "state is not a system"
 invariant in [ADR-0004](adr/0004-settlements.md) — at 100,000 settlements it still holds.
+
+### V1 player-interest relevance scan
+
+The V1 server poll has two deliberately separate costs. This measurement covers its pure relevance
+component: for every logical person, compare the settlement anchor with every immutable online-player
+snapshot. It includes the dimension check, both squared-distance thresholds and the returned
+`Relevance` value. It does **not** include settlement lookup, loaded-entity lookup, chunk/heightmap
+readiness, entity creation/discard or disk flushing; those remain bounded physical work rather than
+being hidden in this number.
+
+A throwaway JUnit method was compiled against the real `PersonInterest` and run in the NeoForge test
+worker on 2026-09-25. It used 1,000, 10,000 and 100,000 creation-ordered anchors, one or 16
+same-dimension player snapshots, 20 untimed warm-up scans and the best of 11 timed scans. Every
+anchor was deliberately outside both thresholds so every player comparison was evaluated. The test
+worker used JDK 25, Gradle 9.2.1 and `-Xmx512m` on the environment above.
+
+| People | Players | Best relevance scan |
+| ---: | ---: | ---: |
+| 1,000 | 1 | 0.178 ms |
+| 1,000 | 16 | 0.245 ms |
+| 10,000 | 1 | 0.380 ms |
+| 10,000 | 16 | 0.766 ms |
+| 100,000 | 1 | 1.909 ms |
+| 100,000 | 16 | 6.688 ms |
+
+This confirms the intended access pattern and its scale: one once-per-second O(players × people)
+comparison pass, not a per-Minecraft-tick scan. It also gives the future index decision a concrete
+trigger. A chunk-bucket/quadtree-style index would be justified if this measured server-thread pass
+(or a second feature issuing the same repeated near-player query) becomes a demonstrated tick-budget
+problem. The current 100,000-person/16-player result is small enough on this machine that adding an
+index now would be speculative.
 
 ### Founding one settlement at a time is quadratic — a finding, not a gate
 
@@ -487,14 +539,16 @@ other coarse pass here, and it is not a per-tick cost at all.
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
 tested" from "not testable yet"; this section is the former.
 
-- nothing about world interaction, because nothing interacts with the world yet;
+- no automated GameTest for world interaction; the V0/V1 person lifecycle is exercised manually on
+  the dedicated dev server, but there is no committed world fixture that runs on every build;
 - no recurring scale measurement. The figures above are dated observations from a throwaway harness;
   there is no benchmark task and no timing threshold, so a regression in the daily or drift pass
   would not be caught automatically. That is an accepted gap until a change makes it matter, and
   the candidates are recorded in [research/large-scale-simulation.md](research/large-scale-simulation.md);
-- no test that the connection between a settlement and anything in the world is correct, because
-  there is no such connection yet — `WorldPosition` is where a settlement is, not what it occupies,
-  and population does not consult the world at all;
+- no automated test that an arbitrary settlement-to-world relationship is correct. V1 uses a
+  person's existing settlement anchor only for player interest and surface resolution; population and
+  logical location still do not consult terrain, and `WorldPosition` is not an extent or building
+  footprint;
 - no test that history stays chronological under *concurrent* appends, because there is one thread
   and no concurrency to test;
 - nothing checks the file's growth as history accumulates, because there is not yet enough history

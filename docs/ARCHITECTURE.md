@@ -39,7 +39,8 @@ has an argument attached.
                     | implementation dependency
 :neoforge    glue: the only module that knows Minecraft exists
               ServerSimulation   decides when a tick happens and when data is written
-              PersonProjector     explicit person <-> villager projection lifecycle
+              PersonInterest     bounded server-side player relevance policy
+              PersonProjector     one explicit/automatic villager projection lifecycle
               MinecraftWorldView read-only adapter onto one level
               SimulationDataCodec maps SimulationData to NBT
               SimulationCommands  gamemaster-gated inspection and founding
@@ -72,9 +73,11 @@ shortcut.
 
 ### Chunk loading changes fidelity, not existence
 
-**North star, with one narrow V0 slice current.** A logical person can already exist with no entity,
-be explicitly materialized as a villager, lose that entity, and be materialized again with the same
-`PersonId`. Broader fidelity changes are still unbuilt, and the intended model remains:
+**Current for the narrow person V1 slice; north star for broader fidelity changes.** A logical
+person can exist with no entity, acquire a villager projection from current server-side player
+interest, lose that entity, and acquire it again with the same `PersonId`. The V1 interest rule
+derives its semantic anchor from the settlement, not from entity state. Broader fidelity changes are
+still unbuilt, and the intended model remains:
 
 - a settlement is always simulated, always persisted, always authoritative;
 - when its chunk is loaded, the world *shows* a faithful projection of it;
@@ -111,7 +114,7 @@ Two rules make this safe, and both are the reason the observation type is not ju
   entity's state written over a logical record. More on this in
   [MATERIALIZATION.md](MATERIALIZATION.md).
 
-**Current, in a narrower form.** `/citystates found` is a controlled domain operation. The V0 person
+**Current, in a narrower form.** `/citystates found` is a controlled domain operation. The person
 projection is also one-way: an entity carries only `PersonId` plus projection epoch for validation;
 there is no entity-state observation or writeback path ([ADR-0008](adr/0008-admin-commands.md)).
 
@@ -140,21 +143,24 @@ person. Dematerialize/rematerialize may change the UUID without changing identit
 
 **Current, and structurally enforced.** `MinecraftWorldView.isChunkLoaded` calls
 `getChunkSource().hasChunk`, which reports what is already loaded and never loads. The core has no
-other way to ask about the world. The narrowness of `WorldView` is the mechanism: a method returning
-"all chunks" or "all entities" would be an invitation to a global scan, so there isn't one
+other way to ask about the world. The V1 glue-side interest adapter is equally narrow at the point
+of resolution: it uses `getChunkNow`, then requires a FULL, entity-ticking chunk and a primed
+heightmap before asking for a surface height. It never calls a loading chunk API. The narrowness of
+`WorldView` remains the mechanism that prevents a core subsystem from acquiring a world scan
 ([ADR-0002](adr/0002-module-boundaries.md)).
 
-Worth stating precisely: **no simulation subsystem currently calls `WorldView` at all.** The port
-exists, is documented, is tested and is unused. That is the honest current state, and it is a
-reasonable one — a simulation that never asks about the world cannot accidentally load it.
+Worth stating precisely: **no simulation subsystem currently calls `WorldView` at all.** Player
+positions and loaded-chunk readiness are observed only by `:neoforge`; they choose physical
+fidelity and never feed a logical location back into the core.
 
 ### Physical state must never blindly replace newer logical state
 
 **Current for the narrow person projection; north star for everything else.** The dangerous
 operation in a materialized world is "read the entity, it looks different, write it back" — because
-the entity may be *stale*. The V0 person entity has no writeback path: it carries only logical id
-and projection epoch, an old epoch is stale, and restart invalidates all restored projection epochs
-before a newly loaded entity is accepted.
+the entity may be *stale*. The person entity has no writeback path: it carries only logical id and
+projection epoch, an old epoch is stale, and restart invalidates all restored projection epochs
+before a newly loaded entity is accepted. V1 player coordinates are likewise an observation for
+fidelity only, not a person-location writeback.
 
 The broader intended protections are:
 
@@ -194,17 +200,17 @@ path, which is a physical fact and not a logical one.
 
 ### Large physical world mutation must be bounded, resumable and server-authoritative
 
-**North star.** When projection exists, touching the world is the first thing in this project that
-could stall a server tick: a hundred settlements deciding to rebuild at once is a hundred block
-operations. The requirements are therefore fixed now, before there is code to get wrong:
+**Current for person V1; north star for larger materialization domains.** Person interest runs only
+from `ServerTickEvent.Post` once every 20 simulation ticks, attempts at most 16 projection changes
+per poll, and resumes a creation-order cursor on later polls. Re-materialization uses the existing
+epoch/idempotence fence. This is deliberately a feature-specific cap, not a general scheduler.
+
+The same requirements apply to every broader physical domain that may be added:
 
 - **bounded** — a hard cap on physical work per server tick, always;
 - **resumable** — interrupted work continues from where it stopped, not from the beginning;
 - **idempotent** — redoing it is safe, because a crash mid-projection must not double anything;
 - **server-authoritative** — the server decides; a client never materializes.
-
-"Eventually" is doing real work in that sentence. It is a requirement on the design, not a promise
-of when.
 
 ### Schema changes require explicit, tested migrations
 
@@ -217,11 +223,12 @@ is never overwritten: the loader starts fresh, logs, and suppresses writes for t
 
 ### Clients never own canonical simulation state
 
-**Current.** The simulation is advanced from `ServerTickEvent.Post` and nowhere else; there is no
-client-side simulation and no client-owned copy. State is persisted server-side, attached to the
-server rather than to a level, because the simulation is a property of the world rather than of a
-dimension ([ADR-0003](adr/0003-persistence.md)). Networking does not exist yet; when it does, the
-default assumption is that clients are *told* the canonical state, never the source of it.
+**Current.** The simulation is advanced, and V1 player interest is polled, from
+`ServerTickEvent.Post` and nowhere else; there is no client-side simulation, interest poller or
+client-owned copy. State is persisted server-side, attached to the server rather than to a level,
+because the simulation is a property of the world rather than of a dimension
+([ADR-0003](adr/0003-persistence.md)). Networking does not exist yet; when it does, the default
+assumption is that clients are *told* the canonical state, never the source of it.
 
 ### Optimization follows measurement, not speculation
 
@@ -262,9 +269,10 @@ Not "planned" — absent, with an argument recorded:
 - **No person demographics or society.** `Person` is only the identity/lifecycle proof: no age,
   family, job, inventory, personality, dialogue, AI, migration or death. No buildings, resources,
   food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist either.
-- **No spatial index.** Not yet needed: nothing queries "which settlement is near this block". When
-  something does, it will own an incrementally maintained index rather than grow a collection-returning
-  method on `WorldView`.
+- **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
+  the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
+  needs repeated near-player lookup, the index will live in the feature that owns incrementally
+  maintained objects rather than grow a collection-returning method on `WorldView`.
 - **No replay journal, no event sourcing.** Determinism comes from statelessness, not from
   re-simulating inputs. History is a record, not a log to rebuild from
   ([ADR-0006](adr/0006-world-history.md)).
@@ -278,7 +286,7 @@ Not "planned" — absent, with an argument recorded:
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | This file: principles and status labels. |
 | [SIMULATION.md](SIMULATION.md) | The world model as it exists, subsystem by subsystem. |
-| [MATERIALIZATION.md](MATERIALIZATION.md) | The V0 person projection and the north star around it. |
+| [MATERIALIZATION.md](MATERIALIZATION.md) | The person V1 projection and the north star around it. |
 | [PERFORMANCE.md](PERFORMANCE.md) | Measured results and the optimization rule. |
 | [PERSISTENCE.md](PERSISTENCE.md) | The schema, the migration chain, and the runbook. |
 | [TESTING.md](TESTING.md) | The verification layers and the invariants they defend. |

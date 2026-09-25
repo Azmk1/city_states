@@ -82,16 +82,19 @@ which is cheaper than any representation change.
 
 ## Candidate: spatial access
 
-**Chunk-bucketed or quadtree index.** Would answer "which settlements are near this block", which
-nothing currently asks. *Would need:* a feature that needs the query. *Risk:* it is a standing
-invitation to the forbidden shape of API — the temptation is to widen `WorldView` to return "all
-things near here", which is a per-tick global scan wearing a query's clothes. The correct shape, if
-it is ever needed, is a subsystem-owned index that answers a narrow question, with the scan it
-replaces removed in the same change.
+**Chunk-bucketed or quadtree index.** Would accelerate the V1 adapter query "which people are near
+this player?" from its current O(players × people) once-per-second comparison pass. *Would need:* that
+measured server-thread pass becoming a noticeable fraction of the tick budget, or a second feature
+issuing the same near-player query. *Risk:* it is a standing invitation to the forbidden core shape
+of API — the temptation is to widen `WorldView` to return "all things near here". The correct shape,
+if needed, is a feature/adapter-owned index that answers a narrow question and removes the scan it
+replaces in the same change.
 
-**The per-tick full-world scan this would prevent** is the specific failure the narrow port already
-rules out. So this candidate is insurance against a future subsystem author, not against a measured
-cost.
+**The full-world or core-global scan this would prevent** is the failure the narrow port already
+rules out. V1 is deliberately not that failure: it is bounded to once per 20 simulation ticks and
+has a measured 100,000-person/16-player relevance cost of 6.688 ms on the recorded machine. The
+candidate remains deferred, but it is now insurance against a measured future pressure rather than a
+feature with no consumer.
 
 ## Candidate: scheduling
 
@@ -170,7 +173,8 @@ Concrete events, not elapsed time:
 
 - a measured coarse pass exceeding a noticeable fraction of a tick budget;
 - a new domain object type whose count grows fast enough that linear passes stop being affordable;
-- a feature that needs a spatial query;
+- the V1 interest query, or a second feature issuing the same spatial query, becoming a measured
+  server-thread bottleneck;
 - a concrete sparse delayed feature, such as a caravan arrival, project completion, treaty expiry, or
   life transition;
 - a second subsystem with genuinely independent persisted state, which is the condition

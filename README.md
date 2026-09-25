@@ -13,9 +13,11 @@ deterministic: the same world always evolves the same way, and a restart continu
 off. Everything persists, survives a restart and validates itself. The drift is deliberately
 artificial — a placeholder until farming, resources, weather and trade give the number a real
 cause. A minimal persistent `Person` now proves the next boundary: the logical person exists without
-an entity, materializes as a villager, dematerializes, and can materialize again with the same
-`PersonId` even if the entity UUID changes. This is explicit operator tooling, not automatic
-proximity-based gameplay; there is still no birth, age, family, job, building or economy simulation.
+an entity, materializes as a villager when nearby server-side player interest makes it relevant,
+remains projected through a hysteresis band, dematerializes when nobody is relevant, and can
+materialize again with the same `PersonId` even if the entity UUID changes. Its V1 interest anchor is
+the associated settlement's existing dimension/x/z location; there is still no travel, birth, age,
+family, job, building or economy simulation.
 
 ## Target platform
 
@@ -40,13 +42,14 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
-              commands, one person-projection entity/adapter and its renderer.
+              commands, bounded person-interest policy, one person-projection adapter/entity
+              and its renderer.
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
-              MATERIALIZATION.md (current V0 person slice and remaining north star),
+              MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
               TESTING.md (invariants and layers), provenance.md
 docs/research/ large-scale-simulation.md (candidate techniques; research, not policy)
@@ -73,9 +76,11 @@ expensive to retrofit later.
    tick only, and persisted server-side (`<world>/data/citystates/simulation.dat`). There is no
    client-side simulation and no client-owned state. A `PersonId` is allocated by the pure core;
    a materialized villager carries it as metadata and its entity UUID is never the person's identity.
-3. **No per-tick or global scanning.** Cadence is declared per subsystem, the world is read
+3. **No per-tick or global world scanning.** Cadence is declared per subsystem, the world is read
    through narrow ports rather than iterated, and the world port deliberately exposes no
-   collection-returning methods. See [docs/adr/0002-module-boundaries.md](docs/adr/0002-module-boundaries.md).
+   collection-returning methods. Person V1 does one bounded server-side interest scan per second
+   over logical people and online-player snapshots; it scans no world entity/chunk collection and
+   never loads a chunk. See [docs/adr/0002-module-boundaries.md](docs/adr/0002-module-boundaries.md).
    Corollary, and the reason settlements can exist today: **state is not a system.** A settlement
    does not tick, nothing iterates settlements per tick, and a world with a thousand of them costs
    the same to tick as an empty one. The world's first autonomous behaviour follows the same rule:
@@ -144,8 +149,10 @@ level. Not gameplay, and deliberately not a framework.
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
-The four `person` subcommands are the narrow V0 lifecycle proof; materialization uses an
-already-loaded operator-supplied block position and never force-loads a chunk. There is no arbitrary
+The four `person` subcommands remain the explicit debugging surface; materialization uses an
+already-loaded operator-supplied block position and never force-loads a chunk. An explicit
+materialize/dematerialize takes ownership from the automatic player-interest policy, so debugging a
+projection does not make it disappear when the operator later walks away. There is no arbitrary
 person state-edit command. `list` and `info` show the population/capacity pair because that is what
 an operator needs to tell
 "not growing" from "growing toward a target it has not reached", and `status` shows the seed so a
@@ -198,9 +205,9 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 
 ## Open decisions
 
-- **Automatic person materialization.** V0 requires an explicit operator command and an already-loaded
-  position. Proximity, interest, chunk visibility, dematerialization distance and restart reattachment
-  need concrete simulation rules before they can own physical work.
+- **A real semantic location for people.** V1 uses the associated settlement's x/z anchor solely as
+  an interest and surface-resolution rule. Independent travel, territory, buildings or multiple places
+  need a deliberate location model; they should not silently overload the settlement anchor.
 - **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
   a real answer before anyone else contributes, and it constrains which projects we can copy from
   (see [docs/provenance.md](docs/provenance.md)).
@@ -209,10 +216,11 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 - **Version line.** We target a single game version exactly and port deliberately. When NeoForge
   ships a stable build for 26.3, moving is a decision, not an automatic upgrade.
 - **What a settlement's location means.** `WorldPosition` is a dimension plus an (x, z) anchor: no
-  height, and no notion of what the settlement occupies in the world. Height has a genuinely awkward
-  migration (it is not recoverable from an old file, so it would have to stay absent rather than
-  defaulted), and the index that answers "which settlement owns this chunk?" without scanning is the
-  next architectural question.
+  height, and no notion of what the settlement occupies in the world. Person V1 uses it as an
+  interest/surface-resolution anchor only. Height in a durable logical location has a genuinely
+  awkward migration (it is not recoverable from an old file, so it would have to stay absent rather
+  than defaulted). A spatial index remains deferred until repeated near-player queries are measured
+  becoming a server-thread bottleneck.
 - **What owns settlement mutation.** Population has one owner already: `PopulationSubsystem`, through
   a package-private operation with no public setter. Founding has another: `WorldSimulation`.
   Subsistence capacity has **none at all** — nothing can change it yet, which is the point

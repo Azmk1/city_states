@@ -3,9 +3,11 @@ package com.citystates.neoforge;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
@@ -19,7 +21,7 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 /**
- * The one physical person projection used by the V0 lifecycle proof.
+ * The one physical person projection used by explicit and player-interest lifecycles.
  *
  * <p>A logical {@link Person} is stored in NeoForge's entity persistent-data compound with its
  * {@link PersonId} and current projection epoch. The entity UUID remains a Minecraft projection
@@ -27,9 +29,10 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
  * metadata is only compared with the model, and a stale entity is discarded.
  *
  * <p>The small per-server map remembers loaded projection entities so repeated materialize calls
- * can be idempotent and dematerialize can remove the current entity immediately. It is not an
- * ownership ledger: if an entity unloads, the UUID lookup misses without loading its chunk, and
- * the explicit materialize command fences any old physical generation by advancing the epoch.
+ * can be idempotent and dematerialize can remove the current entity immediately. The automatic
+ * ownership set is adapter-only state used by the V1 interest poll; it is deliberately not written
+ * to the logical person or persisted. If an entity unloads, the UUID lookup misses without loading
+ * its chunk, and the existing epoch fence remains authoritative.
  */
 @EventBusSubscriber(modid = CityStatesMod.MOD_ID)
 final class PersonProjector {
@@ -38,16 +41,35 @@ final class PersonProjector {
     static final String PROJECTION_EPOCH_KEY = "citystates_projection_epoch";
 
     private final Map<PersonId, UUID> loadedProjectionByPerson = new HashMap<>();
+    // Membership is tested but never enumerated, so hash iteration cannot affect an outcome.
+    private final Set<PersonId> automaticProjectionIds = new HashSet<>();
 
     MaterializationResult materialize(ServerSimulation active, ServerLevel level, BlockPos position, PersonId id) {
+        return materialize(active, level, position, id, false);
+    }
+
+    /** The same V0 lifecycle, with adapter-only ownership for the interest poller. */
+    MaterializationResult materializeAutomatic(
+            ServerSimulation active, ServerLevel level, BlockPos position, PersonId id) {
+        return materialize(active, level, position, id, true);
+    }
+
+    private MaterializationResult materialize(
+            ServerSimulation active, ServerLevel level, BlockPos position, PersonId id, boolean automatic) {
         Objects.requireNonNull(active, "active");
         Objects.requireNonNull(level, "level");
         Objects.requireNonNull(position, "position");
         Objects.requireNonNull(id, "id");
+        if (!automatic) {
+            releaseAutomatic(id);
+        }
 
         Person existingPerson = requirePerson(active, id);
         Entity existing = findLoaded(level.getServer(), id);
         if (existing != null && isCurrent(existing, existingPerson)) {
+            if (automatic) {
+                acquireAutomatic(existingPerson.id());
+            }
             return new MaterializationResult(existingPerson, existing, false);
         }
         if (existing != null) {
@@ -79,11 +101,42 @@ final class PersonProjector {
             throw new IllegalStateException("Minecraft refused the person projection at " + position.toShortString());
         }
         loadedProjectionByPerson.put(person.id(), npc.getUUID());
+        if (automatic) {
+            acquireAutomatic(person.id());
+        }
         active.save();
         return new MaterializationResult(person, npc, true);
     }
 
+    /** True only for a projection currently owned by the automatic interest policy. */
+    boolean isAutomaticProjection(PersonId id) {
+        return automaticProjectionIds.contains(Objects.requireNonNull(id, "id"));
+    }
+
+    void acquireAutomatic(PersonId id) {
+        automaticProjectionIds.add(Objects.requireNonNull(id, "id"));
+    }
+
+    void releaseAutomatic(PersonId id) {
+        automaticProjectionIds.remove(Objects.requireNonNull(id, "id"));
+    }
+
     DematerializationResult dematerialize(ServerSimulation active, MinecraftServer server, PersonId id) {
+        releaseAutomatic(id);
+        return dematerializeOwned(active, server, id);
+    }
+
+    /** Dematerializes only when this adapter still owns the projection automatically. */
+    DematerializationResult dematerializeAutomatic(
+            ServerSimulation active, MinecraftServer server, PersonId id) {
+        if (!isAutomaticProjection(id)) {
+            return new DematerializationResult(requirePerson(active, id), false);
+        }
+        return dematerializeOwned(active, server, id);
+    }
+
+    private DematerializationResult dematerializeOwned(
+            ServerSimulation active, MinecraftServer server, PersonId id) {
         Objects.requireNonNull(active, "active");
         Objects.requireNonNull(server, "server");
         Objects.requireNonNull(id, "id");
@@ -96,6 +149,7 @@ final class PersonProjector {
         } else {
             loadedProjectionByPerson.remove(id);
         }
+        releaseAutomatic(id);
         active.save();
         return new DematerializationResult(person, removed);
     }
@@ -130,7 +184,16 @@ final class PersonProjector {
     private void reconcileLoaded(
             ServerSimulation active, MinecraftServer server, Entity entity, PersonProjectionMetadata metadata) {
         Optional<Person> person = active.simulation().persons().find(metadata.personId());
-        if (person.isEmpty() || !person.orElseThrow().acceptsProjection(metadata.projectionEpoch())) {
+        if (person.isEmpty()) {
+            releaseAutomatic(metadata.personId());
+            forgetIfOwned(entity);
+            entity.discard();
+            return;
+        }
+        if (!person.orElseThrow().acceptsProjection(metadata.projectionEpoch())) {
+            if (!person.orElseThrow().projectionActive()) {
+                releaseAutomatic(metadata.personId());
+            }
             forgetIfOwned(entity);
             entity.discard();
             return;

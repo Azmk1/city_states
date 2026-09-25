@@ -114,13 +114,17 @@ record Person(
 
 - `PersonId` is a deterministic `max(existing) + 1`, independent of entity UUIDs.
 - A person belongs to an existing settlement and is persistent state, not a system.
-- `projectionEpoch` advances on every explicit materialization. A physical entity is valid only
-  when its metadata carries the same id and current epoch.
+- `projectionEpoch` advances on every materialization, whether V1 player-interest or explicit
+  operator driven. A physical entity is valid only when its metadata carries the same id and current
+  epoch.
 - Dematerialization clears `projectionActive` but never removes or changes the person.
 - Restart conservatively invalidates an active projection before any physical entity is trusted.
+- V1 does **not** add a location to `Person`. For interest only, the glue derives the person's
+  semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
+  not logical state, is not persisted on the person, and cannot write a physical position back.
 
-There is deliberately no age, family, job, inventory, schedule, dialogue, AI, migration or death
-state yet. The Minecraft-side projection is described in [MATERIALIZATION.md](MATERIALIZATION.md).
+There is deliberately no age, family, job, inventory, schedule, dialogue, AI, migration, travel or
+death state yet. The Minecraft-side projection is described in [MATERIALIZATION.md](MATERIALIZATION.md).
 
 ## `WorldPosition`
 
@@ -206,16 +210,18 @@ Absent, with the reasoning recorded rather than forgotten:
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
-| A spatial index | Nothing queries "which settlement is near this block". When something does, it will own an incrementally maintained index rather than growing `WorldView`. |
+| A spatial index | V1 interest has one concrete access pattern: for each person, test the current player snapshots against that person's settlement anchor once per second. It is an O(players × people) adapter scan whose measured cost is recorded in [PERFORMANCE.md](PERFORMANCE.md). A chunk bucket or other index is deferred until that scan is a measured bottleneck or a second feature needs the same query. |
 | Networking | The simulation is server-authoritative with no client counterpart. |
 
 ## Open questions
 
 Recorded so they stay decisions:
 
-- **What should trigger automatic person materialization?** V0 is explicit operator commands at
-  an already-loaded position. Proximity, interest, chunk visibility and dematerialization policy need
-  real rules before they can own entity work.
+- **When should person V1 graduate from a settlement anchor to a real semantic location?** The
+  current rule is intentionally the smallest one that supports interest: a person is relevant at its
+  settlement's x/z anchor, and height is resolved from ready Minecraft terrain only at projection
+  time. Independent travel, territory, buildings or multiple places require a deliberately different
+  location model rather than silently overloading the anchor.
 - **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
   population and capacity are their subsystems. Rename, move, merge and destruction have no owner
   and need one explicitly.
