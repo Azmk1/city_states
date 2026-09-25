@@ -1,0 +1,283 @@
+package com.citystates.neoforge;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.WorldDimension;
+import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.WorldSimulation;
+import com.citystates.simulation.WorldView;
+import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.settlement.PopulationSubsystem;
+import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.ParseResults;
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.tree.LiteralCommandNode;
+import java.util.List;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.permissions.LevelBasedPermissionSet;
+import net.minecraft.server.permissions.PermissionLevel;
+import net.minecraft.server.permissions.PermissionSet;
+import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The two parts of the command surface that can break silently, tested with no server running.
+ *
+ * <p>Everything a command prints is formatting, so it is exercised here as plain strings: the
+ * permission boundary (is this tree actually gated?) and the inspection output (does it show the
+ * right numbers, and does it show the right history?). The Brigadier plumbing itself is left to the
+ * dev server, because the interesting failure modes here are "reports the wrong thing", not "throws".
+ */
+class SimulationCommandsTest {
+
+    private static final WorldView NO_WORLD = new WorldView() {
+        @Override
+        public long worldGameTime() {
+            return 0L;
+        }
+
+        @Override
+        public boolean isChunkLoaded(int chunkX, int chunkZ) {
+            return false;
+        }
+    };
+
+    // ------------------------------------------------------------------------------------------
+    // The permission boundary
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * A non-operator must not be able to see or run the tree at all. Brigadier applies the
+     * requirement before parsing arguments, so this is the whole of the access control: a command
+     * whose {@code requires} predicate is wrong is still a command anyone can run.
+     */
+    @Test
+    void theCommandTreeIsClosedToNonOperators() {
+        LiteralCommandNode<CommandSourceStack> root = SimulationCommands.root().build();
+
+        assertFalse(root.canUse(sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.ALL))),
+                "a player with no permissions must not be able to use the commands");
+        assertFalse(root.canUse(sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.MODERATORS))),
+                "a moderator is below the gamemaster boundary");
+        assertTrue(root.canUse(sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS))),
+                "a gamemaster is the documented boundary and must be allowed");
+        assertTrue(root.canUse(sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.OWNERS))),
+                "an owner is above the boundary and must be allowed");
+    }
+
+    /** The subcommands an operator is meant to get, and nothing beyond them. */
+    @Test
+    void theTreeContainsExactlyTheIntendedSubcommands() {
+        LiteralCommandNode<CommandSourceStack> root = SimulationCommands.root().build();
+
+        assertNotNull(root.getChild("status"));
+        assertNotNull(root.getChild("list"));
+        assertNotNull(root.getChild("info"));
+        assertNotNull(root.getChild("found"));
+        assertEquals(4, root.getChildren().size());
+    }
+
+    /**
+     * The exact line an operator types has to parse.
+     *
+     * <p>Found by typing it on a dev server: Brigadier's {@code word()} argument type stops at a
+     * colon, so {@code minecraft:the_nether} was rejected as trailing data — the dimension argument
+     * was unusable for every real dimension unless quoted. The argument is greedy for that reason.
+     * This test parses the literal command string, so the obvious "simplification" back to
+     * {@code word()} cannot come back unnoticed, and so a change to the argument names or order
+     * fails here rather than in someone's hands.
+     */
+    @Test
+    void theCommandLineAnOperatorTypesActuallyParses() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+
+        ParseResults<CommandSourceStack> parsed = dispatcher.parse(
+                "citystates found Ravenna -40 200 minecraft:the_nether",
+                sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS)));
+
+        assertTrue(parsed.getExceptions().isEmpty(),
+                () -> "parse failed: " + parsed.getExceptions());
+        CommandContext<CommandSourceStack> context = parsed.getContext().build("citystates found");
+        assertEquals("Ravenna", StringArgumentType.getString(context, "name"));
+        assertEquals(-40, IntegerArgumentType.getInteger(context, "x"));
+        assertEquals(200, IntegerArgumentType.getInteger(context, "z"));
+        assertEquals("minecraft:the_nether", StringArgumentType.getString(context, "dimension"));
+    }
+
+    /** The dimension is optional, and omitting it means the overworld rather than a parse error. */
+    @Test
+    void theDimensionArgumentIsOptional() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+
+        ParseResults<CommandSourceStack> parsed = dispatcher.parse("citystates found Aquileia 64 -32",
+                sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS)));
+
+        assertTrue(parsed.getExceptions().isEmpty(), () -> "parse failed: " + parsed.getExceptions());
+        assertEquals(64,
+                IntegerArgumentType.getInteger(parsed.getContext().build("citystates found"), "x"));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // What the commands report
+    // ------------------------------------------------------------------------------------------
+
+    @Test
+    void statusReportsTheClockTheSchemaTheSubsystemsAndWhetherTheWorldWillBeSaved() {
+        WorldSimulation simulation = grownWorld();
+
+        List<String> normal = SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false);
+        String normalText = String.join("\n", normal);
+
+        assertTrue(normalText.contains("tick 120000 (day 5)"), normalText);
+        assertTrue(normalText.contains("schema: v" + SimulationData.CURRENT_VERSION), normalText);
+        assertTrue(normalText.contains("subsystems: population"), normalText);
+        assertTrue(normalText.contains("settlements: 2"), normalText);
+        assertTrue(normalText.contains("historical facts: 2"), normalText);
+        assertTrue(normalText.contains("persistence: normal"), normalText);
+
+        // The one line an administrator most needs: this session will not write anything.
+        String readOnlyText = String.join("\n",
+                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, true));
+        assertTrue(readOnlyText.contains("READ-ONLY"), readOnlyText);
+    }
+
+    @Test
+    void listReportsEverySettlementWithItsIdentityStateAndPlace() {
+        List<String> lines = SimulationCommands.listLines(grownWorld());
+
+        assertEquals(3, lines.size(), String.join("\n", lines));
+        assertTrue(lines.get(0).contains("2 settlement(s)"), lines.get(0));
+        assertTrue(lines.get(1).contains("[1] Aquileia"), lines.get(1));
+        assertTrue(lines.get(1).contains("population " + (Settlement.INITIAL_POPULATION + 5L)), lines.get(1));
+        assertTrue(lines.get(1).contains("minecraft:overworld (64, -32)"), lines.get(1));
+        assertTrue(lines.get(2).contains("[2] Ravenna"), lines.get(2));
+        assertTrue(lines.get(2).contains("minecraft:the_nether (-40, 200)"), lines.get(2));
+    }
+
+    @Test
+    void listSaysSoWhenThereIsNothingToList() {
+        WorldSimulation empty = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                        com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
+                List.of(new PopulationSubsystem()));
+
+        assertEquals(List.of("No settlements have been founded yet."), SimulationCommands.listLines(empty));
+    }
+
+    /**
+     * The reason {@code info} exists: one settlement's identity, state, place, and its own history.
+     *
+     * <p>Two things are easy to get wrong and are asserted separately below: showing the current
+     * population instead of the one it was founded with, and showing another settlement's facts.
+     */
+    @Test
+    void inspectReportsOneSettlementIncludingItsOwnHistory() {
+        String text = String.join("\n", SimulationCommands.inspectLines(grownWorld(), SettlementId.of(1L)));
+
+        assertTrue(text.contains("Settlement 1"), text);
+        assertTrue(text.contains("name: Aquileia"), text);
+        assertTrue(text.contains("location: minecraft:overworld (64, -32)"), text);
+        assertTrue(text.contains("founded at: tick 0 (day 0)"), text);
+        assertTrue(text.contains("population: " + (Settlement.INITIAL_POPULATION + 5L)), text);
+        assertTrue(text.contains("history: 1 fact(s)"), text);
+        // The founding population, not the current one: the same number twice would hide the
+        // difference between what a settlement is and what it was.
+        assertTrue(text.contains("tick 0 - founded at tick 0 with population "
+                + Settlement.INITIAL_POPULATION), text);
+    }
+
+    /** A settlement's history is its own, not the world's. */
+    @Test
+    void inspectShowsOnlyTheFactsAboutTheSettlementBeingInspected() {
+        WorldSimulation simulation = grownWorld();
+
+        String first = String.join("\n", SimulationCommands.inspectLines(simulation, SettlementId.of(1L)));
+        String second = String.join("\n", SimulationCommands.inspectLines(simulation, SettlementId.of(2L)));
+
+        assertTrue(first.contains("Aquileia"), first);
+        assertFalse(first.contains("Ravenna"), "settlement 1's inspection must not show settlement 2's name");
+        assertTrue(second.contains("Ravenna"), second);
+        assertFalse(second.contains("Aquileia"), "settlement 2's inspection must not show settlement 1's name");
+        assertTrue(second.contains("minecraft:the_nether"), second);
+    }
+
+    /** An unknown id is a failure, not an empty success. */
+    @Test
+    void inspectReturnsNothingForAnUnknownId() {
+        assertNull(SimulationCommands.inspectLines(grownWorld(), SettlementId.of(404L)));
+    }
+
+    /**
+     * A world with more settlements than {@code list} prints says so, rather than silently
+     * truncating — an operator cannot otherwise tell a small world from a clipped one.
+     */
+    @Test
+    void listSaysHowManySettlementsItDidNotPrint() {
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                        com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
+                List.of(new PopulationSubsystem()));
+        for (int i = 0; i < 25; i++) {
+            simulation.foundSettlement("Settlement " + i, WorldPosition.overworld(i, i));
+        }
+
+        List<String> lines = SimulationCommands.listLines(simulation);
+
+        assertEquals(22, lines.size(), "a header, twenty settlements and one summary");
+        assertTrue(lines.get(21).contains("and 5 more"), lines.get(21));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Fixtures
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * Two settlements in different dimensions, founded five simulated days ago, so that the current
+     * population and the population at founding are different numbers and a test that confuses them
+     * fails.
+     */
+    private static WorldSimulation grownWorld() {
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                        com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
+                List.of(new PopulationSubsystem()));
+        simulation.restoreTick(0L);
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        advanceDays(simulation, 2L);
+        simulation.foundSettlement("Ravenna",
+                WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
+        advanceDays(simulation, 3L);
+        return simulation;
+    }
+
+    private static void advanceDays(WorldSimulation simulation, long days) {
+        long ticks = days * SimulationTime.TICKS_PER_DAY;
+        for (long i = 0L; i < ticks; i++) {
+            simulation.tick();
+        }
+    }
+
+    /**
+     * A source carrying exactly one permission set and nothing else: no world, no server, no
+     * entity. Only {@code permissions()} is ever read, and only by the requirement predicate.
+     */
+    private static CommandSourceStack sourceWith(PermissionSet permissions) {
+        return new CommandSourceStack(null, Vec3.ZERO, Vec2.ZERO, null, permissions,
+                "test", Component.literal("test"), null, null);
+    }
+}

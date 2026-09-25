@@ -6,7 +6,7 @@ exist to catch the class of mistake the cheap ones cannot see.
 | Layer | Where | Cost | Catches |
 | --- | --- | --- | --- |
 | Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection |
-| Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec, real NBT, the real migration chain |
+| Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec, real NBT, the real migration chain, the command tree, permissions, command output |
 | In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | world interaction — **not yet used, see below** |
 | Dev-server verification | `:neoforge:runServer` + RCON | minutes, manual | the whole thing: mod loads, ticks, persists, reloads |
 
@@ -78,6 +78,30 @@ What it pins:
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
   the determinism claim asserted at the bytes rather than argued in prose.
 
+## What the command tests cover, and what they cannot
+
+The command surface is tested in the glue, without a server, in three groups:
+
+- **Access control.** The real Brigadier tree is built and asked `canUse(...)` with real
+  `CommandSourceStack`es carrying real `PermissionSet`s: a player and a moderator are refused, a
+  gamemaster and an owner are allowed. This is the access-control boundary in full — Brigadier
+  applies the predicate before parsing arguments, so a predicate bug *is* a security bug, and it is
+  cheap to test here because the requirement is a pure function of the source's permissions.
+- **What an operator types.** The literal command line an operator would type is parsed with
+  Brigadier's own parser, and the arguments are read back. This exists because a dev server run
+  found that Brigadier's `word()` argument type cannot parse `minecraft:the_nether`, and because the
+  obvious future "simplification" back to `word()` would otherwise be invisible until someone
+  typed the command.
+- **What the commands report.** Every line of output is asserted: the status block (including the
+  read-only warning), the list, and an inspection with its own history and *not* another's. These
+  are static functions over a `WorldSimulation`, which is why they need neither a server nor a game.
+
+**Not covered, and stated rather than implied:** the handlers' Brigadier plumbing (argument
+extraction, `sendSuccess`/`sendFailure`, return codes) and the transition from a real
+`CommandSourceStack` to the live simulation. Those are exercised on a dev server over RCON, because
+a test of them would need a server anyway, and a server is the honest place to find that a blank
+name is reported as a crash.
+
 Note the deliberate split: the codec lives in the glue module only because `Codec` is a Minecraft
 type. Everything it encodes — schema version, field names, migration chain, validation — lives in the
 core, so the codec test is checking a translation table rather than a schema.
@@ -129,6 +153,11 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
    clock parked one tick before a day boundary: the server logged the v3 → v4 upgrade, crossed tick
    24,000, and the file came back as `data_version: 4` with `population: 101` on both settlements and
    no new historical facts. A restart read the 101 back rather than re-baselining it.
+5. **Commands, on a real server.** A world founded entirely from `/citystates found` over RCON —
+   including a namespaced dimension and a quoted multi-word name — reached the file as an ordinary
+   v4 save with one founding fact per settlement, and came back intact after a full stop and start.
+   This is also the layer that found the three defects the unit tests could not: an unparseable
+   dimension argument, a blank name reported as a crash, and non-ASCII output mangled in the console.
 
 This layer earned its keep on the first run. Loading a real v2 world is what revealed that an empty
 `history` was being omitted from every file the mod wrote, because DFU's `optionalFieldOf(name,

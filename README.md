@@ -32,10 +32,11 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
                     WorldPosition, WorldDimension
   .../history/      HistoricalFact, SettlementFounded, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
-neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, (later) rendering.
+neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
+              commands (SimulationCommands), (later) rendering.
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
-              0007 population)
+              0007 population, 0008 admin commands)
 docs/         persistence.md (schema runbook), testing.md, provenance.md
 ```
 
@@ -69,10 +70,14 @@ expensive to retrofit later.
    state; nothing subscribes to them, dispatches them, or rebuilds anything from them. There is no
    event bus and no event sourcing here, and adding one has to be a decision with a use case. See
    [docs/adr/0006-world-history.md](docs/adr/0006-world-history.md).
-6. **Tests are part of the foundation.** The core has unit tests that run in under a second with
+6. **The simulation is the only writer of its own state.** The operator commands are glue over the
+   simulation, not a second way in: every one of them that changes anything calls a
+   `WorldSimulation` operation, and there is no command that can do what the model cannot. See
+   [docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md).
+7. **Tests are part of the foundation.** The core has unit tests that run in under a second with
    no game, the glue's codec is tested against real NBT without launching one, and the whole chain
    is verified by launching the dev server. See [docs/testing.md](docs/testing.md).
-7. **No third-party code without provenance.** Source, licence and what we took must be recorded
+8. **No third-party code without provenance.** Source, licence and what we took must be recorded
    in [docs/provenance.md](docs/provenance.md) before code is copied.
 
 ## Build, test, run
@@ -88,6 +93,24 @@ expensive to retrofit later.
 `build` produces `neoforge/build/libs/citystates-<version>.jar`, which contains the core's classes
 folded in, because a NeoForge mod is loaded from a single jar.
 
+## Server commands
+
+Developer and administrative tooling, server-side, gated at the vanilla **gamemaster** operator
+level. Not gameplay, and deliberately not a framework.
+
+```
+/citystates status                      clock, schema version, subsystem ids, counts, persistence
+/citystates list                        one line per settlement
+/citystates info <id>                   one settlement, including the history about it
+/citystates found <name> <x> <z> [dimension]
+```
+
+`found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
+settlement created from a command is indistinguishable from one the simulation created: same
+identity allocation, same founding fact, same save path. There is no command for deleting,
+renaming, moving or editing a settlement, because the simulation has no such operation to call.
+Reasoning: [docs/adr/0008-admin-commands.md](docs/adr/0008-admin-commands.md).
+
 ### Verifying the dev server headlessly
 
 The simulation only advances on the server, which makes a headless check worth having. The dev
@@ -102,10 +125,12 @@ rcon.password=citystates-dev
 ```
 
 Then, while `./gradlew :neoforge:runServer` is running, `save-all flush` writes the simulation
-data to disk immediately and `stop` shuts the server down cleanly:
+data to disk immediately and `stop` shuts the server down cleanly. RCON is an operator source, so
+it can also drive the commands above — which is the fastest way to build a world to look at:
 
 ```bash
-node -e "..." # any RCON client: connect, auth with the password above, send "save-all flush"
+node -e "..." # any RCON client: connect, auth with the password above, send "save-all flush",
+              # or "citystates found Aquileia 64 -32", or "citystates list"
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 

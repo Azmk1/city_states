@@ -12,7 +12,6 @@ import com.citystates.simulation.settlement.Settlements;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import net.minecraft.server.MinecraftServer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -142,7 +141,39 @@ public final class ServerSimulation {
 
     /** The live simulation for a server, if one is running. Exists for tests and diagnostics. */
     static WorldSimulation simulationOf(MinecraftServer server) {
-        ServerSimulation active = ACTIVE.get(Objects.requireNonNull(server, "server"));
+        ServerSimulation active = of(server);
         return active == null ? null : active.simulation;
+    }
+
+    /**
+     * The active state for a server, or {@code null} if this server has no live simulation. A null
+     * server yields null rather than throwing, because a command source can in principle be a
+     * console without a server behind it, and "the simulation is not running" is the useful answer.
+     */
+    static ServerSimulation of(MinecraftServer server) {
+        return server == null ? null : ACTIVE.get(server);
+    }
+
+    /** The live simulation. The only way to reach simulation state from outside this class. */
+    WorldSimulation simulation() {
+        return simulation;
+    }
+
+    /**
+     * The schema version of the data this session holds: what was read (after migration), and what
+     * would be written. An administrator reading a status line wants to know the version of their
+     * save, not only the version this build prefers.
+     */
+    int dataVersion() {
+        return savedState.data().dataVersion();
+    }
+
+    /**
+     * True when the load failed and this session is forbidden from writing. Read-only, because the
+     * whole point of the policy in {@link #onServerStarting} is that an unreadable save is preserved
+     * untouched — an operator needs to know that is the state they are in.
+     */
+    boolean readOnlySession() {
+        return !persistent;
     }
 }
