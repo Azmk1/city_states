@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
@@ -16,10 +17,12 @@ import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -79,7 +82,26 @@ class SimulationDataCodecTest {
         assertEquals("Lucia", person.name());
         assertEquals(SettlementId.of(1L), person.settlementId());
         assertEquals(4L, person.projectionEpoch());
+        assertTrue(person.alive());
         assertTrue(person.projectionActive());
+    }
+
+    @Test
+    void roundTripsDeadPersonAndDeathHistoryThroughNbt() {
+        SimulationData data = dataWithDeath();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(1, decoded.people().size());
+        Person dead = decoded.people().get(0);
+        assertEquals(PersonId.of(1L), dead.id());
+        assertFalse(dead.alive());
+        assertFalse(dead.projectionActive());
+        assertEquals(2, decoded.history().size());
+        PersonDied death = (PersonDied) decoded.history().get(1);
+        assertEquals(SimulationTime.of(40L), death.at());
+        assertEquals(dead, death.person());
     }
 
     @Test
@@ -95,6 +117,19 @@ class SimulationDataCodecTest {
         assertEquals(WorldDimension.OVERWORLD, first.settlement().location().dimension());
         SettlementFounded second = (SettlementFounded) decoded.history().get(1);
         assertEquals("minecraft:the_nether", second.settlement().location().dimension().id());
+    }
+
+    @Test
+    void writesLifeStateAndHistoryTypeFieldsExplicitly() {
+        CompoundTag encoded = encode(dataWithDeath());
+        CompoundTag person = (CompoundTag) encoded.getList(PersistedFields.PEOPLE).orElseThrow().get(0);
+        ListTag history = encoded.getList(PersistedFields.HISTORY).orElseThrow();
+
+        assertEquals(false, person.getBoolean(PersistedFields.PERSON_LIFE_STATE).orElseThrow());
+        assertEquals("settlement_founded",
+                ((CompoundTag) history.get(0)).getString(PersistedFields.HISTORY_TYPE).orElseThrow());
+        assertEquals("person_died",
+                ((CompoundTag) history.get(1)).getString(PersistedFields.HISTORY_TYPE).orElseThrow());
     }
 
     /** The on-disk vocabulary is owned by the core, so this pins the glue to {@link PersistedFields}. */
@@ -128,6 +163,7 @@ class SimulationDataCodecTest {
                 .toList());
 
         CompoundTag firstFact = (CompoundTag) encoded.getList(PersistedFields.HISTORY).orElseThrow().get(0);
+        assertTrue(firstFact.contains(PersistedFields.HISTORY_TYPE));
         assertTrue(firstFact.contains(PersistedFields.HISTORY_AT));
         assertTrue(firstFact.contains(PersistedFields.HISTORY_SETTLEMENT));
         assertTrue(((CompoundTag) firstFact.get(PersistedFields.HISTORY_SETTLEMENT)).contains(PersistedFields.SETTLEMENT_NAME));
@@ -301,6 +337,27 @@ class SimulationDataCodecTest {
 
         assertEquals(SEED, decoded.seed());
         assertEquals(SEED, decode(encode(decoded)).seed());
+    }
+
+    @Test
+    void decodesAVersionSevenWithoutLifeStateOrFactTypesAsLivingWithFoundingHistory() {
+        CompoundTag writtenByVersionSeven = encode(dataWithLivingPersonAndFoundingHistory());
+        writtenByVersionSeven.putInt(PersistedFields.DATA_VERSION, 7);
+        for (Tag person : writtenByVersionSeven.getList(PersistedFields.PEOPLE).orElseThrow()) {
+            ((CompoundTag) person).remove(PersistedFields.PERSON_LIFE_STATE);
+        }
+        for (Tag fact : writtenByVersionSeven.getList(PersistedFields.HISTORY).orElseThrow()) {
+            ((CompoundTag) fact).remove(PersistedFields.HISTORY_TYPE);
+        }
+
+        SimulationData decoded = decode(writtenByVersionSeven);
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(1, migrated.people().size());
+        assertTrue(migrated.people().get(0).alive());
+        assertEquals(1, migrated.history().size());
+        assertEquals(SettlementFounded.class, migrated.history().get(0).getClass());
     }
 
     @Test
@@ -590,6 +647,40 @@ class SimulationDataCodecTest {
         Person person = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 4L, true);
         return new SimulationData(
                 SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(), List.of(person), List.of());
+    }
+
+    /** Built through the typed death operation, including its single historical fact. */
+    private static SimulationData dataWithDeath() {
+        Persons people = Persons.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, Settlements.empty(), history,
+                        new SimulationRandom(SEED), people),
+                List.of());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        Person materialized = simulation.materializePerson(
+                simulation.createPerson("Lucia", SettlementId.of(1L)).id());
+        simulation.restoreTick(40L);
+        if (!simulation.recordPersonDeath(materialized.id(), materialized.projectionEpoch())) {
+            throw new AssertionError("the current projection death must be recorded");
+        }
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED,
+                simulation.settlements().all(), people.all(), history.all());
+    }
+
+    private static SimulationData dataWithLivingPersonAndFoundingHistory() {
+        Persons people = Persons.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, Settlements.empty(), history,
+                        new SimulationRandom(SEED), people),
+                List.of());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        simulation.createPerson("Lucia", SettlementId.of(1L));
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED,
+                simulation.settlements().all(), people.all(), history.all());
     }
 
     private static SimulationData dataWithHistory() {

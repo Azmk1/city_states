@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `7`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `8`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -60,28 +60,33 @@ payload is `SimulationData`:
 | `people[].id` | long | Stable `PersonId`, `>= 1`; never an entity UUID. |
 | `people[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
 | `people[].settlement` | long | Existing settlement id the person belongs to. |
+| `people[].life_state` | bool | Logical life state. Absent before schema 8, where it means alive. |
 | `people[].projection_epoch` | long | Monotonic projection generation, `>= 0`. |
 | `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
+| `history[].type` | string | Closed-union discriminator: `settlement_founded` or `person_died`. Absent before schema 8, where it means `settlement_founded`. |
 | `history[].at` | long | Simulation tick the fact became true at. |
-| `history[].settlement` | compound | The settlement **as it was founded**, in the same shape as an entry of `settlements`. |
+| `history[].settlement` | compound | For `settlement_founded`, the settlement **as it was founded**, in the same shape as an entry of `settlements`. |
+| `history[].person` | compound | For `person_died`, the retained person **as it was at death**, in the same shape as an entry of `people`. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
 in a serialiser.
 
 **`settlements`, `people` and `history` are always written, including when empty.** A document this build
-writes has both fields whether or not there is anything in them, so a reader learns the schema's
-shape from the file rather than from the version number plus an assumption. This costs a few bytes
-and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits a field whenever the
-value equals the default, so the obvious spelling of "a list that might be missing" silently dropped
-an empty `history` from every file this build wrote. The codec uses the `Optional`-returning overload
-and applies the default itself; there is a test that pins it.
+writes has all three fields whether or not there is anything in them, so a reader learns the
+schema's shape from the file rather than from the version number plus an assumption. Defaultable
+scalar fields are explicit too: every person has `life_state`, and every history fact has `type`.
+This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
+a field whenever the value equals the default, so the obvious spelling of "a list that might be
+missing" silently dropped an empty `history` from every file this build wrote. The codec uses the
+`Optional`-returning overload and applies the default itself; there is a test that pins it.
 
-A fact's `at` must equal the `founded_at` of the settlement it carries. They are separate fields
-because a fact settles what was true at the time and must not be re-derived from later state, and
-they are checked against each other on load because a file where they disagree is not a file we
-understand.
+Each fact's `at` must agree with the event it carries: a founding fact's `at` equals its settlement's
+`founded_at`. They are separate fields because a fact settles what was true at the time and must not
+be re-derived from later state, and they are checked against each other on load because a file where
+they disagree is not a file we understand. A death fact instead embeds a person whose `life_state` is
+`false`; a supposedly dead person with no active projection is the only valid terminal snapshot.
 
 This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
 contractual; the layout of anything else may change.
@@ -92,7 +97,9 @@ epoch and active flag. The V1 automatic/explicit ownership marker is adapter mem
 not persisted; the existing logical active flag remains the durable generation fence. The Minecraft
 entity has its own native persistence, but it is never authoritative and cannot write back. On load
 the server invalidates all active projection generations; an entity from the previous run is stale
-until it discards itself. Schema 7 is therefore unchanged by player-interest V1.
+until it discards itself. Player-interest V1 introduced the durable generation fence in schema 7;
+the terminal-death slice extends the document to schema 8 with explicit life state and a closed
+history discriminator. A persisted dead person remains dead and can never rematerialize.
 
 ### Schema history
 
@@ -104,7 +111,8 @@ until it discards itself. Schema 7 is therefore unchanged by player-interest V1.
 | 4 | + `population` on each settlement | the population build |
 | 5 | + `subsistence_capacity` on each settlement | the subsistence-capacity build |
 | 6 | + `seed` | the deterministic-randomness build |
-| 7 | + `people` with projection epoch/active state | this build |
+| 7 | + `people` with projection epoch/active state | the player-interest/person-projection build |
+| 8 | + person `life_state`; typed `settlement_founded` / `person_died` history | this build |
 
 ## When it is written
 
@@ -131,18 +139,22 @@ most a hard crash can lose is a few minutes of simulation.
    `subsistence_capacity` decodes as the founding capacity for the same reason, a missing `seed`
    decodes as the documented legacy default because there is no seed in an older file to recover and
    deriving one from the clock or contents would invent data, and a missing `people` list decodes as
-   empty because a pre-schema-7 world could not have recorded logical people.
+   empty because a pre-schema-7 world could not have recorded logical people. A missing person
+   `life_state` means alive because schema 7 had only living people; a missing history `type` means
+   `settlement_founded` because schemas 3–7 had only that fact type.
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
 4. `Settlements.restore(...)` rebuilds settlements and `Persons.restore(...)` rebuilds people,
    rejecting duplicate identities and missing settlement references.
-5. `WorldHistory.restore(...)` rebuilds history, rejecting facts that are out of chronological order.
+5. `WorldHistory.restore(...)` rebuilds the closed fact union, rejecting unknown types, facts that
+   are out of chronological order, and death facts that do not carry a dead snapshot.
 6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
    loaded entity with an older epoch is stale and discards itself; no entity UUID or V1 automatic
    ownership marker is restored. A currently connected relevant player can acquire a new generation
    at the next once-per-second poll, but only when the settlement anchor's chunk is already ready.
 7. The upgraded data is written back on the next save, so an old file is normalised once rather than
-   migrated on every start. A migrated world gains no people or historical facts it never recorded.
+   migrated on every start. A migrated world gains no people, deaths or historical facts it never
+   recorded.
 8. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
    `restored + 1`: no tick is re-run and none is skipped by a restart.
 
@@ -161,7 +173,9 @@ most a hard crash can lose is a few minutes of simulation.
 | Duplicate settlement or person ids | Same as above. Two objects sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
 | A person references a missing settlement | Same as above. The association is invalid rather than repaired to an arbitrary settlement. |
 | A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
+| An unknown history `type` | Same as above. The persisted union is closed; the reader does not guess which payload shape was intended. |
 | A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
+| A dead person with an active projection, or a death fact carrying a living person | Same as above. Death is terminal and one exact projection generation owns the transition. |
 
 The common rule: a file we do not fully understand is never written over. The cost is one session of
 simulation progress and a log line for the operator; the alternative is silently replacing a
@@ -193,13 +207,14 @@ migration that has to transform data. **A step always produces the literal versi
 `CURRENT_VERSION`, so that a later version 3 does not retroactively change what v1 upgrades to.
 
 Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population), version 4 → 5
-(subsistence capacity), version 5 → 6 (seed), and version 6 → 7 (people) are the same shape for the
-same reason, plus the standing rule below.
+(subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), and version 7 → 8 (life state
+and typed history) are the same shape for the same reason, plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
 settlements, no dimension meant the overworld, no history meant nothing recorded, no population or
-capacity meant the founding baseline, no seed meant the documented legacy default, and no people list
-meant no people — so by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
+capacity meant the founding baseline, no seed meant the documented legacy default, no people list
+meant no people, no person life state meant alive, and no fact type meant the sole founding type — so
+by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
 world with settlements and no history migrates to a v3 world with settlements and **no history**,
 even though every founding time is known and a fact could be reconstructed from it. History means
 "this was recorded", not "this can be deduced". A step must also never drop a field it did not
@@ -247,7 +262,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v7, 2 settlement(s), 1 person(s), 2 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
+City States simulation started at tick 2400 (data schema v8, 2 settlement(s), 1 person(s), 1 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -261,5 +276,7 @@ v4 file with no `subsistence_capacity` must log `Upgraded simulation data from s
 its saved populations exactly, take the founding capacity (200) for each settlement, and write that
 capacity back explicitly on the next save; a v5 file with no `seed` must log
 `Upgraded simulation data from schema v5 to v6`, take the documented legacy default, and write that
-seed back explicitly; and a v6 file with no `people` list must upgrade to v7 with an empty list,
-never manufacturing a person.
+seed back explicitly; a v6 file with no `people` list must upgrade to v7 with an empty list, never
+manufacturing a person; and a v7 file whose people have no `life_state` and whose facts have no
+`type` must upgrade to v8 by declaring those people alive and those facts `settlement_founded`,
+without manufacturing a death.

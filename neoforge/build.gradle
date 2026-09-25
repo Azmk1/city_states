@@ -17,8 +17,45 @@ java {
     }
 }
 
+// The one world-boundary test lives in its own source set so registration code and its binary
+// structure fixture stay out of the production jar. The run still loads the main mod normally.
+sourceSets {
+    gameTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+// A one-cube empty scene is binary NBT. Generate that one fixed fixture into build resources so the
+// checkpoint does not carry an opaque binary whose meaning cannot be reviewed in source.
+def gameTestResources = layout.buildDirectory.dir('generated/gameTestResources')
+def generatePersonDeathStructure = tasks.register('generatePersonDeathStructure') {
+    outputs.file(gameTestResources.map { it.file('data/citystates/structure/person_projection_death.nbt') })
+    doLast {
+        def output = gameTestResources.get().file('data/citystates/structure/person_projection_death.nbt').asFile
+        output.parentFile.mkdirs()
+        output.withOutputStream { raw ->
+            def gzip = new java.util.zip.GZIPOutputStream(raw)
+            def nbt = new DataOutputStream(gzip)
+            nbt.writeByte(10); nbt.writeUTF('')       // root compound
+            nbt.writeByte(9); nbt.writeUTF('size'); nbt.writeByte(3)
+            nbt.writeInt(1); nbt.writeInt(1); nbt.writeInt(1)
+            ['entities', 'blocks', 'palette'].each { name ->
+                nbt.writeByte(9); nbt.writeUTF(name); nbt.writeByte(10); nbt.writeInt(0)
+            }
+            nbt.writeByte(0)
+            gzip.finish()
+        }
+    }
+}
+sourceSets.gameTest.resources.srcDir(gameTestResources)
+tasks.named('processGameTestResources') {
+    dependsOn generatePersonDeathStructure
+}
+
 neoForge {
     version = project.neo_version
+    addModdingDependenciesTo sourceSets.gameTest
 
     runs {
         client {
@@ -28,11 +65,17 @@ neoForge {
             server()
             programArgument '--nogui'
         }
+        gameTestServer {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.gameTest
+            systemProperty 'neoforge.enabledGameTestNamespaces', mod_id
+        }
     }
 
     mods {
         "${mod_id}" {
             sourceSet(sourceSets.main)
+            sourceSet(sourceSets.gameTest)
         }
     }
 }
@@ -47,6 +90,7 @@ neoForge.unitTest {
 
 dependencies {
     implementation project(':simulation')
+    gameTestImplementation project(':simulation')
 
     testImplementation platform('org.junit:junit-bom:6.1.3')
     testImplementation 'org.junit.jupiter:junit-jupiter'

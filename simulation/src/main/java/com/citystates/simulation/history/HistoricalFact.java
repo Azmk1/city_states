@@ -15,7 +15,7 @@ import com.citystates.simulation.SimulationTime;
  * guarantee every fact makes, which is what lets {@link WorldHistory} enforce chronological order
  * without knowing what any particular fact means.
  */
-public sealed interface HistoricalFact permits SettlementFounded {
+public sealed interface HistoricalFact permits SettlementFounded, PersonDied {
 
     /** The simulation time at which this fact became true. */
     SimulationTime at();

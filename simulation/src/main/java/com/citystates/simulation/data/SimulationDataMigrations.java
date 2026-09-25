@@ -69,7 +69,8 @@ public final class SimulationDataMigrations {
             3, data -> stampAs(4, data),
             4, data -> stampAs(5, data),
             5, data -> stampAs(6, data),
-            6, data -> stampAs(7, data));
+            6, data -> stampAs(7, data),
+            7, data -> stampAs(8, data));
 
     private SimulationDataMigrations() {
     }

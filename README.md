@@ -185,19 +185,20 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 7` with a tick
+The simulation data file is compressed NBT whose payload should read `data_version: 8` with a tick
 matching how long the server has been running (at most one save interval behind). Restarting must log
 the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v7, 2 settlement(s), 1 person(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
+City States simulation started at tick 24000 (data schema v8, 2 settlement(s), 1 person(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
 ```
 
 Loading a world written by an older build must additionally log the upgrade, must not invent history
-it never had, and should come back with the fields it was missing:
+it never had, and should come back with the fields it was missing. For example, schema 7 people have
+no life-state field, so they load as living and the migration never manufactures a death:
 
 ```
-Upgraded simulation data from schema v6 to v7
+Upgraded simulation data from schema v7 to v8
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -232,10 +233,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   valid while settlements cannot cease to exist. See
   [docs/adr/0004-settlements.md](docs/adr/0004-settlements.md).
 - **How history stays bounded.** It grows for the life of a world, and `all()` copies it. Paging and
-  an index are the eventual answers; the trigger should be a measurement, not a feeling.- **What the second kind of fact is, and whether the on-disk history format needs a type field.** The
-  current format has no discriminator because there is exactly one kind of fact. The second one
-  is a schema change either way; deciding the shape once, with a real example, is worth more than
-  guessing now.
+  an index are the eventual answers; the trigger should be a measurement, not a feeling.
 - **What eventually moves a settlement's capacity.** Today it moves only because a seeded random
   walk nudges it every ten days, which is a placeholder and not a cause. The first system with an
   honest reason to change it — terrain, soil, a disaster, a build — will need a narrow operation and

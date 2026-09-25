@@ -99,11 +99,13 @@ read them but not write them: every mutation goes through a domain operation on
 
 ### Minecraft physical state can create legitimate observations
 
-**North star, and deliberately unbuilt.** A player building a granary, a wall or a road is doing
-something real, and when materialization exists the simulation must be able to notice. The intended
-shape is narrow and closed: an **observation** is a typed value produced by the glue from something
-that happened in the world, and it enters the model only through a **domain operation** on
-`WorldSimulation` — the same way `/citystates found` does.
+**Current in one narrow form; broader north star.** A person projection's real Minecraft death is
+the first physical event allowed to affect canonical state. The glue reads only the projection's
+`PersonId` and current epoch, then calls `WorldSimulation.recordPersonDeath`; ordinary unload,
+dematerialization and entity removal do not. A player building a granary, wall or road is the broader
+future case. Its intended shape remains narrow and closed: an **observation** is a typed value
+produced by the glue from something that happened in the world, and it enters the model only through
+a **domain operation** on `WorldSimulation` — the same way `/citystates found` does.
 
 Two rules make this safe, and both are the reason the observation type is not just "a diff":
 
@@ -114,9 +116,10 @@ Two rules make this safe, and both are the reason the observation type is not ju
   entity's state written over a logical record. More on this in
   [MATERIALIZATION.md](MATERIALIZATION.md).
 
-**Current, in a narrower form.** `/citystates found` is a controlled domain operation. The person
-projection is also one-way: an entity carries only `PersonId` plus projection epoch for validation;
-there is no entity-state observation or writeback path ([ADR-0008](adr/0008-admin-commands.md)).
+**Current, in a narrower form.** `/citystates found` is a controlled domain operation. A person
+entity still carries only `PersonId` plus projection epoch for validation, never a snapshot to copy
+back. Its one typed observation is actual death, and only the current projection epoch can commit the
+logical transition and its single history fact ([ADR-0008](adr/0008-admin-commands.md)).
 
 ### Exactly one fidelity level owns any gameplay outcome at a time
 
@@ -157,10 +160,11 @@ fidelity and never feed a logical location back into the core.
 
 **Current for the narrow person projection; north star for everything else.** The dangerous
 operation in a materialized world is "read the entity, it looks different, write it back" — because
-the entity may be *stale*. The person entity has no writeback path: it carries only logical id and
-projection epoch, an old epoch is stale, and restart invalidates all restored projection epochs
-before a newly loaded entity is accepted. V1 player coordinates are likewise an observation for
-fidelity only, not a person-location writeback.
+the entity may be *stale*. The person entity has no whole-record writeback path: it carries only
+logical id and projection epoch. Death is a typed delta that the core accepts only for that exact
+current epoch; an old epoch, inactive projection or duplicate notification is a no-op. Restart
+invalidates restored projection epochs before any loaded entity is accepted. V1 player coordinates
+remain an observation for fidelity only, not a person-location writeback.
 
 The broader intended protections are:
 
@@ -214,7 +218,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 7. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 8. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -266,9 +270,10 @@ Not "planned" — absent, with an argument recorded:
   decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
   queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
   universal discrete-event engine remains out of scope.
-- **No person demographics or society.** `Person` is only the identity/lifecycle proof: no age,
-  family, job, inventory, personality, dialogue, AI, migration or death. No buildings, resources,
-  food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist either.
+- **No person demographics or society.** `Person` is only the identity/lifecycle proof: alive/dead and
+  projection state, with no age, family, job, inventory, personality, dialogue, AI, migration or
+  health simulation. No buildings, resources, food, economy, trade, territory, kingdoms, politics,
+  war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally

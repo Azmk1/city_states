@@ -287,12 +287,20 @@ class SimulationCommandsTest {
         assertTrue(active.contains("Person 1"), active);
         assertTrue(active.contains("name: Lucia"), active);
         assertTrue(active.contains("settlement: 1"), active);
+        assertTrue(active.contains("life: alive"), active);
         assertTrue(active.contains("projection epoch: " + materialized.projectionEpoch()), active);
         assertTrue(active.contains("projection: active"), active);
 
         simulation.dematerializePerson(created.id());
         String abstractPerson = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
+        assertTrue(abstractPerson.contains("life: alive"), abstractPerson);
         assertTrue(abstractPerson.contains("projection: none"), abstractPerson);
+
+        simulation.materializePerson(created.id());
+        simulation.recordPersonDeath(created.id(), materialized.projectionEpoch() + 1L);
+        String deadPerson = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
+        assertTrue(deadPerson.contains("life: dead"), deadPerson);
+        assertTrue(deadPerson.contains("projection: none"), deadPerson);
         assertNull(SimulationCommands.personInfoLines(simulation, com.citystates.simulation.person.PersonId.of(404L)));
     }
 

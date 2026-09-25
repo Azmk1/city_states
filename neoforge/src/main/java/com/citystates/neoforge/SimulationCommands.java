@@ -6,6 +6,7 @@ import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
@@ -383,6 +384,7 @@ public final class SimulationCommands {
                 "Person " + person.id().value(),
                 "  name: " + person.name(),
                 "  settlement: " + person.settlementId().value(),
+                "  life: " + (person.alive() ? "alive" : "dead"),
                 "  projection epoch: " + person.projectionEpoch(),
                 "  projection: " + (person.projectionActive() ? "active" : "none"))).orElse(null);
     }
@@ -404,6 +406,7 @@ public final class SimulationCommands {
     private static boolean isAbout(HistoricalFact fact, SettlementId id) {
         return switch (fact) {
             case SettlementFounded founded -> founded.settlement().id().equals(id);
+            case PersonDied died -> died.person().settlementId().equals(id);
         };
     }
 
@@ -411,6 +414,8 @@ public final class SimulationCommands {
         return switch (fact) {
             case SettlementFounded founded -> "founded at tick " + founded.at().tick()
                     + " with population " + founded.settlement().population();
+            case PersonDied died -> "person " + died.person().id().value() + " died at tick "
+                    + died.at().tick();
         };
     }
 

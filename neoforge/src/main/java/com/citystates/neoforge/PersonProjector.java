@@ -18,6 +18,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 
 /**
@@ -25,8 +26,9 @@ import net.neoforged.neoforge.event.tick.EntityTickEvent;
  *
  * <p>A logical {@link Person} is stored in NeoForge's entity persistent-data compound with its
  * {@link PersonId} and current projection epoch. The entity UUID remains a Minecraft projection
- * detail and is never written into the logical person. There is no observation or writeback path:
- * metadata is only compared with the model, and a stale entity is discarded.
+ * detail and is never written into the logical person. There is no general observation or writeback
+ * path: the one physical-to-logical operation is a projection's death event, which calls a typed,
+ * epoch-fenced simulation operation with its own {@link PersonId} and epoch.
  *
  * <p>The small per-server map remembers loaded projection entities so repeated materialize calls
  * can be idempotent and dematerialize can remove the current entity immediately. The automatic
@@ -157,6 +159,45 @@ final class PersonProjector {
     /** The currently loaded projection entity for an operator readout, if there is one. */
     Optional<Entity> loadedProjection(MinecraftServer server, PersonId id) {
         return Optional.ofNullable(findLoaded(server, id));
+    }
+
+    /**
+     * The narrow physical-to-logical death boundary. Only an actual death event for the current
+     * projection generation is eligible; ordinary discard, chunk unload and entity removal never
+     * call a simulation operation.
+     */
+    @SubscribeEvent
+    public static void onLivingDeath(LivingDeathEvent event) {
+        if (!(event.getEntity() instanceof PersonProjectionEntity entity)
+                || !(entity.level() instanceof ServerLevel level)) {
+            return;
+        }
+        Optional<PersonProjectionMetadata> metadata = PersonProjectionMetadata.from(entity.getPersistentData());
+        if (metadata.isEmpty()) {
+            return;
+        }
+        ServerSimulation active = ServerSimulation.of(level.getServer());
+        if (active == null) {
+            return;
+        }
+        active.personProjector().recordProjectionDeath(active, entity, metadata.orElseThrow());
+    }
+
+    private void recordProjectionDeath(
+            ServerSimulation active, Entity entity, PersonProjectionMetadata metadata) {
+        UUID remembered = loadedProjectionByPerson.get(metadata.personId());
+        if (remembered != null && !remembered.equals(entity.getUUID())) {
+            // A duplicate carrying the same logical metadata cannot steal a death from the entity
+            // currently remembered for that person.
+            return;
+        }
+        if (!active.simulation().recordPersonDeath(metadata.personId(), metadata.projectionEpoch())) {
+            // Stale epochs, inactive projections and duplicate death notifications are no-ops.
+            return;
+        }
+        forgetIfOwned(entity);
+        releaseAutomatic(metadata.personId());
+        active.save();
     }
 
     @SubscribeEvent

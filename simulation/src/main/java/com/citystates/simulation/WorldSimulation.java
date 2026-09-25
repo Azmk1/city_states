@@ -1,5 +1,6 @@
 package com.citystates.simulation;
 
+import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Person;
@@ -27,8 +28,8 @@ import java.util.Set;
  * some subsystem decides to look at them.
  *
  * <p>This is also where operations that must keep more than one part of the world consistent live.
- * Founding a settlement is one: it creates the settlement and records the historical fact together,
- * so no caller has to remember to do both.
+ * Founding a settlement and recording a person's death each create a state change and its
+ * historical fact together, so no caller has to remember to do both.
  */
 public final class WorldSimulation {
 
@@ -127,7 +128,25 @@ public final class WorldSimulation {
     }
 
     /**
-     * Invalidates projection generations restored from persistence. V0 never guesses that a
+     * Records the death of the one projection epoch that is current for this logical person.
+     *
+     * <p>The state transition and its historical fact are committed together by this domain
+     * operation. Entity state is never copied over a person. A stale epoch, an inactive projection
+     * or a duplicate death notification is ignored, so this method is idempotent.
+     *
+     * @return whether this call recorded the transition and its fact
+     */
+    public boolean recordPersonDeath(PersonId id, long projectionEpoch) {
+        var dead = context.persons().markDead(id, projectionEpoch);
+        if (dead.isEmpty()) {
+            return false;
+        }
+        context.history().record(new PersonDied(context.time(), dead.orElseThrow()));
+        return true;
+    }
+
+    /**
+     * Invalidates projection generations restored from persistence. V1 never guesses that a
      * physical entity survived a restart; loaded entities with old metadata are stale by fencing.
      */
     public int recoverPersonProjections() {

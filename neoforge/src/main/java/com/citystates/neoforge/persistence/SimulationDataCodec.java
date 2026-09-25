@@ -6,15 +6,19 @@ import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.Dynamic;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -43,6 +47,9 @@ import java.util.Optional;
  * </ul>
  */
 final class SimulationDataCodec {
+
+    private static final String SETTLEMENT_FOUNDED_TYPE = "settlement_founded";
+    private static final String PERSON_DIED_TYPE = "person_died";
 
     /**
      * The dimension a settlement sits in, always written and tolerated as absent.
@@ -101,6 +108,14 @@ final class SimulationDataCodec {
             .optionalFieldOf(PersistedFields.SEED)
             .xmap(optionalSeed -> optionalSeed.orElse(SimulationData.DEFAULT_SEED), Optional::of);
 
+    /**
+     * A person's logical life state. Older schemas had no such field, so absence means the only
+     * historical possibility: alive. The current writer always emits the boolean explicitly.
+     */
+    private static final MapCodec<Boolean> ALIVE_CODEC = Codec.BOOL
+            .optionalFieldOf(PersistedFields.PERSON_LIFE_STATE)
+            .xmap(optionalAlive -> optionalAlive.orElse(true), Optional::of);
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
@@ -125,22 +140,64 @@ final class SimulationDataCodec {
                     Codec.STRING.fieldOf(PersistedFields.PERSON_NAME).forGetter(Person::name),
                     Codec.LONG.fieldOf(PersistedFields.PERSON_SETTLEMENT)
                             .forGetter(person -> person.settlementId().value()),
+                    ALIVE_CODEC.forGetter(Person::alive),
                     Codec.LONG.fieldOf(PersistedFields.PERSON_PROJECTION_EPOCH)
                             .forGetter(Person::projectionEpoch),
                     Codec.BOOL.fieldOf(PersistedFields.PERSON_PROJECTION_ACTIVE)
                             .forGetter(Person::projectionActive))
-            .apply(instance, (id, name, settlement, epoch, active) -> new Person(
-                    PersonId.of(id), name, SettlementId.of(settlement), epoch, active)));
+            .apply(instance, (id, name, settlement, alive, epoch, active) -> new Person(
+                    PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact
      * records what was true when it happened rather than pointing at whatever is true later.
      */
     private static final Codec<SettlementFounded> SETTLEMENT_FOUNDED_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    historyType(SETTLEMENT_FOUNDED_TYPE).forGetter(ignored -> SETTLEMENT_FOUNDED_TYPE),
                     Codec.LONG.fieldOf(PersistedFields.HISTORY_AT).forGetter(fact -> fact.at().tick()),
                     SETTLEMENT_CODEC.fieldOf(PersistedFields.HISTORY_SETTLEMENT)
                             .forGetter(SettlementFounded::settlement))
-            .apply(instance, (at, settlement) -> new SettlementFounded(SimulationTime.of(at), settlement)));
+            .apply(instance, (type, at, settlement) -> new SettlementFounded(
+                    SimulationTime.of(at), settlement)));
+
+    /** A death fact snapshots the retained logical person, never a physical entity. */
+    private static final Codec<PersonDied> PERSON_DIED_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    historyType(PERSON_DIED_TYPE).forGetter(ignored -> PERSON_DIED_TYPE),
+                    Codec.LONG.fieldOf(PersistedFields.HISTORY_AT).forGetter(fact -> fact.at().tick()),
+                    PERSON_CODEC.fieldOf(PersistedFields.HISTORY_PERSON).forGetter(PersonDied::person))
+            .apply(instance, (type, at, person) -> new PersonDied(SimulationTime.of(at), person)));
+
+    /**
+     * Dispatches the closed fact union by its persisted type. A missing type is the schema 3 to 7
+     * founding-only shape; schema 8 always writes both fact types explicitly.
+     */
+    private static final Codec<HistoricalFact> HISTORICAL_FACT_CODEC = new Codec<>() {
+        @Override
+        public <T> DataResult<Pair<HistoricalFact, T>> decode(DynamicOps<T> ops, T input) {
+            String type = new Dynamic<>(ops, input).get(PersistedFields.HISTORY_TYPE)
+                    .asString().result().orElse(SETTLEMENT_FOUNDED_TYPE);
+            if (SETTLEMENT_FOUNDED_TYPE.equals(type)) {
+                return SETTLEMENT_FOUNDED_CODEC.decode(ops, input)
+                        .map(decoded -> decoded.mapFirst(fact -> (HistoricalFact) fact));
+            }
+            if (PERSON_DIED_TYPE.equals(type)) {
+                return PERSON_DIED_CODEC.decode(ops, input)
+                        .map(decoded -> decoded.mapFirst(fact -> (HistoricalFact) fact));
+            }
+            return DataResult.error(() -> "unknown historical fact type: " + type);
+        }
+
+        @Override
+        public <T> DataResult<T> encode(HistoricalFact fact, DynamicOps<T> ops, T input) {
+            if (fact instanceof SettlementFounded founded) {
+                return SETTLEMENT_FOUNDED_CODEC.encode(founded, ops, input);
+            }
+            if (fact instanceof PersonDied died) {
+                return PERSON_DIED_CODEC.encode(died, ops, input);
+            }
+            return DataResult.error(() -> "unknown historical fact type: " + fact.getClass().getSimpleName());
+        }
+    };
 
     static final Codec<SimulationData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.INT.fieldOf(PersistedFields.DATA_VERSION).forGetter(SimulationData::dataVersion),
@@ -159,8 +216,7 @@ final class SimulationDataCodec {
                     // Tolerated as absent because schemas 1 and 2 had no history. Absent meant
                     // nothing had been recorded, which is exactly what those versions meant — and it
                     // means loading an old world adds no facts it never recorded.
-                    optionalOnReadAlwaysWritten(SETTLEMENT_FOUNDED_CODEC, PersistedFields.HISTORY)
-                            .xmap(SimulationDataCodec::asFacts, SimulationDataCodec::asFoundingFacts)
+                    optionalOnReadAlwaysWritten(HISTORICAL_FACT_CODEC, PersistedFields.HISTORY)
                             .forGetter(SimulationData::history))
             .apply(instance, SimulationData::new));
 
@@ -186,26 +242,18 @@ final class SimulationDataCodec {
                 .xmap(optional -> optional.orElse(List.of()), Optional::of);
     }
 
-    private static List<HistoricalFact> asFacts(List<SettlementFounded> founded) {
-        return List.<HistoricalFact>copyOf(founded);
-    }
-
     /**
-     * The encoded history format of schema 3 has no type discriminator, because exactly one kind of
-     * fact exists. That keeps the format honest about what it knows, and puts the cost here: adding a
-     * second kind of fact is a schema change that has to teach this method (and the format) about it,
-     * rather than a name that quietly appears in a file.
+     * Writes a closed-union discriminator explicitly. Missing means the sole legacy founding fact;
+     * an explicitly different value is rejected instead of being coerced into another fact type.
      */
-    private static List<SettlementFounded> asFoundingFacts(List<HistoricalFact> facts) {
-        List<SettlementFounded> founded = new ArrayList<>(facts.size());
-        for (HistoricalFact fact : facts) {
-            if (!(fact instanceof SettlementFounded settlementFounded)) {
-                throw new IllegalArgumentException("the on-disk history format of schema "
-                        + SimulationData.CURRENT_VERSION + " only knows settlement-foundation facts, so a "
-                        + fact.getClass().getSimpleName() + " cannot be written; adding a kind of fact is a schema change");
-            }
-            founded.add(settlementFounded);
-        }
-        return List.copyOf(founded);
+    private static MapCodec<String> historyType(String expected) {
+        return Codec.STRING.optionalFieldOf(PersistedFields.HISTORY_TYPE)
+                .xmap(actual -> {
+                    String found = actual.orElse(SETTLEMENT_FOUNDED_TYPE);
+                    if (!expected.equals(found)) {
+                        throw new IllegalArgumentException("expected history type " + expected + " but found " + found);
+                    }
+                    return found;
+                }, ignored -> Optional.of(expected));
     }
 }

@@ -108,7 +108,7 @@ A deliberately tiny logical record exists to prove that identity survives materi
 
 ```java
 record Person(
-    PersonId id, String name, SettlementId settlementId,
+    PersonId id, String name, SettlementId settlementId, boolean alive,
     long projectionEpoch, boolean projectionActive)
 ```
 
@@ -117,14 +117,21 @@ record Person(
 - `projectionEpoch` advances on every materialization, whether V1 player-interest or explicit
   operator driven. A physical entity is valid only when its metadata carries the same id and current
   epoch.
-- Dematerialization clears `projectionActive` but never removes or changes the person.
-- Restart conservatively invalidates an active projection before any physical entity is trusted.
+- Dematerialization clears `projectionActive` but never removes, kills or otherwise changes the
+  person. Chunk unload follows the same rule because no unload path calls the death operation.
+- `recordPersonDeath(id, projectionEpoch)` is the only death operation. The core accepts it only when
+  the epoch is current and the projection is active, changes the retained person to dead/inactive,
+  and appends one `PersonDied` fact with that immutable person snapshot. Repeating it is a no-op, and
+  a dead person cannot materialize again.
+- Restart conservatively invalidates an active living projection before any physical entity is
+  trusted; persisted death remains dead.
 - V1 does **not** add a location to `Person`. For interest only, the glue derives the person's
   semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
   not logical state, is not persisted on the person, and cannot write a physical position back.
 
-There is deliberately no age, family, job, inventory, schedule, dialogue, AI, migration, travel or
-death state yet. The Minecraft-side projection is described in [MATERIALIZATION.md](MATERIALIZATION.md).
+There is deliberately no age, family, job, inventory, schedule, dialogue, AI, health simulation,
+migration or travel. The Minecraft-side projection and its one physical death observation are
+described in [MATERIALIZATION.md](MATERIALIZATION.md).
 
 ## `WorldPosition`
 
@@ -160,15 +167,17 @@ The surface is one method because one behaviour needed one method. [ADR-0010](ad
 
 `WorldHistory` is an append-only, chronologically ordered sequence of typed facts that is itself
 saved state. It is a record, not a mechanism: nothing subscribes to it, dispatches from it, or
-rebuilds anything by replaying it. There is exactly one fact type, `SettlementFounded`, and it
-carries the settlement as it was at founding.
+rebuilds anything by replaying it. Its closed set currently contains `SettlementFounded`, carrying
+the settlement as it was at founding, and `PersonDied`, carrying the retained person as it was at the
+one accepted logical death.
 
 A founding fact must agree with the settlement it carries about founding time, and that is checked
 on load, because a file where they disagree is not a file we understand.
 
-Only founding is recorded. Population movement and capacity drift are not, and that is the standing
-answer: history means "this was recorded", not "this can be deduced", and a fact per tick or per
-drift would make history a running log of state wearing a domain model's clothes.
+Founding and a person's first logical death are recorded. Population movement, capacity drift,
+materialization, dematerialization and projection recovery are not: history means "this was
+recorded", not "this can be deduced", and a fact per tick, projection or drift would make history a
+running log of state wearing a domain model's clothes.
 
 [ADR-0006](adr/0006-world-history.md).
 
@@ -196,7 +205,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 history. It is deliberately not the live model — a projection is a stable contract, the model is
-free to refactor. Schema is at version 7. See [PERSISTENCE.md](PERSISTENCE.md) and
+free to refactor. Schema is at version 8. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -205,7 +214,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` now exists only to prove logical/physical lifecycle. Age, family, jobs, dialogue, AI and death are still absent. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death. Age, family, jobs, dialogue, AI and health simulation remain absent. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |

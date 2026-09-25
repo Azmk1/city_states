@@ -1,6 +1,6 @@
 # ADR-0006: World history is a record of facts, not a log to rebuild from
 
-- **Status:** accepted
+- **Status:** accepted; decision 8 superseded in part on 2026-09-25
 - **Date:** 2026-09-24
 
 ## Context
@@ -70,6 +70,12 @@ Supporting decisions:
    codec refuses to write a fact type it does not know, so adding a second kind is a schema change
    that has to teach the format about itself. The alternative — a `type` string field written now —
    would be a format guessing at a taxonomy before there is a second instance of it.
+
+   **Superseded in part (2026-09-25).** `PersonDied` is the second fact type, so schema 8 now writes
+   an explicit closed-union `type` (`settlement_founded` or `person_died`). A missing type still
+   decodes as the sole schema 3–7 founding shape, and an unknown type is rejected. The original
+   reasoning remains valid for the one-type schema; this update records the first real taxonomy
+   rather than rewriting why the discriminator was deferred.
 
 ## Consequences
 

@@ -119,7 +119,8 @@ final class PersonInterest {
             boolean loaded = person.projectionActive()
                     && projector.loadedProjection(server, id).isPresent();
             ProjectionAction action = action(
-                    person.projectionActive(), automatic, loaded, relevance(players, settlement.location()));
+                    person.alive(), person.projectionActive(), automatic, loaded,
+                    relevance(players, settlement.location()));
             if (action == ProjectionAction.MATERIALIZE) {
                 if (materializeIfReady(active, server, id, settlement.location())) {
                     physicalChanges++;
@@ -141,8 +142,12 @@ final class PersonInterest {
 
     /** The one feature-specific transition selected from logical, ownership and relevance state. */
     static ProjectionAction action(
-            boolean projectionActive, boolean automatic, boolean projectionLoaded, Relevance relevance) {
+            boolean alive, boolean projectionActive, boolean automatic, boolean projectionLoaded,
+            Relevance relevance) {
         Objects.requireNonNull(relevance, "relevance");
+        if (!alive) {
+            return ProjectionAction.NONE;
+        }
         if (projectionActive && !automatic) {
             return ProjectionAction.NONE;
         }

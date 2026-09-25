@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.Arrays;
@@ -95,15 +97,31 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(7, migrated.dataVersion());
+        assertEquals(8, migrated.dataVersion());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.people().isEmpty(), "migration must not invent people");
     }
 
+    @Test
+    void migratesVersionSevenKeepingLivingPeopleAliveWithoutInventingDeath() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        Person living = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 3L, true);
+        SimulationData versionSeven = new SimulationData(
+                7, 4800L, 4242L, settlements, List.of(living), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionSeven);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(8, migrated.dataVersion());
+        assertEquals(List.of(living), migrated.people());
+        assertTrue(migrated.people().get(0).alive());
+        assertTrue(migrated.history().isEmpty(), "migration must not invent a death fact");
+    }
+
     /**
      * The v5-to-v6 link: a v5 world keeps its settlements and capacities intact and takes the one
-     * documented legacy seed; the following v6-to-v7 step then carries those people-free worlds
+     * documented legacy seed; the following v6-to-v8 steps then carry those people-free worlds
      * forward without manufacturing people.
      *
      * <p>The seed policy is the interesting part. A v5 file predates randomness, so there is nothing

@@ -13,13 +13,14 @@ property it defends, and the properties are what the suite is for. The model the
 | --- | --- | --- | --- |
 | Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection, determinism |
 | Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec/NBT/migrations, command surface, and pure person-interest policy/ownership decisions |
-| In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | world interaction — **not yet used, see below** |
+| In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | the real entity-death event, adapter boundary and logical result in a loaded world |
 | Dev-server verification | `:neoforge:runServer` + RCON | minutes, manual | the whole thing: mod loads, ticks, persists, reloads |
 
 ```bash
-./gradlew :simulation:test   # fast lane; run this constantly
-./gradlew :neoforge:test     # the persistence boundary
-./gradlew build              # everything, plus the module boundary check
+./gradlew :simulation:test           # fast lane; run this constantly
+./gradlew :neoforge:test             # persistence, commands and interest policy
+./gradlew :neoforge:runGameTestServer # actual Minecraft entity death in a world
+./gradlew build                      # everything, plus the module boundary check
 ```
 
 ## Invariants: what this suite defends
@@ -35,8 +36,12 @@ Each of these has at least one test that fails if the property is broken.
 | Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest`, `PersonLifecycleTest` |
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
 | An abstract person does not block simulation progression | `PersonLifecycleTest` |
-| Only the current projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
-| Player interest acquires inside 32, retains through 48, and any remaining relevant player prevents dematerialization | `PersonInterestTest` |
+| Only the current active projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
+| Actual projection death changes only the exact current person; stale, inactive and duplicate notifications are harmless | `PersonLifecycleTest`, `PersonDeathGameTest` |
+| One accepted logical death appends exactly one `PersonDied` fact and retains the exact person identity | `PersonLifecycleTest`, `PersonDeathGameTest` |
+| Death is terminal across save/reload and a dead person cannot rematerialize | `PersonLifecycleTest`, `SimulationDataCodecTest` |
+| Dematerialization invalidates a projection without killing its logical person | `PersonLifecycleTest` |
+| Player interest excludes dead people; living people retain the V1 acquisition/retention policy | `PersonInterestTest` |
 | Movement inside the hysteresis band cannot recreate a projection; teleport/dimension change/disconnect makes it irrelevant | `PersonInterestTest` |
 | Automatic interest uses a once-per-second cadence, explicit ownership wins, and one poll has a hard physical-change budget | `PersonInterestTest` |
 | Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest` |
@@ -69,9 +74,8 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 
 | Invariant | Why it is not testable yet |
 | --- | --- |
-| Chunk unload alone cannot advance, kill, create or destroy a civilization object | Logical people already persist independently, but there is no broader physical object or observation whose behaviour can be varied yet. The core still cannot read chunk state. |
-| A stale physical projection cannot overwrite canonical state beyond the person fence | The person entity has no writeback path and old epochs are discarded. No physical observation types exist yet. |
-| A logical transaction commits at most once | There is no cross-object transaction concept; founding is single-object. |
+| Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
+| A logical transaction commits at most once beyond the founding/person-death operations | Those two domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | Nothing is ever built or removed. This becomes the central test of reconciliation. |
 | Large physical world work beyond bounded person projection is bounded, resumable and idempotent | Person V1 has a 16-change cap, creation-order cursor and epoch fence. No building/block projection workload exists to test the broader rule. |
@@ -91,8 +95,12 @@ The properties currently pinned:
 - the clock advances exactly one tick per tick, and a restored clock neither repeats nor skips;
 - people receive deterministic ids, survive persistence with their settlement association, continue existing
   while abstract, and keep the same id through dematerialize/rematerialize;
-- only the latest projection epoch is valid, saved active projections are invalidated on restart,
-  and the model has no entity UUID or entity-state writeback;
+- only the latest active projection epoch can report death; stale, inactive and duplicate reports are
+  no-ops, and dematerialization is not death;
+- one accepted death retains the same id/name/settlement/epoch, appends one `PersonDied` snapshot,
+  blocks every later materialization and remains dead through save/reload;
+- saved active projections are invalidated on restart, while a persisted corpse cannot be resurrected;
+  the model has no entity UUID or whole-entity writeback;
 - subsystems run in a fixed order and only on their declared cadence;
 - duplicate subsystem ids and non-positive cadences are rejected;
 - **settlements are reachable but never ticked** — 500 ticks leave a settlement untouched, which is
@@ -210,9 +218,13 @@ What it pins:
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
   the determinism claim asserted at the bytes rather than argued in prose;
 - person interest is a pure decision over one immutable player snapshot and each creation-ordered
-  person's settlement anchor: same-dimension 32-block acquisition, 48-block retention, any-player
-  multiplayer semantics, hysteresis, teleport/dimension/disconnect irrelevance, explicit ownership,
-  unloaded-projection retry intent, the 20-tick cadence and the 16-change cap.
+  person's settlement anchor: dead people are always excluded, while living people retain
+  same-dimension 32-block acquisition, 48-block retention, any-player multiplayer semantics,
+  hysteresis, teleport/dimension/disconnect irrelevance, explicit ownership, unloaded-projection
+  retry intent, the 20-tick cadence and the 16-change cap;
+- schema 8 writes person `life_state` and explicit `settlement_founded` / `person_died` fact types;
+  a dead person and death fact round-trip, while a real schema 7 document with neither field loads
+  every person as alive and every undiscriminated fact as the founding type, manufacturing no death;
 
 ## What the command tests cover, and what they cannot
 
@@ -242,28 +254,28 @@ Note the deliberate split: the codec lives in the glue module only because `Code
 type. Everything it encodes — schema version, field names, migration chain, validation — lives in the
 core, so the codec test is checking a translation table rather than a schema.
 
-## In-game tests: not yet, and why
+## In-game tests: the physical person-death boundary
 
-NeoForge supports GameTests, and they are the right tool for the day the simulation touches the
-world. They are not used yet, deliberately.
+The first simulation behaviour that genuinely crosses into Minecraft now has a real GameTest. In
+26.2 the old annotation API is gone: `PersonDeathGameTest` registers its own namespaced
+`TestEnvironmentDefinition` and `TestInstance` through `RegisterGameTestsEvent`, and
+`:neoforge:runGameTestServer` loads the production mod plus the isolated test source set.
 
-In 26.2 the old annotation API (`@GameTest`, `@GameTestHolder`) is gone. Tests are registered as
-objects in the `minecraft:test_instance` datapack registry, each describing a `TestData` that
-requires a **structure template** (`data/<namespace>/structure/<name>.nbt`) to define the scene. A
-code path exists — NeoForge fires `RegisterGameTestsEvent` on the mod bus, and
-`TestFunctionLoader.registerLoader` can contribute a test function — but registering one still means
-committing a binary structure asset whose only content would be empty air.
+The test creates a settlement, a target and a bystander through the live simulation, materializes
+only the target through the real adapter, and calls `Entity.kill(ServerLevel)`. It then waits for the
+actual NeoForge death event and asserts that:
 
-For what we currently need to prove — that a versioned projection and a codec agree, and that a save
-file from an older schema still loads — the integration test above is strictly better: it asserts
-exact values rather than the absence of a crash, it runs in seconds, and it needs no world. Adding a
-GameTest now would mean adding an asset and a registry registration to test less.
+- only the target's exact current logical projection became dead and inactive;
+- the bystander stayed alive;
+- exactly one `PersonDied` fact was appended with the transition;
+- a duplicate logical death notification returned `false` and changed nothing;
+- materializing the retained dead person was rejected, so no second projection appeared.
 
-**When to add one:** the first change that genuinely interacts with the world — placing a building,
-spawning or steering an entity, reading a chunk. At that point, the steps are: register a
-`TestEnvironmentDefinition` (or reuse `minecraft:default`), commit a structure template for the
-scene, register a test function and a `TestInstance` from `RegisterGameTestsEvent`, and add a
-`gameTestServer` run config to `neoforge/build.gradle`.
+The one-cube structure is generated as gzip-compressed NBT into `neoforge/build` by a small,
+reviewable Gradle task rather than committed as an opaque binary fixture. Unit tests still own the
+stale-epoch, inactive-projection and save/reload cases; the GameTest earns its cost by proving that
+Minecraft's real death event reaches the adapter and the typed operation, which no pure JUnit test
+can establish.
 
 ## Dev-server verification
 
@@ -379,6 +391,19 @@ preserved `PersonId`.
 - The dedicated server started and stopped cleanly. The temporary protocol client's RCON stop
   response timed out during harness shutdown, so a second explicit stop was used; this was
   harness/RCON cleanup behavior, not a mod failure.
+
+A second dedicated-server pass on 2026-09-25 verified the terminal-death slice through the real
+adapter and command surface:
+
+- The server loaded schema v8 with three retained logical people. `/kill` targeted only the current
+  `citystates:person_projection` entity; person 1 became `life: dead`, its projection disappeared,
+  and rematerialization was refused. A repeated death report could not add a second fact.
+- Explicitly dematerializing person 2 left it alive, and forceloading then unloading person 3's chunk
+  did not call the death operation. `citystates status` reported three people and exactly two facts:
+  the founding fact plus one `PersonDied` fact.
+- `save-all flush` followed by a clean stop wrote the dead state and fact. Restart logged schema v8,
+  kept person 1 dead, again refused rematerialization, and invalidated only the remaining living
+  projection generation. The logical person and its history were not resurrected or duplicated.
 
 ## What these layers have already caught
 
@@ -539,8 +564,9 @@ other coarse pass here, and it is not a per-tick cost at all.
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
 tested" from "not testable yet"; this section is the former.
 
-- no automated GameTest for world interaction; the V0/V1 person lifecycle is exercised manually on
-  the dedicated dev server, but there is no committed world fixture that runs on every build;
+- no automated GameTest for chunk unloading or restart while a projection entity is loaded; the
+  person death GameTest covers actual death, while dematerialization, chunk unload and restart are
+  split between focused core tests and dedicated-server verification;
 - no recurring scale measurement. The figures above are dated observations from a throwaway harness;
   there is no benchmark task and no timing threshold, so a regression in the daily or drift pass
   would not be caught automatically. That is an accepted gap until a change makes it matter, and

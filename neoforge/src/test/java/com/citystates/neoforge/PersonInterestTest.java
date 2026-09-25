@@ -29,15 +29,15 @@ class PersonInterestTest {
         assertFalse(beyondOuter.withinRetainRadius());
 
         assertEquals(ProjectionAction.MATERIALIZE,
-                PersonInterest.action(false, false, false, inner));
+                PersonInterest.action(true, false, false, false, inner));
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(false, false, false, outer));
+                PersonInterest.action(true, false, false, false, outer));
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(true, true, true, inner));
+                PersonInterest.action(true, true, true, true, inner));
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(true, true, true, outer));
+                PersonInterest.action(true, true, true, true, outer));
         assertEquals(ProjectionAction.DEMATERIALIZE,
-                PersonInterest.action(true, true, true, beyondOuter));
+                PersonInterest.action(true, true, true, true, beyondOuter));
     }
 
     @Test
@@ -45,7 +45,7 @@ class PersonInterestTest {
         int materializations = 0;
         for (double distance : new double[] {31.0, 33.0, 40.0, 32.0, 48.0, 47.0}) {
             ProjectionAction action = PersonInterest.action(
-                    true, true, true, relevance(player(distance, 0.0)));
+                    true, true, true, true, relevance(player(distance, 0.0)));
             if (action == ProjectionAction.MATERIALIZE) {
                 materializations++;
             }
@@ -59,15 +59,15 @@ class PersonInterestTest {
     void anyRelevantPlayerKeepsOneLogicalProjection() {
         List<PlayerSnapshot> bothNear = List.of(player(0.0, 0.0), player(32.0, 0.0));
         assertEquals(ProjectionAction.MATERIALIZE,
-                PersonInterest.action(false, false, false, relevance(bothNear)));
+                PersonInterest.action(true, false, false, false, relevance(bothNear)));
 
         List<PlayerSnapshot> firstLeft = List.of(player(49.0, 0.0), player(40.0, 0.0));
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(true, true, true, relevance(firstLeft)));
+                PersonInterest.action(true, true, true, true, relevance(firstLeft)));
 
         List<PlayerSnapshot> bothLeft = List.of(player(49.0, 0.0), player(100.0, 0.0));
         assertEquals(ProjectionAction.DEMATERIALIZE,
-                PersonInterest.action(true, true, true, relevance(bothLeft)));
+                PersonInterest.action(true, true, true, true, relevance(bothLeft)));
     }
 
     @Test
@@ -81,11 +81,11 @@ class PersonInterestTest {
         assertFalse(nearInAnotherDimension.withinRetainRadius());
         assertFalse(disconnected.withinRetainRadius());
         assertEquals(ProjectionAction.DEMATERIALIZE,
-                PersonInterest.action(true, true, true, farOnServer));
+                PersonInterest.action(true, true, true, true, farOnServer));
         assertEquals(ProjectionAction.DEMATERIALIZE,
-                PersonInterest.action(true, true, true, nearInAnotherDimension));
+                PersonInterest.action(true, true, true, true, nearInAnotherDimension));
         assertEquals(ProjectionAction.DEMATERIALIZE,
-                PersonInterest.action(true, true, true, disconnected));
+                PersonInterest.action(true, true, true, true, disconnected));
     }
 
     @Test
@@ -93,16 +93,24 @@ class PersonInterestTest {
         Relevance stillInRange = relevance(player(48.0, 0.0));
 
         assertEquals(ProjectionAction.MATERIALIZE,
-                PersonInterest.action(true, true, false, stillInRange));
+                PersonInterest.action(true, true, true, false, stillInRange));
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(true, true, true, stillInRange));
+                PersonInterest.action(true, true, true, true, stillInRange));
     }
 
     @Test
     void explicitProjectionIsOutsideAutomaticDematerialization() {
         Relevance nobodyNear = relevance(List.of());
         assertEquals(ProjectionAction.NONE,
-                PersonInterest.action(true, false, true, nobodyNear));
+                PersonInterest.action(true, true, false, true, nobodyNear));
+    }
+
+    @Test
+    void deadPeopleAreOutsideAutomaticInterest() {
+        Relevance nearby = relevance(player(0.0, 0.0));
+
+        assertEquals(ProjectionAction.NONE,
+                PersonInterest.action(false, false, false, false, nearby));
     }
 
     @Test

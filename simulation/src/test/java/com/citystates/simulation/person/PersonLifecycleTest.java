@@ -14,6 +14,7 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
+import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
@@ -76,6 +77,82 @@ class PersonLifecycleTest {
                 PersonId.of(1L), "Lucia", SettlementId.of(1L), -1L, false));
         assertThrows(IllegalArgumentException.class, () -> new Person(
                 PersonId.of(1L), "Lucia", SettlementId.of(1L), 0L, true));
+        assertThrows(IllegalArgumentException.class, () -> new Person(
+                PersonId.of(1L), "Lucia", SettlementId.of(1L), false, 0L, true));
+    }
+
+    @Test
+    void currentProjectionDeathRetainsExactIdentityAndRecordsExactlyOnce() {
+        WorldSimulation simulation = simulation(Persons.empty());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+        Person target = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person bystander = simulation.createPerson("Ravenna", SettlementId.of(1L));
+        Person materialized = simulation.materializePerson(target.id());
+        simulation.restoreTick(40L);
+
+        assertTrue(simulation.recordPersonDeath(materialized.id(), materialized.projectionEpoch()));
+        assertFalse(simulation.recordPersonDeath(materialized.id(), materialized.projectionEpoch()),
+                "a duplicate death notification must be harmless");
+
+        Person dead = simulation.persons().find(target.id()).orElseThrow();
+        Person untouched = simulation.persons().find(bystander.id()).orElseThrow();
+        assertEquals(target.id(), dead.id());
+        assertEquals(target.name(), dead.name());
+        assertEquals(target.settlementId(), dead.settlementId());
+        assertFalse(dead.alive());
+        assertFalse(dead.projectionActive());
+        assertFalse(dead.acceptsProjection(materialized.projectionEpoch()));
+        assertTrue(untouched.alive());
+        assertEquals(2, simulation.persons().size(), "death retains historical identities");
+        assertEquals(2, simulation.history().size(), "one death fact, not one per notification");
+        PersonDied fact = (PersonDied) simulation.history().all().get(1);
+        assertEquals(SimulationTime.of(40L), fact.at());
+        assertEquals(dead, fact.person());
+        assertThrows(IllegalStateException.class, () -> simulation.materializePerson(dead.id()));
+    }
+
+    @Test
+    void staleProjectionCannotKillAndDematerializationIsNotDeath() {
+        WorldSimulation simulation = simulation(Persons.empty());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+        Person created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person stale = simulation.materializePerson(created.id());
+        Person current = simulation.materializePerson(created.id());
+
+        assertFalse(simulation.recordPersonDeath(created.id(), stale.projectionEpoch()));
+        assertTrue(simulation.persons().find(created.id()).orElseThrow().alive());
+        assertEquals(1, simulation.history().size(), "ordinary materialization records no history");
+
+        simulation.dematerializePerson(created.id());
+        Person dematerialized = simulation.persons().find(created.id()).orElseThrow();
+        assertTrue(dematerialized.alive(), "dematerialization is not death");
+        assertFalse(dematerialized.projectionActive());
+        assertEquals(1, simulation.history().size());
+        assertFalse(simulation.recordPersonDeath(created.id(), current.projectionEpoch()),
+                "an inactive projection cannot report death");
+        assertTrue(simulation.materializePerson(created.id()).alive());
+    }
+
+    @Test
+    void deadPersonSurvivesSaveReloadAndCannotBeResurrected() {
+        WorldSimulation beforeReload = simulation(Persons.empty());
+        beforeReload.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
+        Person materialized = beforeReload.materializePerson(
+                beforeReload.createPerson("Lucia", SettlementId.of(1L)).id());
+        assertTrue(beforeReload.recordPersonDeath(materialized.id(), materialized.projectionEpoch()));
+
+        SimulationData saved = new SimulationData(
+                SimulationData.CURRENT_VERSION, beforeReload.tickCount(), beforeReload.randomSeed(),
+                beforeReload.settlements().all(), beforeReload.persons().all(), beforeReload.history().all());
+        SimulationData loaded = SimulationDataMigrations.migrate(saved);
+        Persons restored = Persons.restore(loaded.people());
+        Person dead = restored.find(materialized.id()).orElseThrow();
+
+        assertFalse(dead.alive());
+        assertFalse(dead.projectionActive());
+        assertEquals(materialized.id(), dead.id());
+        assertEquals(beforeReload.history().all(), WorldHistory.restore(loaded.history()).all());
+        assertThrows(IllegalStateException.class, () -> restored.beginMaterialization(dead.id()));
     }
 
     @Test

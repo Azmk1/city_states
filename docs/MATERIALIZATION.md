@@ -3,7 +3,9 @@
 > **One narrow slice is implemented:** a logical `Person` can exist with no entity, materialize as a
 > villager when a server-side player-interest check finds it relevant, remain projected through a
 > hysteresis band, dematerialize when nobody remains relevant, and later materialize again with the
-> same `PersonId`. Explicit operator commands remain available for debugging.
+> same `PersonId`. If that projection actually dies, one epoch-fenced operation retains the logical
+> person as dead and records one historical fact; it can never project again. Explicit operator
+> commands remain available for debugging.
 >
 > There is no building projection, caravan, person progression, travel model or generalized
 > materialization framework. The current person V1 slice is described below; every broader section
@@ -41,8 +43,9 @@ its id, and does not alter its trajectory. See
 ### Current V1: one player-interest person projection
 
 - `Person` still lives in `:simulation` and contains only a deterministic `PersonId`, name,
-  settlement id, projection epoch and active flag. It remains saved in `SimulationData` schema 7.
-  V1 adds no person coordinate, dimension, travel state or persisted interest field.
+  settlement id, alive/dead state, projection epoch and active flag. It remains saved in
+  `SimulationData` schema 8. No person coordinate, dimension, travel state or persisted interest
+  field is added.
 - A person's V1 interest anchor is its associated settlement's existing `WorldPosition`: a dimension
   plus horizontal x/z. This is a rule for deciding when to show the person, not a claim that the
   person has an exact physical position.
@@ -69,17 +72,25 @@ its id, and does not alter its trajectory. See
 - A repeated automatic or explicit materialize returns the existing valid entity. Rematerializing
   after dematerializing may give the new entity a different UUID; the logical `PersonId` does not
   change. NeoForge persistent data on the entity carries only `PersonId` and projection epoch.
-- Dematerialization discards a loaded entity and clears the active projection. It never removes the
-  person. If an entity unloads, logical invalidation still makes its old epoch stale; the entity
-  discards itself when next ticked after loading. If a relevant automatic projection is merely
-  unloaded, the next ready poll may create a new generation at the same semantic anchor.
+- The projection's actual Minecraft death is the one physical-to-logical event. The adapter supplies
+  only its `PersonId`, current epoch and projection UUID bookkeeping to
+  `WorldSimulation.recordPersonDeath`; it never copies the entity over `Person`. The core changes the
+  retained person to dead/inactive and appends one `PersonDied` fact. A stale epoch, inactive
+  projection, remembered different UUID or duplicate notification cannot commit a second death.
+  A dead person is excluded from interest and every later materialization attempt is rejected.
+- Dematerialization discards a loaded entity and clears the active projection. It never removes or
+  kills the person. If an entity unloads, logical invalidation still makes its old epoch stale; the
+  entity discards itself when next ticked after loading. Neither path calls the death operation. If
+  a relevant automatic projection is merely unloaded, the next ready poll may create a new living
+  generation at the same semantic anchor.
 - One poll attempts at most 16 physical/logical projection changes. If more work is waiting, the
   creation-order cursor resumes on the next poll instead of draining an unbounded backlog into one
   server tick.
 - Restart remains conservative: every persisted active projection is invalidated before any loaded
   entity is trusted. Adapter-only automatic ownership is not persisted; after restart, a nearby
   player may acquire a new generation at the next poll when the anchor is ready.
-- There is no entity-to-person writeback path. Entity state can never become authoritative.
+- There is no whole-entity-to-person writeback path. The typed death delta is the sole exception to
+  one-way materialization, and it remains authoritative only after the core accepts the epoch.
 
 ## Logical objects versus physical projections
 
@@ -168,15 +179,17 @@ and this project has already established that determinism is not optional
 
 ## Person materialization and dematerialization
 
-**Current V1.** A person is a logical object with a stable id and settlement association. The
-villager entity is only a costume. Automatic and explicit materialize/dematerialize calls share the
-same projection-epoch lifecycle, preserve `PersonId`, and may change the entity UUID. The simulation
-never reads entity state back, and a person remains present while no entity is loaded. Automatic
-interest is server glue observing player positions; it is not a new source of logical truth.
+**Current V1.** A person is a logical object with a stable id, settlement association and minimal
+alive/dead state. The villager entity is only a costume. Automatic and explicit
+materialize/dematerialize calls share the same projection-epoch lifecycle, preserve `PersonId`, and
+may change the entity UUID. The simulation never copies entity state back, and a living person
+remains present while no entity is loaded. Automatic interest is server glue observing player
+positions; it is not a new source of logical truth. Actual projection death is different: it enters
+the core as a typed, current-epoch operation, commits the terminal state and records one fact.
 
-**North star beyond the slice.** People will eventually need age, life transitions and death as
-logical state. Those are deliberately absent from V1; entity disappearance must never manufacture
-logical death, and a real death fact will need its own history type.
+**North star beyond the slice.** People will eventually need richer life transitions, but age,
+families and health simulation remain absent. Entity disappearance from an unload, ordinary removal
+or dematerialization must never manufacture logical death.
 
 ## Conservative building reconciliation
 
@@ -276,10 +289,10 @@ important process note on this page, and it is the project's established positio
 one ([ADR-0004](adr/0004-settlements.md), [ADR-0006](adr/0006-world-history.md)).
 
 A vertical slice means: one logical thing, one projection, proven end to end, with its invariants
-tested. The first slice established the explicit person lifecycle; V1 adds only the smallest
-server-side player-interest trigger around that same projection. There is no physical observation
-path or second projection type yet; that next slice is deliberately not built until the person slice
-has taught us what we got wrong.
+tested. The first slice established the explicit person lifecycle; V1 added only the smallest
+server-side player-interest trigger around that same projection; this checkpoint adds one physical
+observation at that existing boundary. There is still no generalized reconciliation framework or
+second projection type.
 
 The failure mode to avoid is a `MaterializationService` with entity factories, reconcilers,
 schedulers, revision tracking and a plugin interface, written before any of it has ever been
@@ -296,11 +309,12 @@ Everything above reduces to a short list. The person V1 slice meets the identity
 idempotence and bounded-work constraints; the remaining items are still north-star obligations for
 future types:
 
-1. The model decides; the world is told. One direction of authority.
+1. The model decides; the world is told, except for an explicitly typed physical event that must
+   re-enter through a domain operation.
 2. Chunk loading changes fidelity, never existence.
 3. Logical ids are independent of any entity UUID, and outlive any projection.
 4. Observations are typed deltas through domain operations — never whole-record writeback.
-5. A stale projection cannot overwrite newer logical state; epochs make that checkable.
+5. A stale projection cannot overwrite or kill newer logical state; epochs make that checkable.
 6. Exactly one fidelity level owns any outcome at a time.
 7. Physical work per tick is bounded, resumable, idempotent and server-authoritative.
 8. Reconciliation is conservative: a player's unexplained work is never silently destroyed.

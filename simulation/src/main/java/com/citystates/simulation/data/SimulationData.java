@@ -66,9 +66,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>5</b> — adds settlement subsistence capacity.
      *   <li><b>6</b> — adds the world seed.
      *   <li><b>7</b> — adds logical people and their projection-fencing state.
+     *   <li><b>8</b> — adds logical person life state and typed death history.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 7;
+    public static final int CURRENT_VERSION = 8;
 
     public SimulationData {
         if (tick < 0L) {

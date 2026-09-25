@@ -14,7 +14,7 @@ import java.util.Optional;
  *
  * <p>This is one concrete collection for one domain object, not a generic repository. People are
  * state, not systems: nothing here ticks. The ordered list is carried explicitly and is never
- * rebuilt from a hash-map value order.
+ * rebuilt from a hash-map value order. Death is a fenced domain transition, not deletion.
  */
 public final class Persons {
 
@@ -58,7 +58,7 @@ public final class Persons {
     /** Creates one person with the next deterministic id. */
     public Person create(String name, SettlementId settlementId) {
         Objects.requireNonNull(settlementId, "settlementId");
-        Person person = new Person(PersonId.of(nextId), name, settlementId, 0L, false);
+        Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false);
 
         Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
         updatedById.put(person.id(), person);
@@ -106,6 +106,18 @@ public final class Persons {
     /** Invalidates any current physical generation while preserving the logical person. */
     public Person endMaterialization(PersonId id) {
         return replace(require(id).endMaterialization());
+    }
+
+    /**
+     * Marks exactly the current projection dead once. A stale epoch, an inactive projection or an
+     * already-dead person is ignored and leaves the retained identity untouched.
+     */
+    public Optional<Person> markDead(PersonId id, long candidateEpoch) {
+        Person person = require(id);
+        if (!person.acceptsProjection(candidateEpoch)) {
+            return Optional.empty();
+        }
+        return Optional.of(replace(person.die()));
     }
 
     /**

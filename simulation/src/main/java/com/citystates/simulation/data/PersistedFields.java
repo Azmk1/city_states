@@ -40,6 +40,9 @@ public final class PersistedFields {
     /** The settlement a person belongs to. */
     public static final String PERSON_SETTLEMENT = "settlement";
 
+    /** Logical life state, {@code alive} or {@code dead}. Absent before schema 8, meaning alive. */
+    public static final String PERSON_LIFE_STATE = "life_state";
+
     /** Monotonic generation used to fence stale physical projections. */
     public static final String PERSON_PROJECTION_EPOCH = "projection_epoch";
 
@@ -83,6 +86,9 @@ public final class PersistedFields {
     /** The ordered list of historical facts. Absent before schema 3. */
     public static final String HISTORY = "history";
 
+    /** Discriminator for the closed set of historical fact types. */
+    public static final String HISTORY_TYPE = "type";
+
     /** Simulation tick a historical fact became true at. */
     public static final String HISTORY_AT = "at";
 
@@ -91,6 +97,9 @@ public final class PersistedFields {
      * reference: history records what was true at the time, not what is true now.
      */
     public static final String HISTORY_SETTLEMENT = "settlement";
+
+    /** The retained person snapshot carried by a death fact. */
+    public static final String HISTORY_PERSON = "person";
 
     private PersistedFields() {
     }
