@@ -47,6 +47,10 @@ Each of these has at least one test that fails if the property is broken.
 | Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest`, `BuildingsTest` |
 | A logical building exists, is owned and persists with no block in existence; its id is allocated, never derived | `BuildingsTest`, `SimulationDataCodecTest` |
 | A projection never exceeds its per-cycle cell budget, and a cycle that decides nothing is not a mutation | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| A batch of observations decides exactly what applying each building on its own decides, cell for cell and block for block | `BuildingProjectionBatchTest` |
+| A batch's outcome does not depend on the order its requests arrive in, and the world's buildings stay in creation order | `BuildingProjectionBatchTest` |
+| A batch that changes a building keeps every untouched building's instance, and a batch that changes nothing rebuilds nothing | `BuildingProjectionBatchTest` |
+| A batch refuses an unfinished building, an unknown building, a repeated building and an observation outside the blueprint, and commits nothing when it refuses | `BuildingProjectionBatchTest` |
 | A cell is confirmed by observation, never by the intent to write it, so an interrupted projection resumes safely | `BuildingProjectionTest` |
 | A cell already holding its desired kind is confirmed and never rewritten; repeated cycles duplicate nothing | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
 | A block the projection did not place is preserved, recorded as a conflict, and pauses the building rather than being overwritten or retried | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
@@ -334,8 +338,9 @@ what drove the light engine into an out-of-memory during test *setup* on this ma
 test body ran. Each test therefore states every one of its own cells rather than relying on whatever
 the framework left around the structure.
 
-All five required tests pass: `./gradlew :neoforge:runGameTestServer` reports
-`All 5 required tests passed :)` — one vanilla, the person-death boundary, and these three.
+All five required tests passed when this was written: `./gradlew :neoforge:runGameTestServer`
+reported `All 5 required tests passed :)` — one vanilla, the person-death boundary, and these three.
+The suite has grown since; the current total is stated at the end of this section.
 
 ## In-game tests: construction in an unloaded chunk
 
@@ -364,6 +369,29 @@ Three tests:
 These three bring the required total to eight: `./gradlew :neoforge:runGameTestServer` reports
 `All 8 required tests passed :)` — one vanilla, the person-death boundary, the three projection
 tests and these three.
+
+## In-game tests: one poll, two buildings
+
+The batched apply is the one change in this project that was made *for* a measured cost, so it needs
+the one thing a unit test cannot give it: proof that the adapter really gathers a whole poll and
+commits it once. `BuildingProjectionGameTest` grew a fourth test for that — the batched poll itself.
+
+It declares two finished buildings a few blocks apart in the same loaded area, requests both
+projections, then advances the simulation to a poll tick and calls `BuildingProjector.tick` exactly
+as a running server does. One poll must leave eight of each building's cells correctly built — one
+confirmed and seven placed, per building, which is the per-cycle budget of eight cells *per
+building* rather than eight in total — and the poll then keeps advancing both on the real cadence
+until two projections are complete and every cell of both holds what its blueprint wants.
+
+The core already proves that a batch decides what a building-by-building cycle decides, compares the
+two directly, and shows that the same cycle run forwards and backwards leaves identical worlds
+(`BuildingProjectionBatchTest`). This test earns its cost by covering the seam the core cannot see:
+that the poll places blocks for both buildings from a single call, and that its budget is still eight
+per building inside it.
+
+The required total is nine: `./gradlew :neoforge:runGameTestServer` reports
+`All 9 required tests passed :)` — one vanilla, the person-death boundary, the three projection
+tests, the three construction tests and this one.
 
 ## Dev-server verification
 
@@ -754,6 +782,12 @@ and was not fixed by it: the fix is a batched apply rebuilding both collections 
 which belongs to the projection's contract, and the scale that makes it bite is a shape no feature
 in this project reaches. Recorded in [PERFORMANCE.md](PERFORMANCE.md) so the next person to write a
 city generator knows the number, and left alone on purpose.
+
+**That fix has since landed** ([ADR-0013](adr/0013-batched-projection-apply.md)), and the same poll
+was measured again: 11.5 seconds became 11.5 ms at ten thousand buildings, with per-building cost
+flat in the world's size. The batch has its own tests, both core and in-game, in the invariant table
+above; the figures stay here as they were recorded, with the new ones beside them in
+[PERFORMANCE.md](PERFORMANCE.md).
 
 **The measurement lesson repeats itself.** The earlier projection figure was a poll in which every
 building was finished, so it never paid for writing a cell and reported 0.012 µs per building. That

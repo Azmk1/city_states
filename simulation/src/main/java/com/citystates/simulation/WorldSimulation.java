@@ -218,6 +218,19 @@ public final class WorldSimulation {
     }
 
     /**
+     * Applies one cycle of block observations for several buildings at once.
+     *
+     * <p>Identical in meaning to {@link #applyBuildingWork} for every request it is given — same
+     * rule, same gates, same per-building budget — but the world's buildings are rebuilt once for
+     * the whole cycle instead of once per building. That is the difference between a poll bounded by
+     * the buildings that have work and a poll bounded by the buildings that exist, so the glue
+     * gathers a cycle's observations and hands them over together. Steps come back in request order.
+     */
+    public List<Buildings.ProjectionStep> applyBuildingWorkBatch(List<Buildings.ProjectionRequest> requests) {
+        return context.buildings().applyWorkBatch(requests);
+    }
+
+    /**
      * Invalidates projection generations restored from persistence. V1 never guesses that a
      * physical entity survived a restart; loaded entities with old metadata are stale by fencing.
      */

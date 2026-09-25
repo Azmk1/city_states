@@ -48,7 +48,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness, 0011 building projection,
-              0012 logical construction)
+              0012 logical construction, 0013 batched projection apply)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -119,7 +119,10 @@ expensive to retrofit later.
     near — and a projection may only add, never take, and may never run ahead of the building it is
     projecting. What a player built in the way is preserved and reported, not resolved. See
     [docs/adr/0011-building-projection.md](docs/adr/0011-building-projection.md) and
-    [docs/adr/0012-logical-construction.md](docs/adr/0012-logical-construction.md).
+    [docs/adr/0012-logical-construction.md](docs/adr/0012-logical-construction.md). A poll decides
+    every building separately and applies them together, so the cost of a cycle follows the
+    buildings that have work rather than the buildings that exist
+    ([ADR-0013](docs/adr/0013-batched-projection-apply.md)).
 11. **No third-party code without provenance.** Source, licence and what we took must be recorded
     in [docs/provenance.md](docs/provenance.md) before code is copied.
 
@@ -276,4 +279,7 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   the world has 1,000 buildings or 100,000: 0.24 ms per call against 21.3 ms. A poll in which every
   building is projecting is 188 ms at 1,000 buildings and 15.2 s at 10,000. This predates the
   construction slice, is not fixed by it, and belongs to whoever next needs a city of that size
-  ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).
+  ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)). **Fixed on 2026-09-25:** the poll now decides every
+  building separately and applies them together, so a ten-thousand-building poll went from 11.5 s to
+  11.5 ms and per-building cost is flat in the world's size
+  ([ADR-0013](docs/adr/0013-batched-projection-apply.md)). The old figures are kept as recorded.

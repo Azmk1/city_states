@@ -1,6 +1,7 @@
 package com.citystates.neoforge;
 
 import com.citystates.simulation.WorldDimension;
+import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.building.BlueprintCell;
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.BuildingId;
@@ -48,6 +49,12 @@ import net.minecraft.world.level.block.Block;
  *
  * <p>Buildings are visited in creation order, which is the order the simulation enumerates them, so
  * the order physical work happens in is deterministic and does not depend on any map iteration.
+ *
+ * <p>And there is a sixth rule, about shape rather than about limits: <b>one poll is one commit.</b>
+ * A cycle over many buildings looks at the world for all of them first and hands the model every
+ * building's observations in a single call ({@link Buildings#applyWorkBatch}), so the model rebuilds
+ * its collections once per cycle instead of once per building. That is what makes a poll whose
+ * buildings all have work cost what the work costs, rather than what the world costs.
  */
 final class BuildingProjector {
 
@@ -67,18 +74,27 @@ final class BuildingProjector {
      */
     private static final int SET_BLOCK_FLAGS = 2;
 
-    /** One poll for every building that is currently projecting. */
+    /**
+     * One poll for every building that is currently projecting.
+     *
+     * <p>A gather and then one commit: every building with work left is collected first, and the
+     * whole cycle is then decided in a single call into the model ({@link #projectBuildings}). That
+     * is why this is not a loop over {@link #projectCycle}, and why the cost of a poll follows the
+     * buildings that have work rather than the buildings in the world.
+     */
     void tick(ServerSimulation active, MinecraftServer server) {
         Objects.requireNonNull(active, "active");
         Objects.requireNonNull(server, "server");
         if (!isProjectionTick(active.simulation().tickCount())) {
             return;
         }
+        List<BuildingId> due = new ArrayList<>();
         for (Building building : active.simulation().buildings().all()) {
             if (building.projection().isProjecting() && building.construction().isComplete()) {
-                projectCycle(active, server, building.id());
+                due.add(building.id());
             }
         }
+        projectBuildings(active, server, due);
     }
 
     /** Whether this tick is a projection tick. Visible for tests and diagnostics. */
@@ -90,28 +106,108 @@ final class BuildingProjector {
      * Runs exactly one projection cycle for one building.
      *
      * <p>Separate from the poll so a command, a test or a diagnostic can advance a single building
-     * without waiting for the cadence.
+     * without waiting for the cadence. It is the one-building case of the poll and shares its code
+     * path, so it cannot drift from what the poll does.
      *
      * @return how many cells this cycle placed
      */
     int projectCycle(ServerSimulation active, MinecraftServer server, BuildingId id) {
-        Building building = active.simulation().buildings().find(id).orElseThrow(
-                () -> new IllegalArgumentException("no building with id " + id.value()));
-        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
-            // Either not asked for, or still being built. Both are answered here rather than by
-            // touching a chunk, which is what keeps a requested-but-unfinished building free.
+        return projectBuildings(active, server, List.of(id));
+    }
+
+    /**
+     * One cycle for each of the given buildings, observed together and committed together.
+     *
+     * <p>Two phases, and the split is the whole point. Phase one looks at the world: for each
+     * building it asks the model for at most {@link BuildingProjection#MAX_CELLS_PER_CYCLE}
+     * unconfirmed cells and reads them, reporting a cell in an unloaded chunk as unobservable rather
+     * than loading it. Phase two hands every building's observations to the model in one call and
+     * then writes the cells the model approved.
+     *
+     * <p>Nothing is written until every decision has been taken, so a cycle's placements happen
+     * after most of its reads. No decision can depend on that: the model is given the only facts it
+     * reads, and two buildings sharing a cell still converge, because a cell one of them fills is one
+     * the other confirms on a later cycle. Writing as we read instead would be exactly the quadratic
+     * shape this method exists to avoid.
+     *
+     * @return how many cells this cycle placed, in total
+     */
+    private int projectBuildings(ServerSimulation active, MinecraftServer server, List<BuildingId> ids) {
+        Objects.requireNonNull(active, "active");
+        Objects.requireNonNull(server, "server");
+        if (ids.isEmpty()) {
             return 0;
         }
-        ServerLevel level = levelFor(server, building.anchor().dimension());
-        if (level == null) {
-            // The dimension this building belongs to is not part of this server. Nothing to
-            // project into, and nothing to force into existence.
+        WorldSimulation simulation = active.simulation();
+        Buildings buildings = simulation.buildings();
+        List<Gathered> gathered = new ArrayList<>(ids.size());
+        for (BuildingId id : ids) {
+            Building building = buildings.find(id).orElseThrow(
+                    () -> new IllegalArgumentException("no building with id " + id.value()));
+            if (!building.projection().isProjecting() || !building.construction().isComplete()) {
+                // Either not asked for, or still being built. Both are answered here rather than by
+                // touching a chunk, which is what keeps a requested-but-unfinished building free.
+                continue;
+            }
+            ServerLevel level = levelFor(server, building.anchor().dimension());
+            if (level == null) {
+                // The dimension this building belongs to is not part of this server. Nothing to
+                // project into, and nothing to force into existence.
+                continue;
+            }
+            gathered.add(new Gathered(id, level, building.projection(), observe(simulation, level, building)));
+        }
+        if (gathered.isEmpty()) {
             return 0;
         }
 
+        List<Buildings.ProjectionRequest> requests = new ArrayList<>(gathered.size());
+        for (Gathered work : gathered) {
+            requests.add(new Buildings.ProjectionRequest(work.id(), work.observations()));
+        }
+        List<Buildings.ProjectionStep> steps = simulation.applyBuildingWorkBatch(requests);
+
+        int placed = 0;
+        boolean changed = false;
+        for (int index = 0; index < steps.size(); index++) {
+            // Steps come back one per request, in request order, which is creation order here.
+            Gathered work = gathered.get(index);
+            Buildings.ProjectionStep step = steps.get(index);
+            for (BlueprintCell cell : step.blocksToPlace()) {
+                BlockPos position = BuildingBlocks.cellPosition(step.building().anchor(),
+                        step.building().baseY(), cell);
+                Block block = BuildingBlocks.blockFor(cell.kind());
+                work.level().setBlock(position, block.defaultBlockState(), SET_BLOCK_FLAGS);
+                placed++;
+            }
+            // Placements count even though they are confirmed later: the blocks exist. A step that
+            // changed only the hidden state leaves the world alone, and it did change something.
+            if (!step.blocksToPlace().isEmpty()
+                    || !step.building().projection().equals(work.before())) {
+                changed = true;
+            }
+        }
+
+        // One write for the whole cycle, and none at all when nothing changed anywhere. A poll that
+        // only re-reads a finished or unreachable city costs no save.
+        if (changed) {
+            active.save();
+        }
+        return placed;
+    }
+
+    /**
+     * What the world holds at each cell this cycle is allowed to look at.
+     *
+     * <p>{@link ServerLevel#isLoaded} is the whole of the chunk policy: it answers whether a chunk
+     * is loaded and never loads one, and a cell it says no to is reported as unobserved so the model
+     * skips it without claiming anything.
+     */
+    private static List<CellObservation> observe(WorldSimulation simulation, ServerLevel level,
+            Building building) {
         List<CellObservation> observations = new ArrayList<>();
-        for (Buildings.PendingCell pending : active.simulation().buildingWork(
-                id, BuildingProjection.MAX_CELLS_PER_CYCLE)) {
+        for (Buildings.PendingCell pending : simulation.buildingWork(
+                building.id(), BuildingProjection.MAX_CELLS_PER_CYCLE)) {
             BlockPos position = BuildingBlocks.cellPosition(building.anchor(), building.baseY(),
                     pending.cell());
             observations.add(level.isLoaded(position)
@@ -119,21 +215,15 @@ final class BuildingProjector {
                             BuildingBlocks.kindOf(level.getBlockState(position)))
                     : CellObservation.unavailable(pending.index()));
         }
+        return observations;
+    }
 
-        Buildings.ProjectionStep step = active.simulation().applyBuildingWork(id, observations);
-        for (BlueprintCell cell : step.blocksToPlace()) {
-            BlockPos position = BuildingBlocks.cellPosition(building.anchor(), building.baseY(), cell);
-            Block block = BuildingBlocks.blockFor(cell.kind());
-            level.setBlock(position, block.defaultBlockState(), SET_BLOCK_FLAGS);
-        }
-
-        // Save only when the world of the simulation actually changed, so an idle poll costs no
-        // write at all. Placements count even though they are confirmed later: the blocks exist.
-        if (!step.blocksToPlace().isEmpty()
-                || !step.building().projection().equals(building.projection())) {
-            active.save();
-        }
-        return step.blocksToPlace().size();
+    /**
+     * One building's gathered work for a cycle: what to decide about, where to write, and the
+     * projection it had before any of it, so the cycle can tell whether it changed anything.
+     */
+    private record Gathered(BuildingId id, ServerLevel level, BuildingProjection before,
+            List<CellObservation> observations) {
     }
 
     /**

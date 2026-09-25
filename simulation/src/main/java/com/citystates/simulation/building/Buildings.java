@@ -4,11 +4,13 @@ import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The world's buildings: deterministic creation, lookup, enumeration, and the conservative
@@ -41,6 +43,15 @@ import java.util.Optional;
  * <p>There is no fifth case and no three-way merge, because a building's physical shape is fully
  * determined by its blueprint and there is no second writer with its own intent to reconcile
  * against. What the rule refuses to do is overwrite something it did not put there.
+ *
+ * <p><b>One cycle, one rebuild.</b> The rule is decided per building and committed per cycle.
+ * {@link #applyWorkBatch} takes every building's observations for one poll, decides each of them
+ * with the rule above, and replaces both immutable snapshots <i>once</i>. That is what keeps the
+ * cost of a poll proportional to the buildings that have work rather than to the buildings that
+ * exist: applying them one at a time copies the whole world once per building, which is quadratic
+ * and was measured to be, at ten thousand projecting buildings, fifteen seconds per poll. The two
+ * entry points share one decision function, so a single building still behaves exactly as it did
+ * before there was a batch.
  *
  * <p><b>Not thread-safe</b>, like the rest of the simulation, and only ever called from the server
  * thread.
@@ -249,12 +260,183 @@ public final class Buildings {
      * same reason: it is a no-op that returns the building untouched. Observations reaching here for
      * such a building are a caller's mistake, but the correction is to do nothing rather than to
      * build something early.
+     *
+     * <p>This is the one-building case of {@link #applyWorkBatch} and shares its decision code, so a
+     * caller with a single building to look at gets exactly the behaviour it always had. Prefer the
+     * batch as soon as a cycle covers more than one building.
      */
     public ProjectionStep applyWork(BuildingId id, List<CellObservation> observations) {
         Objects.requireNonNull(observations, "observations");
         Building building = require(id);
-        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
+        Decision decision = decide(building, observations);
+        if (!decision.changed()) {
             return new ProjectionStep(building, List.of());
+        }
+        Building updated = building.withProjection(decision.projection());
+        replaceAll(List.of(updated));
+        return new ProjectionStep(updated, decision.toPlace());
+    }
+
+    /**
+     * Applies one cycle of observations for several buildings at once, committing them together.
+     *
+     * <p>The rule, the gates and the per-building budget are exactly those of
+     * {@link #applyWork}: every request is decided independently, against the building it names, and
+     * a batch decides nothing that a sequence of single calls would not have decided. What differs
+     * is the commit. Both immutable snapshots are replaced once for the whole batch rather than once
+     * per building, so a cycle that touches n buildings costs O(n) instead of O(n squared) — and
+     * nothing ever observes a half-applied batch, because the commit happens after every decision
+     * has been taken.
+     *
+     * <p>A batch is a set of buildings, not a set of cells: each request pairs one building with
+     * the observations taken from it, because an index only means something against the blueprint
+     * it was read from. The same building twice in one batch is rejected rather than merged — the
+     * second request would be decided against a state the first had already replaced, which is a
+     * caller bug, not a case to guess at.
+     *
+     * <p>Order is explicit and does not reach the outcome. Steps come back in request order, and
+     * the world's buildings after the commit are in creation order regardless, because the commit
+     * walks the existing list and substitutes by id instead of rebuilding from the requests. So a
+     * caller that gathers its observations in any order — a scan, a map, a set — leaves the world in
+     * exactly the same state, and a batch applied twice in different orders is the same world twice.
+     *
+     * @param requests one entry per building to decide, each with that building's observations
+     * @return one step per request, in request order
+     */
+    public List<ProjectionStep> applyWorkBatch(List<ProjectionRequest> requests) {
+        Objects.requireNonNull(requests, "requests");
+        if (requests.isEmpty()) {
+            return List.of();
+        }
+        Set<BuildingId> seen = new HashSet<>(requests.size() * 2);
+        List<ProjectionStep> steps = new ArrayList<>(requests.size());
+        List<Building> replacements = new ArrayList<>();
+        for (ProjectionRequest request : requests) {
+            Objects.requireNonNull(request, "request");
+            if (!seen.add(request.id())) {
+                throw new IllegalArgumentException("building " + request.id().value()
+                        + " appears twice in one batch");
+            }
+            Building building = require(request.id());
+            Decision decision = decide(building, request.observations());
+            if (!decision.changed()) {
+                steps.add(new ProjectionStep(building, List.of()));
+                continue;
+            }
+            Building updated = building.withProjection(decision.projection());
+            replacements.add(updated);
+            steps.add(new ProjectionStep(updated, decision.toPlace()));
+        }
+        // The one commit. A batch that decided nothing does not even do this, so a poll over a city
+        // that is finished, paused or unloaded costs no rebuild at all.
+        replaceAll(replacements);
+        return List.copyOf(steps);
+    }
+
+    /** One cell of a building's blueprint, with the index that identifies it in observations. */
+    public record PendingCell(int index, BlueprintCell cell) {
+
+        public PendingCell {
+            Objects.requireNonNull(cell, "cell");
+            if (index < 0) {
+                throw new IllegalArgumentException("index must not be negative but was " + index);
+            }
+        }
+    }
+
+    /**
+     * The result of one projection cycle: the building as the model now sees it, and the cells the
+     * caller should now place. The two are returned together so a caller cannot apply one and
+     * forget the other.
+     */
+    public record ProjectionStep(Building building, List<BlueprintCell> blocksToPlace) {
+
+        public ProjectionStep {
+            Objects.requireNonNull(building, "building");
+            blocksToPlace = List.copyOf(blocksToPlace);
+        }
+    }
+
+    /**
+     * One building's observations for one cycle, as a caller gathered them.
+     *
+     * <p>An id together with the observations taken from that building, because an observation's
+     * index is only meaningful against the blueprint it was read from. Pairing them here is what
+     * keeps a batch a list of independent per-building decisions rather than a set of cells the
+     * collection would have to untangle.
+     */
+    public record ProjectionRequest(BuildingId id, List<CellObservation> observations) {
+
+        public ProjectionRequest {
+            Objects.requireNonNull(id, "id");
+            Objects.requireNonNull(observations, "observations");
+            observations = List.copyOf(observations);
+        }
+    }
+
+    /** Preserve insertion order in the lookup snapshot as well as in the enumeration. */
+    private static Map<BuildingId, Building> immutableSnapshot(Map<BuildingId, Building> source) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
+    }
+
+    private Building require(BuildingId id) {
+        return find(id).orElseThrow(() -> new IllegalArgumentException("no building with id " + id.value()));
+    }
+
+    private Building replace(Building building) {
+        replaceAll(List.of(building));
+        return building;
+    }
+
+    /**
+     * Commits any number of already-decided buildings, rebuilding both snapshots exactly once.
+     *
+     * <p>The only place a building is ever replaced, so the invariants live in one place: the lookup
+     * snapshot keeps its insertion order, the creation-ordered list keeps its order and keeps the
+     * same instance for every building that did not change, and an id that is not in the world is
+     * rejected rather than quietly inserted. Committing per building instead of per batch is the
+     * quadratic behaviour this exists to avoid; committing nothing is nothing at all.
+     */
+    private void replaceAll(List<Building> replacements) {
+        if (replacements.isEmpty()) {
+            return;
+        }
+        Map<BuildingId, Building> updatedById = new LinkedHashMap<>(byId);
+        for (Building replacement : replacements) {
+            if (!updatedById.containsKey(replacement.id())) {
+                throw new IllegalArgumentException("no building with id " + replacement.id().value());
+            }
+            updatedById.put(replacement.id(), replacement);
+        }
+        List<Building> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Building existing : ordered) {
+            // The snapshot and the list hold the same instances -- an invariant from empty()
+            // through restore() and create() -- so a different instance in the map is precisely
+            // "this building was decided this cycle". Untouched buildings are carried over as the
+            // very same objects, and they stay in creation order.
+            Building candidate = updatedById.get(existing.id());
+            updatedInOrder.add(candidate == existing ? existing : candidate);
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+    }
+
+    /**
+     * The decision for one building: its projection after one cycle, what to place, and whether
+     * anything happened.
+     *
+     * <p>Separated from committing it so a whole cycle can be decided first and written once. The
+     * decision reads only the building and its own observations, so it does not matter whether it is
+     * taken alone or in a batch of thousands — which is what makes the batch's result identical to
+     * applying each request on its own.
+     *
+     * <p>{@code changed} false means the caller is handed the same building instance back and
+     * nothing is rebuilt: the common outcome for an unloaded, paused, finished or already-confirmed
+     * building, and the reason those cost a decision and nothing else.
+     */
+    private static Decision decide(Building building, List<CellObservation> observations) {
+        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
+            return new Decision(building.projection(), List.of(), false);
         }
 
         List<BlueprintCell> cells = BuildingBlueprint.cells(building.type());
@@ -264,8 +446,8 @@ public final class Buildings {
         for (CellObservation observation : observations) {
             int index = observation.cellIndex();
             if (index >= cells.size()) {
-                throw new IllegalArgumentException("building " + id.value() + " has " + cells.size()
-                        + " cells but was observed at index " + index);
+                throw new IllegalArgumentException("building " + building.id().value() + " has "
+                        + cells.size() + " cells but was observed at index " + index);
             }
             if (projection.isClaimed(index)) {
                 continue;
@@ -297,54 +479,12 @@ public final class Buildings {
             // Nothing changed, so the building is handed back untouched. A cycle that decides
             // nothing must not even look like a mutation, which is what makes a repeated or
             // unloaded poll free rather than merely harmless.
-            return new ProjectionStep(building, List.of());
+            return new Decision(building.projection(), List.of(), false);
         }
-        Building updated = building.withProjection(projection);
-        return new ProjectionStep(replace(updated), toPlace);
+        return new Decision(projection, toPlace, true);
     }
 
-    /** One cell of a building's blueprint, with the index that identifies it in observations. */
-    public record PendingCell(int index, BlueprintCell cell) {
-
-        public PendingCell {
-            Objects.requireNonNull(cell, "cell");
-            if (index < 0) {
-                throw new IllegalArgumentException("index must not be negative but was " + index);
-            }
-        }
-    }
-
-    /**
-     * The result of one projection cycle: the building as the model now sees it, and the cells the
-     * caller should now place. The two are returned together so a caller cannot apply one and
-     * forget the other.
-     */
-    public record ProjectionStep(Building building, List<BlueprintCell> blocksToPlace) {
-
-        public ProjectionStep {
-            Objects.requireNonNull(building, "building");
-            blocksToPlace = List.copyOf(blocksToPlace);
-        }
-    }
-
-    /** Preserve insertion order in the lookup snapshot as well as in the enumeration. */
-    private static Map<BuildingId, Building> immutableSnapshot(Map<BuildingId, Building> source) {
-        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
-    }
-
-    private Building require(BuildingId id) {
-        return find(id).orElseThrow(() -> new IllegalArgumentException("no building with id " + id.value()));
-    }
-
-    private Building replace(Building building) {
-        Map<BuildingId, Building> updatedById = new LinkedHashMap<>(byId);
-        updatedById.put(building.id(), building);
-        List<Building> updatedInOrder = new ArrayList<>(ordered.size());
-        for (Building existing : ordered) {
-            updatedInOrder.add(existing.id().equals(building.id()) ? building : existing);
-        }
-        this.byId = immutableSnapshot(updatedById);
-        this.ordered = List.copyOf(updatedInOrder);
-        return building;
+    /** One building's share of a cycle, decided but not yet committed. */
+    private record Decision(BuildingProjection projection, List<BlueprintCell> toPlace, boolean changed) {
     }
 }

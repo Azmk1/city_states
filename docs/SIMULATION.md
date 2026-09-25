@@ -179,6 +179,11 @@ record Building(
   the construction finishes.
 - Buildings are state, not a system. Nothing ticks them. The projection advances only when the
   adapter asks for work, on its own bounded cadence.
+- `buildingWork`, `applyBuildingWork` and `applyBuildingWorkBatch` are how that work happens: the
+  adapter asks for a bounded batch of cells, observes them, and hands the observations back. The
+  batch form decides each building separately and applies them together, so one poll rebuilds the
+  world's buildings once instead of once per building. `applyBuildingWork` remains the single-
+  building form and is the same decision — see [ADR-0013](adr/0013-batched-projection-apply.md).
 
 There is no construction worker, resource, job, housing, upgrade, road, city generation, rotation,
 variant or procedural architecture. The logical half — the construction counter, its cadence and

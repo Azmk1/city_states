@@ -66,13 +66,16 @@ final class BuildingProjectionGameTest {
             Identifier.fromNamespaceAndPath(CityStatesMod.MOD_ID, "building_projection_preserves");
     private static final Identifier SKIPS_UNLOADED =
             Identifier.fromNamespaceAndPath(CityStatesMod.MOD_ID, "building_projection_skips_unloaded");
+    private static final Identifier BATCHED =
+            Identifier.fromNamespaceAndPath(CityStatesMod.MOD_ID, "building_projection_batched");
 
     /** Each test's work finishes in a handful of cycles; this only bounds a runaway loop. */
     private static final int MAX_CYCLES = 16;
 
     /**
      * The local origin this test declares its building at. Each test is placed in its own instance
-     * of the structure, so all three may use the same coordinates without ever sharing a block.
+     * of the structure, so they may all use the same coordinates without ever sharing a block —
+     * except the batched one, which declares two buildings and gives the second its own origin.
      *
      * <p>A GameTest position is an offset from the structure's origin rather than a box that has to
      * contain the work, so the seventeen cells of the blueprint simply extend past the scene's
@@ -80,6 +83,15 @@ final class BuildingProjectionGameTest {
      * whatever the framework left around the structure.
      */
     private static final BlockPos LOCAL_BASE = new BlockPos(0, 2, 0);
+
+    /**
+     * A second building's origin, clear of the first's cells in every axis.
+     *
+     * <p>A blueprint spans three blocks across and three up, so eight blocks away shares no cell and
+     * both buildings still sit in the same loaded test area, which is what the batched poll needs to
+     * have something to decide for each of them in one cycle.
+     */
+    private static final BlockPos SECOND_BASE = new BlockPos(8, 2, 0);
 
     /** Far enough that the chunk is certainly not loaded, and no player has ever been near. */
     private static final int UNLOADED_OFFSET = 100_000;
@@ -93,6 +105,7 @@ final class BuildingProjectionGameTest {
         event.registerTest(CONVERGES, new ConvergingProjection(testData(environment)));
         event.registerTest(PRESERVES, new PreservingProjection(testData(environment)));
         event.registerTest(SKIPS_UNLOADED, new SkippingUnloadedProjection(testData(environment)));
+        event.registerTest(BATCHED, new BatchedPoll(testData(environment)));
     }
 
     private static TestData<Holder<TestEnvironmentDefinition<?>>> testData(
@@ -122,9 +135,15 @@ final class BuildingProjectionGameTest {
      * property the projection exists to make possible in the first place.
      */
     private static Building declareEmptySite(GameTestHelper helper, String settlementName, int prePlace) {
+        return declareEmptySiteAt(helper, settlementName, LOCAL_BASE, prePlace);
+    }
+
+    /** The same, at a site of the test's choosing, so one scene can hold two buildings. */
+    private static Building declareEmptySiteAt(GameTestHelper helper, String settlementName,
+            BlockPos localBase, int prePlace) {
         ServerLevel level = helper.getLevel();
         WorldSimulation simulation = active(helper).simulation();
-        BlockPos base = helper.absolutePos(LOCAL_BASE);
+        BlockPos base = helper.absolutePos(localBase);
         WorldPosition anchor = new WorldPosition(
                 WorldDimension.of(level.dimension().identifier().toString()), base.getX(), base.getZ());
         Settlement settlement = simulation.foundSettlement(settlementName, anchor);
@@ -137,6 +156,31 @@ final class BuildingProjectionGameTest {
         BlueprintCell preplaced = cells.get(prePlace);
         setBlock(level, positionOf(building, preplaced), BuildingBlocks.blockFor(preplaced.kind()));
         return building;
+    }
+
+    /**
+     * Advances the simulation to the next poll tick and runs exactly one projection poll.
+     *
+     * <p>The poll is what a running server does, and it is the thing the batch changed, so the
+     * batched test drives this rather than {@link BuildingProjector#projectCycle}. Ticking the
+     * simulation is how the cadence is reached; nothing else about the tick matters here.
+     */
+    private static void pollOnce(ServerSimulation active, ServerLevel level) {
+        while (!BuildingProjector.isProjectionTick(active.simulation().tickCount())) {
+            active.simulation().tick();
+        }
+        active.buildingProjector().tick(active, level.getServer());
+    }
+
+    /** How many of a building's blueprint cells currently hold the kind the blueprint wants. */
+    private static int desiredCells(ServerLevel level, Building building) {
+        int holding = 0;
+        for (BlueprintCell cell : BuildingBlueprint.cells(building.type())) {
+            if (level.getBlockState(positionOf(building, cell)).is(BuildingBlocks.blockFor(cell.kind()))) {
+                holding++;
+            }
+        }
+        return holding;
     }
 
     /** The world position of one blueprint cell, through the same translation the adapter uses. */
@@ -433,6 +477,102 @@ final class BuildingProjectionGameTest {
         @Override
         protected MutableComponent typeDescription() {
             return Component.literal("building projection skips an unloaded chunk");
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Test four: two buildings in one poll
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * One poll, two finished buildings, both built: the batched path end to end.
+     *
+     * <p>The core tests prove that a batch decides what a building-by-building cycle decides, and
+     * they do it without a game. What they cannot show is that the adapter really does gather a whole
+     * poll and commit it once — that the world's blocks are placed for both buildings from a single
+     * poll, that each building is still bounded by the per-cycle budget inside it, and that both
+     * reach a finished projection on the real cadence. That is what this test is for.
+     */
+    private static final class BatchedPoll extends GameTestInstance {
+
+        private static final MapCodec<BatchedPoll> CODEC = RecordCodecBuilder.mapCodec(instance ->
+                instance.group(TestData.CODEC.forGetter(BatchedPoll::info))
+                        .apply(instance, BatchedPoll::new));
+
+        /** Cell zero is left already correct, so one poll confirms a cell and places the rest. */
+        private static final int ALREADY_CORRECT = 0;
+
+        private BatchedPoll(TestData<Holder<TestEnvironmentDefinition<?>>> info) {
+            super(info);
+        }
+
+        @Override
+        public void run(GameTestHelper helper) {
+            ServerLevel level = helper.getLevel();
+            ServerSimulation active = active(helper);
+            Building first = declareEmptySite(helper, "GameTest Bina", ALREADY_CORRECT);
+            Building second = declareEmptySiteAt(helper, "GameTest Bis", SECOND_BASE, ALREADY_CORRECT);
+            assertTrue(first.anchor().equals(second.anchor()) == false,
+                    "the two buildings must be at different places");
+
+            for (Building building : List.of(first, second)) {
+                for (BlueprintCell cell : BuildingBlueprint.cells(building.type())) {
+                    assertTrue(level.isLoaded(positionOf(building, cell)),
+                            "both buildings must be in loaded chunks for the poll to see them, but "
+                                    + positionOf(building, cell).toShortString() + " is not loaded");
+                }
+            }
+
+            constructFully(active, first.id());
+            constructFully(active, second.id());
+            active.simulation().requestBuildingProjection(first.id());
+            active.simulation().requestBuildingProjection(second.id());
+            assertTrue(desiredCells(level, first) == 1 && desiredCells(level, second) == 1,
+                    "nothing is built before the poll runs except the cell each test placed");
+
+            // One poll. It must advance both buildings: one confirmed cell, seven placed cells each,
+            // which is the budget of eight cells per building per cycle, not eight in total.
+            pollOnce(active, level);
+            for (Building building : List.of(first, second)) {
+                int holding = desiredCells(level, building);
+                assertTrue(holding == BuildingProjection.MAX_CELLS_PER_CYCLE,
+                        "one poll should leave " + BuildingProjection.MAX_CELLS_PER_CYCLE
+                                + " of building " + building.id().value()
+                                + "'s cells correctly built, but " + holding + " are");
+            }
+
+            // And the poll keeps advancing both, on the real cadence, to two finished projections.
+            int polls = 0;
+            while (!(building(active, first.id()).isComplete()
+                    && building(active, second.id()).isComplete())) {
+                pollOnce(active, level);
+                assertTrue(++polls <= MAX_CYCLES,
+                        "the buildings did not finish projecting in " + MAX_CYCLES + " polls");
+            }
+
+            for (Building declared : List.of(first, second)) {
+                Building finished = building(active, declared.id());
+                assertTrue(finished.projection().status() == BuildingProjection.Status.COMPLETE,
+                        "building " + finished.id().value() + " should have completed, but is "
+                                + finished.projection().status().persistedId());
+                assertTrue(finished.projection().confirmedCount() == finished.cellCount(),
+                        "a completed projection must have confirmed every cell");
+                for (BlueprintCell cell : BuildingBlueprint.cells(declared.type())) {
+                    assertHolds(level, positionOf(declared, cell), BuildingBlocks.blockFor(cell.kind()),
+                            "blueprint cell " + cell + " of building " + finished.id().value());
+                }
+            }
+            helper.succeed();
+        }
+
+        @Override
+        public MapCodec<BatchedPoll> codec() {
+            return CODEC;
+        }
+
+        @Override
+        protected MutableComponent typeDescription() {
+            return Component.literal("one projection poll builds both buildings");
         }
     }
 

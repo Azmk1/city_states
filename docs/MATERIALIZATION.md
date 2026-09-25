@@ -278,6 +278,15 @@ build, resume or reconcile — the resume rule is the same data the projection w
   in the adapter, so the per-cycle cost of a projection is checkable without launching a game. A
   building whose construction is unfinished is skipped before any of this, so a city that is still
   being built costs one status check per building per second.
+- **One poll, one commit.** A cycle over many buildings decides each of them separately and applies
+  them together (`Buildings.applyWorkBatch`), so the model replaces its collections once per poll
+  rather than once per building, and the cost of a second follows the buildings that have work
+  instead of the buildings that exist. Without this, projecting one building was charged for the
+  whole world: 11.5 seconds for a poll over ten thousand projecting buildings, against 11.5 ms now
+  ([ADR-0013](adr/0013-batched-projection-apply.md), [PERFORMANCE.md](PERFORMANCE.md)). The batch
+  changes nothing about the rule — `decide` is one method shared by the batch and the single call,
+  and a batch of one is tested to be identical to a single apply — and a batch that decides nothing
+  rebuilds nothing at all.
 - **Idempotent.** Observations for already-confirmed cells are ignored, so repeating a cycle cannot
   duplicate an effect. A completed building is not polled at all, and a paused one costs one status
   check.

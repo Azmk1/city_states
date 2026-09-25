@@ -44,8 +44,9 @@ has an argument attached.
               ServerSimulation   decides when a tick happens and when data is written
               PersonInterest     bounded server-side player relevance policy
               PersonProjector     one explicit/automatic villager projection lifecycle
-              BuildingProjector   bounded, additive block projection for buildings,
-                                  gated on the building's construction being complete
+              BuildingProjector   bounded, additive block projection for buildings, gated on
+                                  the building's construction being complete, and one
+                                  commit per poll rather than one per building
               BuildingBlocks      the one block <-> kind translation
               MinecraftWorldView read-only adapter onto one level
               SimulationDataCodec maps SimulationData to NBT

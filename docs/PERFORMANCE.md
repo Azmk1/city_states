@@ -256,6 +256,95 @@ The lesson generalises past buildings and is already written down in
 [the maturity rule](#the-maturity-rule): a measurement of the *look* is not a measurement of the
 *work*, and the earlier poll figure was confident and wrong about the shape it covered.
 
+**Fixed later the same day.** The section above is kept exactly as it was recorded; what follows is
+the measurement taken after the batched apply landed, and it supersedes the conclusion, not the
+figures.
+
+## Measured: one poll, one commit
+
+`Buildings.applyWorkBatch` takes every building's observations for one cycle, decides each of them
+with the same rule, and replaces both immutable snapshots **once**. `BuildingProjector.tick` now
+gathers a whole poll and hands it over in one call, so the adapter's per-cycle cost follows the
+buildings that have work rather than the buildings that exist. `Buildings.applyWork` and
+`BuildingProjector.projectCycle` still exist, are still used for a single building, and are the same
+decision — a batch of one. See [ADR-0013](adr/0013-batched-projection-apply.md).
+
+2026-09-25, same environment as every row above, same throwaway-harness rule, same world shape:
+every building projecting, a full budget of eight cells each, all of them reported empty, so every
+building in every poll changes state and is committed. Before is the adapter's old loop, one
+`applyWork` per building; after is one `applyWorkBatch` for the whole poll.
+
+| Buildings in the world | One poll, before | One poll, after | Speedup | Before, per building | After, per building |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.80 µs | 0.75 µs | 1.1× | 0.80 µs | 0.75 µs |
+| 100 | 1.22 ms | 0.088 ms | 13.8× | 12.2 µs | 0.88 µs |
+| 1,000 | 103.9 ms | 0.87 ms | 119× | 104 µs | 0.87 µs |
+| 10,000 | 11.50 s | 11.5 ms | 997× | 1.15 ms | 1.15 µs |
+| 100,000 | ≈27 min (derived) | 180.5 ms | ≈9,000× (derived) | 16.5 ms | 1.81 µs |
+
+Every row but the last is a direct measurement of a whole poll. The hundred-thousand row is
+arithmetic — the measured cost of one building's apply at that size, times the number of buildings —
+because a direct poll there would have taken the better part of half an hour; the per-apply basis
+itself measured 16.5–26 ms across runs at that size, and the after figure is direct.
+
+**The headline is the ten-thousand row, and it is not an estimate: one poll was 11.5 seconds and is
+now 11.5 milliseconds.** A finished ten-thousand-building city is unchanged at about 0.5 ms.
+
+### The cost is now the work, not the world
+
+Per-building cost is flat in the world's size, which is the property the old shape could not have:
+0.87 µs at a thousand, 1.15 µs at ten thousand, 1.81 µs at a hundred thousand. Those microseconds are
+the eight observations of one building — a pending cell, an observation, a request and a step per
+cycle — not the commit, which is one copy of the world amortised over every building in it.
+
+The same measurement, counting allocation instead of time, by the JDK's per-thread counter:
+
+| Buildings in the world | One poll, before | One poll, after | Ratio |
+| ---: | ---: | ---: | ---: |
+| 1 | 1.7 KB | 2.0 KB | 0.8× |
+| 100 | 1.4 MB | 142 KB | 10× less |
+| 1,000 | 126 MB | 1.4 MB | 89× less |
+| 10,000 | 12.6 GB (derived) | 14.2 MB | 890× less |
+| 100,000 | 1.26 TB (derived) | 141.6 MB | 8,900× less |
+
+Per apply, the old shape allocated 14.4 KB in a hundred-building world and 1.26 MB in a ten-thousand
+one: linear in the world, because it copied the lookup map and the creation-ordered list. The new
+shape allocates about 1.4 KB per building whatever the world's size, because it copies the world
+once and nothing else.
+
+### What did not change
+
+One building's whole catch-up — seventeen cells, six cycles — is the same either way: 1.01× at a
+thousand buildings, 1.03× at ten thousand, where both paths are dominated by the same once-per-cycle
+commit. At one building the batch is 1.1× *faster* (0.75 µs against 0.80 µs) and allocates 336 bytes
+more, which is the request and the step, and nothing to act on.
+
+The idle poll is also unchanged, as it must be: it is a filter over the world's buildings and no
+apply at all.
+
+| Buildings, all finished | Poll before | Poll after | After, per building |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 0.096 ms | 0.100 ms | 0.100 µs |
+| 10,000 | 0.49 ms | 0.33 ms | 0.033 µs |
+| 100,000 | 2.21 ms | 2.35 ms | 0.024 µs |
+
+The batch does have a cost the old loop did not, and it is worth recording where the boundary is:
+handing it a request per building when none of them has anything to decide costs 5.6 ms at ten
+thousand buildings and 20 ms at a hundred thousand, because it builds one request object per
+building before finding out there is no work for any of them. That is not a defect and it is not the
+adapter's shape — `BuildingProjector.tick` filters for projecting, finished buildings first and
+submits only those — but it is the reason the filter is not optional, and it is the number to
+remember for anyone who calls `applyWorkBatch` from somewhere new.
+
+### What is left
+
+The remaining per-poll cost at a hundred thousand *projecting* buildings is 1.8 µs and 1.4 KB per
+building, and it is not the commit: it is eight cells' worth of temporary objects per building per
+second — a pending cell and an observation each, plus the request and the step that carry them. That
+is where a next lever would be, and it would be a change to the observation shape rather than to the
+model. It is not worth pulling now: nothing in this project produces a hundred thousand buildings
+that are all simultaneously projecting, and the poll for a hundred thousand *finished* ones is 2.4 ms.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
