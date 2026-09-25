@@ -133,6 +133,40 @@ There is deliberately no age, family, job, inventory, schedule, dialogue, AI, he
 migration or travel. The Minecraft-side projection and its one physical death observation are
 described in [MATERIALIZATION.md](MATERIALIZATION.md).
 
+## Building
+
+A logical building exists independently of any block that represents it. The smallest record that
+can carry that claim is:
+
+```java
+record Building(
+    BuildingId id, BuildingType type, SettlementId settlementId,
+    WorldPosition anchor, int baseY, BuildingProjection projection)
+```
+
+- `BuildingId` is a deterministic `max(existing) + 1`, so a building's identity never comes from a
+  block, a chunk or anything about the world it stands in.
+- A building belongs to an existing settlement. Its anchor is a `WorldPosition` (a dimension and an
+  x/z) plus a separate explicit `baseY`, because `WorldPosition` deliberately has no height.
+- `createBuilding` places nothing and asks for nothing. The building exists, is owned, and is
+  persistent from that moment. This is the property the whole slice exists to demonstrate.
+- The only physical state is `BuildingProjection`: one confirmed bit per blueprint cell, a status,
+  and optionally the one conflict that stopped it. That is enough to resume a half-built
+  projection and to tell an operator what is in the way, and deliberately not enough to rebuild the
+  structure — because the structure is not what the building *is*.
+- `BuildingBlueprint` is code, not save data: one fixed seventeen-cell hall, listed in a fixed
+  order. Changing it changes what a future projection builds and cannot rewrite what an existing
+  world believes it has.
+- `requestBuildingProjection` is the separate, explicit step that asks for blocks. It is idempotent,
+  and re-requesting after a conflict resumes from the cells already confirmed.
+- Buildings are state, not a system. Nothing ticks them. The projection advances only when the
+  adapter asks for work, on its own bounded cadence.
+
+There is no construction worker, resource, job, housing, upgrade, road, city generation, rotation,
+variant or procedural architecture. The physical half — bounded per-cycle work, resumption, the
+conservative conflict rule and the no-force-loading rule — is in
+[MATERIALIZATION.md](MATERIALIZATION.md) and [ADR-0011](adr/0011-building-projection.md).
+
 ## `WorldPosition`
 
 A dimension id plus X and Z block coordinates, bounded to the vanilla world limit. It is **not** a

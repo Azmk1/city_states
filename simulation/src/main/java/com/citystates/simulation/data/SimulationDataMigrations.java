@@ -31,12 +31,14 @@ import java.util.Objects;
  *       contained. In particular, migrating a world that has settlements but no history must leave
  *       history empty, even though each settlement's founding time is known and a founding fact could
  *       be reconstructed from it. History means "this was recorded", not "this can be deduced". The
- *       one sanctioned default is a value whose absence has only one sensible reading: a
- *       populationless or capacityless settlement takes the founding baseline, and a seedless world
- *       takes the documented default seed. Each is a stated modelling decision rather than a fact
- *       dug up from a file. In particular the seed is <b>not</b> derived from the tick, the world
- *       name or a hash of the contents: any of those would be an invented fact, and deriving it
- *       from the clock would reintroduce the wall-clock dependence the seed exists to prevent.
+ *       one sanctioned default is a value whose absence has only one sensible reading: a * populationless or capacityless settlement takes the founding baseline, and a seedless world
+ * takes the documented default seed. Each is a stated modelling decision rather than a fact
+ * dug up from a file. In particular the seed is <b>not</b> derived from the tick, the world
+ * name or a hash of the contents: any of those would be an invented fact, and deriving it
+ * from the clock would reintroduce the wall-clock dependence the seed exists to prevent.
+ * The same applies to buildings: a world with no {@code buildings} list predates logical
+ * buildings and takes an empty list, so no building and no projection progress is ever
+ * manufactured for a world that never had one.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -70,7 +72,8 @@ public final class SimulationDataMigrations {
             4, data -> stampAs(5, data),
             5, data -> stampAs(6, data),
             6, data -> stampAs(7, data),
-            7, data -> stampAs(8, data));
+            7, data -> stampAs(8, data),
+            8, data -> stampAs(9, data));
 
     private SimulationDataMigrations() {
     }
@@ -83,7 +86,8 @@ public final class SimulationDataMigrations {
     /** Records that the document is now written in {@code version}, changing nothing else. */
     private static SimulationData stampAs(int version, SimulationData data) {
         return new SimulationData(
-                version, data.tick(), data.seed(), data.settlements(), data.people(), data.history());
+                version, data.tick(), data.seed(), data.settlements(), data.people(), data.buildings(),
+                data.history());
     }
 
     /**

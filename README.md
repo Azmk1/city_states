@@ -143,6 +143,9 @@ level. Not gameplay, and deliberately not a framework.
 /citystates person info <id>
 /citystates person materialize <id> <x> <y> <z>
 /citystates person dematerialize <id>
+/citystates building create <type> <settlement-id> <x> <y> <z> [dimension]
+/citystates building info <id>                 including projection progress and any conflict
+/citystates building project <id>              request or resume the physical projection
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
@@ -153,7 +156,13 @@ The four `person` subcommands remain the explicit debugging surface; materializa
 already-loaded operator-supplied block position and never force-loads a chunk. An explicit
 materialize/dematerialize takes ownership from the automatic player-interest policy, so debugging a
 projection does not make it disappear when the operator later walks away. There is no arbitrary
-person state-edit command. `list` and `info` show the population/capacity pair because that is what
+person state-edit command. A building is declared logically by one command and built physically by
+another, which is the whole point of the slice: `building create` places nothing and returns a
+building that already exists and is already saved, and `building project` is what asks for blocks.
+`building info` reports how many cells are confirmed and, if the projection stopped, which cell and
+what was found there — the difference between "not finishing" and "somebody's block is in the way".
+The projection never force-loads a chunk and never overwrites a block it did not place; there is no
+command to edit blocks, because the model has no operation that would. `list` and `info` show the population/capacity pair because that is what
 an operator needs to tell
 "not growing" from "growing toward a target it has not reached", and `status` shows the seed so a
 surprising world can be reproduced — but there is deliberately no command to *set* capacity or to
@@ -185,20 +194,21 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 8` with a tick
+The simulation data file is compressed NBT whose payload should read `data_version: 9` with a tick
 matching how long the server has been running (at most one save interval behind). Restarting must log
 the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v8, 2 settlement(s), 1 person(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
+City States simulation started at tick 24000 (data schema v9, 2 settlement(s), 1 person(s), 2 building(s), 3 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building projections: 1 in_progress, 1 complete)
 ```
 
 Loading a world written by an older build must additionally log the upgrade, must not invent history
-it never had, and should come back with the fields it was missing. For example, schema 7 people have
-no life-state field, so they load as living and the migration never manufactures a death:
+it never had, and should come back with the fields it was missing. Schema 8 worlds have no buildings
+at all, so they load as a world with none; schema 7 people have no life-state field, so they load
+as living, and the migration never manufactures a death:
 
 ```
-Upgraded simulation data from schema v7 to v8
+Upgraded simulation data from schema v8 to v9
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and

@@ -3,6 +3,11 @@ package com.citystates.neoforge.persistence;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.building.BlockKind;
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
+import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
@@ -37,7 +42,8 @@ import java.util.Optional;
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
  *       location and no history, schema 3 files have no population, schema 4 files have no
- *       subsistence capacity, schema 5 files have no seed, and schema 6 files have no people; all
+ *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, and
+ *       schema 8 files have no buildings; all
  *       of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
@@ -115,6 +121,93 @@ final class SimulationDataCodec {
     private static final MapCodec<Boolean> ALIVE_CODEC = Codec.BOOL
             .optionalFieldOf(PersistedFields.PERSON_LIFE_STATE)
             .xmap(optionalAlive -> optionalAlive.orElse(true), Optional::of);
+
+    /**
+     * A closed set of names mapped to a core enum, with an unknown name reported as a decode
+     * failure rather than thrown.
+     *
+     * <p>The vocabulary itself lives in the core, beside the thing it names, so the on-disk words are
+     * decided in one place and the codec only translates. The failure mode is the point: a name this
+     * build does not know is an unreadable document, and unreadable is a state the loader already
+     * knows how to handle — it keeps the file and starts read-only — whereas an exception escaping a
+     * decoder would be a crash.
+     */
+    private static <E> Codec<E> namedEnum(String what, java.util.function.Function<String, E> fromId,
+            java.util.function.Function<E, String> toId) {
+        return Codec.STRING.comapFlatMap(id -> {
+            try {
+                return DataResult.success(fromId.apply(id));
+            } catch (IllegalArgumentException e) {
+                return DataResult.error(() -> "unknown " + what + ": " + id);
+            }
+        }, toId);
+    }
+
+    private static final Codec<BuildingType> BUILDING_TYPE_CODEC = namedEnum("building type",
+            BuildingType::byPersistedId, BuildingType::persistedId);
+
+    private static final Codec<BuildingProjection.Status> PROJECTION_STATUS_CODEC =
+            namedEnum("building projection status",
+                    BuildingProjection.Status::byPersistedId, BuildingProjection.Status::persistedId);
+
+    private static final Codec<BlockKind> BLOCK_KIND_CODEC = namedEnum("block kind",
+            BlockKind::byPersistedId, BlockKind::persistedId);
+
+    /**
+     * The one cell that paused a conflicted projection.
+     *
+     * <p>Written only when there is a conflict. This is genuinely absent-or-present data rather than
+     * a defaultable value, so unlike {@link #SEED_CODEC} it is <i>not</i> forced to always be
+     * written: a building that is projecting has no conflict, and saying so by omitting the field is
+     * the honest encoding.
+     */
+    private static final MapCodec<Optional<BuildingProjection.Conflict>> OPTIONAL_CONFLICT_CODEC =
+            // The explicit type witness is needed because the target type sits on
+            // optionalFieldOf's return, and inference cannot flow it back through the receiver to
+            // create's own type parameter; without it O resolves to Object and no group matches.
+            RecordCodecBuilder.<BuildingProjection.Conflict>create(instance -> instance.group(
+                            Codec.INT.fieldOf(PersistedFields.BUILDING_CONFLICT_X)
+                                    .forGetter(BuildingProjection.Conflict::x),
+                            Codec.INT.fieldOf(PersistedFields.BUILDING_CONFLICT_Y)
+                                    .forGetter(BuildingProjection.Conflict::y),
+                            Codec.INT.fieldOf(PersistedFields.BUILDING_CONFLICT_Z)
+                                    .forGetter(BuildingProjection.Conflict::z),
+                            BLOCK_KIND_CODEC.fieldOf(PersistedFields.BUILDING_CONFLICT_KIND)
+                                    .forGetter(BuildingProjection.Conflict::observed))
+                            .apply(instance, BuildingProjection.Conflict::new))
+                    .optionalFieldOf(PersistedFields.BUILDING_CONFLICT);
+
+    /**
+     * A logical building: identity, ownership, anchor, base height, and projection progress.
+     *
+     * <p>Note what is <b>not</b> here: no blueprint, no block, no chunk. The shape of a building is
+     * code that ships with the mod, and the document records only which cells have been confirmed.
+     * That is what makes a building loadable with no world present at all, and it is why the two
+     * halves of a building can be reasoned about separately.
+     */
+    private static final Codec<Building> BUILDING_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    Codec.LONG.fieldOf(PersistedFields.BUILDING_ID)
+                            .forGetter(building -> building.id().value()),
+                    BUILDING_TYPE_CODEC.fieldOf(PersistedFields.BUILDING_TYPE)
+                            .forGetter(Building::type),
+                    Codec.LONG.fieldOf(PersistedFields.BUILDING_SETTLEMENT)
+                            .forGetter(building -> building.settlementId().value()),
+                    DIMENSION_CODEC.forGetter(building -> building.anchor().dimension()),
+                    Codec.INT.fieldOf(PersistedFields.BUILDING_X)
+                            .forGetter(building -> building.anchor().x()),
+                    Codec.INT.fieldOf(PersistedFields.BUILDING_Z)
+                            .forGetter(building -> building.anchor().z()),
+                    Codec.INT.fieldOf(PersistedFields.BUILDING_BASE_Y)
+                            .forGetter(Building::baseY),
+                    Codec.LONG.fieldOf(PersistedFields.BUILDING_CLAIMED_MASK)
+                            .forGetter(building -> building.projection().claimedMask()),
+                    PROJECTION_STATUS_CODEC.fieldOf(PersistedFields.BUILDING_STATUS)
+                            .forGetter(building -> building.projection().status()),
+                    OPTIONAL_CONFLICT_CODEC.forGetter(building -> building.projection().conflict()))
+            .apply(instance, (id, type, settlement, dimension, x, z, baseY, claimedMask, status, conflict)
+                    -> new Building(BuildingId.of(id), type, SettlementId.of(settlement),
+                            new WorldPosition(dimension, x, z), baseY,
+                            new BuildingProjection(claimedMask, status, conflict))));
 
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
@@ -213,6 +306,11 @@ final class SimulationDataCodec {
                     // only have meant an empty list; the current writer always emits it.
                     optionalOnReadAlwaysWritten(PERSON_CODEC, PersistedFields.PEOPLE)
                             .forGetter(SimulationData::people),
+                    // Tolerated as absent because schemas 1 to 8 had no logical buildings. Absent
+                    // can only have meant an empty list, so upgrading a world never manufactures a
+                    // building or any projection progress; the current writer always emits it.
+                    optionalOnReadAlwaysWritten(BUILDING_CODEC, PersistedFields.BUILDINGS)
+                            .forGetter(SimulationData::buildings),
                     // Tolerated as absent because schemas 1 and 2 had no history. Absent meant
                     // nothing had been recorded, which is exactly what those versions meant — and it
                     // means loading an old world adds no facts it never recorded.

@@ -68,14 +68,26 @@ payload is `SimulationData`:
 | `history[].at` | long | Simulation tick the fact became true at. |
 | `history[].settlement` | compound | For `settlement_founded`, the settlement **as it was founded**, in the same shape as an entry of `settlements`. |
 | `history[].person` | compound | For `person_died`, the retained person **as it was at death**, in the same shape as an entry of `people`. |
+| `buildings` | list of compound | Every logical building, in creation order. Absent before schema 9, where it means no buildings existed. |
+| `buildings[].id` | long | Stable `BuildingId`, `>= 1`; never derived from a block or a chunk. |
+| `buildings[].type` | string | Which fixed blueprint this building projects. |
+| `buildings[].settlement` | long | Existing settlement id that owns the building. |
+| `buildings[].anchor_dimension` | string | Dimension the anchor is in. |
+| `buildings[].anchor_x`, `buildings[].anchor_z` | int | Horizontal anchor block coordinates. |
+| `buildings[].base_y` | int | World Y that the blueprint's local `y = 0` sits at. |
+| `buildings[].confirmed` | long | Bitmask of blueprint cells the projection has observed holding what it wanted. `0` when nothing is confirmed. |
+| `buildings[].status` | string | `not_started`, `in_progress`, `conflicted` or `complete`. |
+| `buildings[].conflict_x`, `buildings[].conflict_y`, `buildings[].conflict_z` | int | Blueprint offsets of the cell that stopped a conflicted projection. Present only when the status is `conflicted`. |
+| `buildings[].conflict_kind` | string | The kind actually found in that cell. Present only when the status is `conflicted`. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
 in a serialiser.
 
-**`settlements`, `people` and `history` are always written, including when empty.** A document this build
-writes has all three fields whether or not there is anything in them, so a reader learns the
-schema's shape from the file rather than from the version number plus an assumption. Defaultable
+**`settlements`, `people`, `buildings` and `history` are always written, including when empty.** A
+document this build writes has all four fields whether or not there is anything in them, so a reader
+learns the schema's shape from the file rather than from the version number plus an assumption.
+Defaultable
 scalar fields are explicit too: every person has `life_state`, and every history fact has `type`.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
@@ -101,6 +113,15 @@ until it discards itself. Player-interest V1 introduced the durable generation f
 the terminal-death slice extends the document to schema 8 with explicit life state and a closed
 history discriminator. A persisted dead person remains dead and can never rematerialize.
 
+**No block, block state or blueprint is in this file either.** A building persists its identity, its
+owner, where it is and how far its projection has got — one bit per blueprint cell — and nothing
+about the shape itself, because the shape is code ([ADR-0011](adr/0011-building-projection.md)) and
+because the world is not the record. The consequences are deliberate: a world of ten thousand
+buildings costs 10,000 entries and about 20 bytes each, and a building whose blocks were demolished
+by a player loads back as complete, because the model was never updated to say otherwise. That is
+the trade the slice makes in exchange for a building existing independently of its blocks, and it is
+why a conflicted projection is persisted rather than resolved.
+
 ### Schema history
 
 | Version | Shape | Written by |
@@ -112,7 +133,8 @@ history discriminator. A persisted dead person remains dead and can never remate
 | 5 | + `subsistence_capacity` on each settlement | the subsistence-capacity build |
 | 6 | + `seed` | the deterministic-randomness build |
 | 7 | + `people` with projection epoch/active state | the player-interest/person-projection build |
-| 8 | + person `life_state`; typed `settlement_founded` / `person_died` history | this build |
+| 8 | + person `life_state`; typed `settlement_founded` / `person_died` history | the terminal-death build |
+| 9 | + `buildings`, with per-cell projection progress and an optional conflict | this build |
 
 ## When it is written
 
@@ -262,7 +284,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v8, 2 settlement(s), 1 person(s), 1 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
+City States simulation started at tick 2400 (data schema v9, 2 settlement(s), 1 person(s), 1 building(s), 1 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building projections: 1 not_started)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -279,4 +301,9 @@ capacity back explicitly on the next save; a v5 file with no `seed` must log
 seed back explicitly; a v6 file with no `people` list must upgrade to v7 with an empty list, never
 manufacturing a person; and a v7 file whose people have no `life_state` and whose facts have no
 `type` must upgrade to v8 by declaring those people alive and those facts `settlement_founded`,
-without manufacturing a death.
+without manufacturing a death. A v8 file has no `buildings` list at all, so it must upgrade to v9
+with an empty one, and — the property that actually matters — **a v8→v9 migration must leave every
+settlement, person and fact byte-identical**, because a schema that adds one collection has no
+reason to touch anything else. That was verified against a real dedicated server on 2026-09-25: a
+world holding 2 settlements, 31 people and 3 historical facts logged
+`Upgraded simulation data from schema v8 to schema v9` and came back with all of them.

@@ -1,5 +1,6 @@
 package com.citystates.simulation;
 
+import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlements;
@@ -24,30 +25,39 @@ public final class SimulationContext {
     private final WorldView world;
     private final Settlements settlements;
     private final Persons persons;
+    private final Buildings buildings;
     private final WorldHistory history;
     private final SimulationRandom random;
     private SimulationTime time;
 
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
-            SimulationRandom random, Persons persons) {
+            SimulationRandom random, Persons persons, Buildings buildings) {
         this.time = Objects.requireNonNull(time, "time");
         this.world = Objects.requireNonNull(world, "world");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.persons = Objects.requireNonNull(persons, "persons");
+        this.buildings = Objects.requireNonNull(buildings, "buildings");
         this.history = Objects.requireNonNull(history, "history");
         this.random = Objects.requireNonNull(random, "random");
+    }
+
+    /** Compatibility constructor for simulations that do not own buildings. */
+    public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
+            SimulationRandom random, Persons persons) {
+        this(time, world, settlements, history, random, persons, Buildings.empty());
     }
 
     /** Compatibility constructor for simulations that do not own people. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
             SimulationRandom random) {
-        this(time, world, settlements, history, random, Persons.empty());
+        this(time, world, settlements, history, random, Persons.empty(), Buildings.empty());
     }
 
     /** A context whose randomness comes from the documented default seed. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history) {
         this(time, world, settlements, history,
-                new SimulationRandom(com.citystates.simulation.data.SimulationData.DEFAULT_SEED), Persons.empty());
+                new SimulationRandom(com.citystates.simulation.data.SimulationData.DEFAULT_SEED),
+                Persons.empty(), Buildings.empty());
     }
 
     /**
@@ -85,6 +95,14 @@ public final class SimulationContext {
     /** The world's people. People are state and are never advanced merely because they exist. */
     public Persons persons() {
         return persons;
+    }
+
+    /**
+     * The world's buildings. Like people, they are state and are never advanced merely by existing:
+     * a building's projection advances only when the glue asks for work and reports what it found.
+     */
+    public Buildings buildings() {
+        return buildings;
     }
 
     /**

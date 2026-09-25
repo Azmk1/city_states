@@ -2,6 +2,7 @@ package com.citystates.neoforge.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,6 +14,15 @@ import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
+import com.citystates.simulation.building.BlockKind;
+import com.citystates.simulation.building.BlueprintCell;
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingBlueprint;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
+import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
@@ -699,6 +709,193 @@ class SimulationDataCodecTest {
 
         return new SimulationData(
                 SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Buildings
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * A building and its projection progress survive the round trip unchanged.
+     *
+     * <p>Progress is the only thing a projection changes about a building, so if this round trips,
+     * a half-built world reloads as a half-built world rather than restarting its projection.
+     */
+    @Test
+    void roundTripsABuildingWithItsProjectionProgress() {
+        SimulationData data = dataWithConflictedBuilding();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(1, decoded.buildings().size());
+        Building building = decoded.buildings().get(0);
+        assertEquals(BuildingId.of(1L), building.id());
+        assertEquals(BuildingType.HALL, building.type());
+        assertEquals(SettlementId.of(1L), building.settlementId());
+        assertEquals(WorldPosition.overworld(100, 200), building.anchor());
+        assertEquals(70, building.baseY());
+        assertEquals(BuildingProjection.Status.CONFLICTED, building.projection().status());
+        assertEquals(1, building.projection().confirmedCount());
+        assertEquals(new BuildingProjection.Conflict(1, 0, 0, BlockKind.UNMANAGED),
+                building.projection().conflict().orElseThrow());
+    }
+
+    /** A building saved with no blocks near it still records its whole logical identity. */
+    @Test
+    void roundTripsABuildingThatWasNeverProjected() {
+        SimulationData decoded = decode(encode(dataWithBuilding()));
+
+        Building building = decoded.buildings().get(0);
+        assertEquals(BuildingProjection.Status.NOT_STARTED, building.projection().status());
+        assertEquals(0L, building.projection().claimedMask());
+        assertTrue(building.projection().conflict().isEmpty());
+    }
+
+    /**
+     * The blueprint is code, not data: nothing about a building's shape reaches the save file.
+     *
+     * <p>This is the property that makes a logical building independent of blocks, checked at the
+     * byte level rather than argued in prose.
+     */
+    @Test
+    void writesNoBlueprintOrBlockDataForABuilding() {
+        CompoundTag encoded = encode(dataWithBuilding());
+        CompoundTag building =
+                (CompoundTag) encoded.getList(PersistedFields.BUILDINGS).orElseThrow().get(0);
+        String text = building.toString();
+
+        assertTrue(building.contains(PersistedFields.BUILDING_ID));
+        assertTrue(building.contains(PersistedFields.BUILDING_TYPE));
+        assertTrue(building.contains(PersistedFields.BUILDING_SETTLEMENT));
+        assertTrue(building.contains(PersistedFields.BUILDING_BASE_Y));
+        assertTrue(building.contains(PersistedFields.BUILDING_CLAIMED_MASK));
+        assertTrue(building.contains(PersistedFields.BUILDING_STATUS));
+        assertFalse(text.contains("blueprint"), text);
+        assertFalse(text.contains("stone"), text);
+        assertFalse(text.contains("bricks"), text);
+    }
+
+    /** The conflict is absent when there is none, and present with all four fields when there is. */
+    @Test
+    void writesTheConflictOnlyWhenThereIsOne() {
+        CompoundTag without = (CompoundTag) encode(dataWithBuilding())
+                .getList(PersistedFields.BUILDINGS).orElseThrow().get(0);
+        assertFalse(without.contains(PersistedFields.BUILDING_CONFLICT),
+                "a projecting building has no conflict to record");
+
+        CompoundTag with = (CompoundTag) encode(dataWithConflictedBuilding())
+                .getList(PersistedFields.BUILDINGS).orElseThrow().get(0);
+        CompoundTag conflict = with.getCompound(PersistedFields.BUILDING_CONFLICT).orElseThrow();
+        assertEquals(1, conflict.getInt(PersistedFields.BUILDING_CONFLICT_X).orElseThrow());
+        assertEquals(0, conflict.getInt(PersistedFields.BUILDING_CONFLICT_Y).orElseThrow());
+        assertEquals(0, conflict.getInt(PersistedFields.BUILDING_CONFLICT_Z).orElseThrow());
+        assertEquals("unmanaged", conflict.getString(PersistedFields.BUILDING_CONFLICT_KIND).orElseThrow());
+    }
+
+    /**
+     * A v8 document with no buildings decodes as an empty list, and migrating it invents nothing.
+     *
+     * <p>The compatibility guarantee a world from the previous build depends on.
+     */
+    @Test
+    void decodesAVersionEightWithoutBuildingsAsAnEmptyList() {
+        CompoundTag writtenByVersionEight = encode(dataWithPeople());
+        writtenByVersionEight.putInt(PersistedFields.DATA_VERSION, 8);
+        writtenByVersionEight.remove(PersistedFields.BUILDINGS);
+
+        SimulationData decoded = decode(writtenByVersionEight);
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertTrue(migrated.buildings().isEmpty(), "loading an old world must not invent a building");
+        assertEquals(1, migrated.people().size());
+    }
+
+    /**
+     * An unknown name in a building field makes the document undecodable, without crashing.
+     *
+     * <p>Asserted on the result rather than on a thrown exception, because the two are different
+     * outcomes and only one of them is wanted here: a name this build does not know means the file
+     * came from a build whose schema it cannot read, and the loader's policy for that is to keep
+     * the file and start read-only. An exception escaping the codec would be a crash instead.
+     */
+    @Test
+    void rejectsUnknownBuildingNamesWithoutCrashing() {
+        assertRejectsBuildingField(PersistedFields.BUILDING_TYPE, "no_such_type");
+        assertRejectsBuildingField(PersistedFields.BUILDING_STATUS, "no_such_status");
+
+        CompoundTag conflicted = encode(dataWithConflictedBuilding());
+        ((CompoundTag) conflicted.getList(PersistedFields.BUILDINGS).orElseThrow().get(0))
+                .getCompound(PersistedFields.BUILDING_CONFLICT).orElseThrow()
+                .putString(PersistedFields.BUILDING_CONFLICT_KIND, "diamond");
+        assertUndecodable(conflicted, "an unknown block kind in a conflict");
+    }
+
+    /** Corrupts one building field in a freshly encoded document and requires a rejected load. */
+    private static void assertRejectsBuildingField(String field, String value) {
+        CompoundTag document = encode(dataWithBuilding());
+        ((CompoundTag) document.getList(PersistedFields.BUILDINGS).orElseThrow().get(0))
+                .putString(field, value);
+
+        assertUndecodable(document, field + "=" + value);
+    }
+
+    /**
+     * Requires that a document does not decode, and accepts either way of refusing.
+     *
+     * <p>An unrecognised name fails as a codec error, while an inconsistent record — a projection
+     * claiming to be conflicted with no conflict recorded — is refused by the core's own validation,
+     * which throws by design. Both outcomes leave the loader with an unreadable file, which is the
+     * single property that matters: the file is kept and the session starts read-only rather than
+     * being repaired into something plausible.
+     */
+    private static void assertUndecodable(CompoundTag document, String what) {
+        boolean rejected;
+        try {
+            rejected = SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, document).isError();
+        } catch (RuntimeException refusedByValidation) {
+            rejected = true;
+        }
+        assertTrue(rejected, what + " must not decode successfully");
+    }
+
+    /** A building may not reference a settlement the world does not have. */
+    @Test
+    void rejectsABuildingReferencingAMissingSettlement() {
+        Building orphan = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(99L),
+                WorldPosition.overworld(0, 0), 64, BuildingProjection.notStarted());
+        List<Settlement> settlements = Settlements.empty().all();
+
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
+                () -> new SimulationData(SimulationData.CURRENT_VERSION, 0L, SEED, settlements,
+                        List.of(), List.of(orphan), List.of()));
+
+        assertTrue(thrown.getMessage().contains("missing settlement"));
+    }
+
+    private static SimulationData dataWithBuilding() {
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
+                dataWithTwoSettlements().settlements(), List.of(),
+                List.of(new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                        WorldPosition.overworld(100, 200), 70, BuildingProjection.notStarted())),
+                List.of());
+    }
+
+    /** Progress and a recorded conflict, built through the model so both are real. */
+    private static SimulationData dataWithConflictedBuilding() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Buildings buildings = Buildings.empty();
+        Building created = buildings.create(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        buildings.requestProjection(created.id());
+        List<BlueprintCell> cells = BuildingBlueprint.cells(BuildingType.HALL);
+        buildings.applyWork(created.id(), List.of(
+                CellObservation.of(0, cells.get(0).kind()),
+                CellObservation.of(1, BlockKind.UNMANAGED)));
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
+                settlements.all(), List.of(), buildings.all(), List.of());
     }
 
     private static CompoundTag encode(SimulationData data) {

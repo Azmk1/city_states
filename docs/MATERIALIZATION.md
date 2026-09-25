@@ -1,15 +1,20 @@
-# Materialization (person V1 slice and north star)
+# Materialization (person V1 slice, building V0 slice and north star)
 
-> **One narrow slice is implemented:** a logical `Person` can exist with no entity, materialize as a
+> **Two narrow slices are implemented.** A logical `Person` can exist with no entity, materialize as a
 > villager when a server-side player-interest check finds it relevant, remain projected through a
 > hysteresis band, dematerialize when nobody remains relevant, and later materialize again with the
 > same `PersonId`. If that projection actually dies, one epoch-fenced operation retains the logical
 > person as dead and records one historical fact; it can never project again. Explicit operator
 > commands remain available for debugging.
 >
-> There is no building projection, caravan, person progression, travel model or generalized
-> materialization framework. The current person V1 slice is described below; every broader section
-> remains **north star**. If you are looking for the logical model, read [SIMULATION.md](SIMULATION.md).
+> A logical `Building` can be declared with no block in existence, and separately have its physical
+> projection requested. The projection is additive, bounded to eight cells per cycle, never
+> force-loads a chunk, resumes after a restart, and stops dead on a block it did not place — which it
+> records rather than overwrites. See [ADR-0011](adr/0011-building-projection.md).
+>
+> There is no caravan, person progression, travel model or generalized materialization framework.
+> Everything beyond these two slices remains **north star**. If you are looking for the logical
+> model, read [SIMULATION.md](SIMULATION.md).
 
 The reasoning that made simulation-only the right first step is in
 [ADR-0004](adr/0004-settlements.md). This document is about the step after that.
@@ -44,8 +49,8 @@ its id, and does not alter its trajectory. See
 
 - `Person` still lives in `:simulation` and contains only a deterministic `PersonId`, name,
   settlement id, alive/dead state, projection epoch and active flag. It remains saved in
-  `SimulationData` schema 8. No person coordinate, dimension, travel state or persisted interest
-  field is added.
+  `SimulationData`, unchanged by the building slice. No person coordinate, dimension, travel state
+  or persisted interest field is added.
 - A person's V1 interest anchor is its associated settlement's existing `WorldPosition`: a dimension
   plus horizontal x/z. This is a rule for deciding when to show the person, not a claim that the
   person has an exact physical position.
@@ -210,6 +215,24 @@ So: a projection may *complete* a logical building, may *add* what the model say
 and may *remove* only what the model can prove it created and nothing has since changed. Anything
 else is a discrepancy to surface, not a decision to take unilaterally.
 
+**The building V0 slice implements the conservative half of this and not the removal half.** A
+blueprint cell may only name a placeable kind, so there is no way to express "this cell must be
+empty" and the projection is additive by construction — it can never remove a block, including one
+of its own. For one unconfirmed cell the rule has exactly four cases, and the model decides all four
+([ADR-0011](adr/0011-building-projection.md)):
+
+| The world holds | The projection does |
+| --- | --- |
+| The desired kind | Confirms the cell. Writes nothing. Never examines it again. |
+| Empty space | Returns a placement for the caller to perform. Confirms nothing yet. |
+| Nothing — the chunk is not loaded | Skips the cell. Claims nothing. Asks for nothing. |
+| Anything else | Preserves it, records the conflict, and pauses the whole building. |
+
+The two-phase confirm is the part that matters for resumability: a cell is confirmed when a *later*
+observation finds it holding what was wanted, so a crash between the write and the confirmation
+resumes instead of leaving a building that claims a block it never placed. The cost is that a
+projection needs one extra cycle to finish a cell, and that is the whole trade.
+
 ## Crash-safe, idempotent, resumable projection work
 
 Physical world mutation is the first thing in this project that can stall a server tick, and the
@@ -220,8 +243,27 @@ person/epoch idempotence checks. Automatic ownership is adapter-only, so an inte
 retried without manufacturing persisted state. Server authority is structural: only
 `ServerSimulation` invokes the policy.
 
-The broader block/building projection case remains north star. When it arrives it must retain these
-properties rather than introduce a second scheduler or materialization path.
+The building V0 slice reaches the same three properties by a different route, because a building
+does not need a backlog cursor at all: **its own state is the cursor.** One confirmed bit per
+blueprint cell is persisted, confirmed cells are skipped without being examined, and the next cycle
+resumes at the first cell that is not confirmed. So there is no separate scheduling structure to
+build, resume or reconcile — the resume rule is the same data the projection writes.
+
+- **Bounded.** At most `MAX_CELLS_PER_CYCLE` (8) cells of one building per cycle, on the same
+  twenty-tick cadence as the interest poll. The bound is a constant in the core, not a tuning knob
+  in the adapter, so the per-cycle cost of a projection is checkable without launching a game.
+- **Idempotent.** Observations for already-confirmed cells are ignored, so repeating a cycle cannot
+  duplicate an effect. A completed building is not polled at all, and a paused one costs one status
+  check.
+- **Resumable.** Progress is persisted, and a restart picks up at the first unconfirmed cell. A real
+  dedicated server was verified restoring a finished, a half-built and a paused building from one
+  save file and reporting all three states on startup.
+- **No force-loading.** A cell in an unloaded chunk is skipped and reported as such, so an unbuilt
+  building in a far chunk costs one status check and never drags the chunk in.
+
+What is deliberately absent is a second scheduler. Buildings are polled by the same tick handler as
+persons, on the same cadence, with their own bound — not by a general projection framework that
+could later grow its own queue.
 
 ## Semantic locations
 

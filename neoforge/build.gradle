@@ -17,8 +17,8 @@ java {
     }
 }
 
-// The one world-boundary test lives in its own source set so registration code and its binary
-// structure fixture stay out of the production jar. The run still loads the main mod normally.
+// The world-boundary tests live in their own source set so registration code and their binary
+// structure fixtures stay out of the production jar. The run still loads the main mod normally.
 sourceSets {
     gameTest {
         compileClasspath += sourceSets.main.output
@@ -26,31 +26,44 @@ sourceSets {
     }
 }
 
-// A one-cube empty scene is binary NBT. Generate that one fixed fixture into build resources so the
-// checkpoint does not carry an opaque binary whose meaning cannot be reviewed in source.
+// An empty one-cube scene is binary NBT. Generate those fixed fixtures into build resources so the
+// checkpoint does not carry an opaque binary whose meaning cannot be reviewed in source. One scene
+// per in-game test, so each test owns the space it projects into.
+//
+// The scene stays a single cube even for the building test, whose blueprint is three wide. A
+// GameTest position is a plain offset from the structure's origin, not a box that has to contain
+// it -- the person-death test already places an entity at (1, 2, 3) of a one-cube scene -- and a
+// larger scene makes the framework force-load a wider block of chunks around every test instance.
+// On 26.2 that is what pushes the light engine into an out-of-memory during test setup on this
+// machine, before any test body runs. Each test therefore states its own starting blocks, which
+// it would have to do anyway to be independent of whatever the framework leaves behind.
 def gameTestResources = layout.buildDirectory.dir('generated/gameTestResources')
-def generatePersonDeathStructure = tasks.register('generatePersonDeathStructure') {
-    outputs.file(gameTestResources.map { it.file('data/citystates/structure/person_projection_death.nbt') })
+def gameTestStructures = ['person_projection_death', 'building_projection']
+def generateGameTestStructures = tasks.register('generateGameTestStructures') {
+    outputs.dir(gameTestResources)
+    inputs.property('structures', gameTestStructures)
     doLast {
-        def output = gameTestResources.get().file('data/citystates/structure/person_projection_death.nbt').asFile
-        output.parentFile.mkdirs()
-        output.withOutputStream { raw ->
-            def gzip = new java.util.zip.GZIPOutputStream(raw)
-            def nbt = new DataOutputStream(gzip)
-            nbt.writeByte(10); nbt.writeUTF('')       // root compound
-            nbt.writeByte(9); nbt.writeUTF('size'); nbt.writeByte(3)
-            nbt.writeInt(1); nbt.writeInt(1); nbt.writeInt(1)
-            ['entities', 'blocks', 'palette'].each { name ->
-                nbt.writeByte(9); nbt.writeUTF(name); nbt.writeByte(10); nbt.writeInt(0)
+        gameTestStructures.each { structure ->
+            def output = gameTestResources.get().file("data/citystates/structure/${structure}.nbt").asFile
+            output.parentFile.mkdirs()
+            output.withOutputStream { raw ->
+                def gzip = new java.util.zip.GZIPOutputStream(raw)
+                def nbt = new DataOutputStream(gzip)
+                nbt.writeByte(10); nbt.writeUTF('')       // root compound
+                nbt.writeByte(9); nbt.writeUTF('size'); nbt.writeByte(3)
+                nbt.writeInt(1); nbt.writeInt(1); nbt.writeInt(1)
+                ['entities', 'blocks', 'palette'].each { name ->
+                    nbt.writeByte(9); nbt.writeUTF(name); nbt.writeByte(10); nbt.writeInt(0)
+                }
+                nbt.writeByte(0)
+                gzip.finish()
             }
-            nbt.writeByte(0)
-            gzip.finish()
         }
     }
 }
 sourceSets.gameTest.resources.srcDir(gameTestResources)
 tasks.named('processGameTestResources') {
-    dependsOn generatePersonDeathStructure
+    dependsOn generateGameTestStructures
 }
 
 neoForge {

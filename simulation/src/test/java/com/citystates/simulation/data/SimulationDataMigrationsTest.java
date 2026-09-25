@@ -97,7 +97,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(8, migrated.dataVersion());
+        assertEquals(9, migrated.dataVersion());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.people().isEmpty(), "migration must not invent people");
@@ -113,16 +113,42 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeven);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(8, migrated.dataVersion());
+        assertEquals(9, migrated.dataVersion());
         assertEquals(List.of(living), migrated.people());
         assertTrue(migrated.people().get(0).alive());
         assertTrue(migrated.history().isEmpty(), "migration must not invent a death fact");
     }
 
     /**
+     * A v8 world becomes a v9 world with everything it had and no buildings at all.
+     *
+     * <p>A world written before logical buildings existed has nothing to migrate but its version
+     * number. Stamping anything else here would fabricate a building, a settlement's built
+     * structures, or projection progress nobody ever recorded — the same "never invent data" rule
+     * that keeps a founding history from being reconstructed applies exactly as much to a city.
+     */
+    @Test
+    void migratesVersionEightInventingNoBuildingsThatNeverExisted() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        Person living = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 3L, true);
+        SimulationData versionEight = new SimulationData(
+                8, 4800L, 4242L, settlements, List.of(living), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionEight);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(9, migrated.dataVersion());
+        assertEquals(4800L, migrated.tick());
+        assertEquals(4242L, migrated.seed());
+        assertEquals(settlements, migrated.settlements());
+        assertEquals(List.of(living), migrated.people());
+        assertTrue(migrated.buildings().isEmpty(), "migration must not invent buildings");
+    }
+
+    /**
      * The v5-to-v6 link: a v5 world keeps its settlements and capacities intact and takes the one
-     * documented legacy seed; the following v6-to-v8 steps then carry those people-free worlds
-     * forward without manufacturing people.
+     * documented legacy seed; the following v6-to-v9 steps then carry those people-free worlds
+     * forward without manufacturing people or buildings.
      *
      * <p>The seed policy is the interesting part. A v5 file predates randomness, so there is nothing
      * in it to recover a seed from, and inventing one per world from its clock or contents would be

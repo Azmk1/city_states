@@ -12,6 +12,11 @@ import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
+import com.citystates.simulation.building.BlockKind;
+import com.citystates.simulation.building.BuildingBlueprint;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.settlement.PopulationSubsystem;
@@ -20,6 +25,7 @@ import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.LiteralCommandNode;
@@ -93,8 +99,49 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("info"));
         assertNotNull(person.getChild("materialize"));
         assertNotNull(person.getChild("dematerialize"));
-        assertEquals(5, root.getChildren().size());
+        var building = root.getChild("building");
+        assertNotNull(building);
+        assertNotNull(building.getChild("create"));
+        assertNotNull(building.getChild("info"));
+        assertNotNull(building.getChild("project"));
+        assertEquals(6, root.getChildren().size());
         assertEquals(4, person.getChildren().size());
+        // Deliberately small: a building may be declared, inspected and asked to be built, and
+        // there is no way to edit blocks or set projection progress from a command.
+        assertEquals(3, building.getChildren().size());
+    }
+
+    /**
+     * The building command line an operator types has to parse.
+     *
+     * <p>Same reasoning as {@code found}: the obvious "simplification" back to a shorter argument
+     * list, or a change to the names and order, has to fail here rather than in someone's hands.
+     */
+    @Test
+    void theBuildingCommandsParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates building create hall 1 64 70 64",
+                "citystates building create hall 1 8 70 8 minecraft:the_nether",
+                "citystates building info 1",
+                "citystates building project 1")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+
+        ParseResults<CommandSourceStack> detailed = dispatcher.parse(
+                "citystates building create hall 2 8 70 8 minecraft:the_nether", source);
+        CommandContext<CommandSourceStack> context =
+                detailed.getContext().build("citystates building create");
+        assertEquals("hall", StringArgumentType.getString(context, "type"));
+        assertEquals(2L, LongArgumentType.getLong(context, "settlement"));
+        assertEquals(8, IntegerArgumentType.getInteger(context, "x"));
+        assertEquals(70, IntegerArgumentType.getInteger(context, "y"));
+        assertEquals(8, IntegerArgumentType.getInteger(context, "z"));
+        assertEquals("minecraft:the_nether", StringArgumentType.getString(context, "dimension"));
     }
 
     /**
@@ -171,6 +218,7 @@ class SimulationCommandsTest {
         assertTrue(normalText.contains("subsystems: population"), normalText);
         assertTrue(normalText.contains("settlements: 2"), normalText);
         assertTrue(normalText.contains("people: 0"), normalText);
+        assertTrue(normalText.contains("buildings: 0"), normalText);
         assertTrue(normalText.contains("historical facts: 2"), normalText);
         assertTrue(normalText.contains("persistence: normal"), normalText);
 
@@ -302,6 +350,58 @@ class SimulationCommandsTest {
         assertTrue(deadPerson.contains("life: dead"), deadPerson);
         assertTrue(deadPerson.contains("projection: none"), deadPerson);
         assertNull(SimulationCommands.personInfoLines(simulation, com.citystates.simulation.person.PersonId.of(404L)));
+    }
+
+    /**
+     * The building readout names the anchor, the progress, and the conflict that stopped it.
+     *
+     * <p>The conflict line is the whole reason an operator can act on a stopped projection: without
+     * the cell and what was found in it, "not finishing" is indistinguishable from "broken".
+     */
+    @Test
+    void buildingInfoShowsProgressAndTheConflictThatStoppedIt() {
+        WorldSimulation simulation = grownWorld();
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+
+        String declared = String.join("\n", SimulationCommands.buildingInfoLines(simulation, building.id()));
+        assertTrue(declared.contains("Building 1"), declared);
+        assertTrue(declared.contains("type: hall"), declared);
+        assertTrue(declared.contains("settlement: 1"), declared);
+        assertTrue(declared.contains("base y 70"), declared);
+        assertTrue(declared.contains("blueprint: 17 cell(s)"), declared);
+        assertTrue(declared.contains("projection: not_started (0 of 17 cell(s) confirmed)"), declared);
+        assertTrue(declared.contains("conflict: none"), declared);
+
+        simulation.requestBuildingProjection(building.id());
+        String requested = String.join("\n", SimulationCommands.buildingInfoLines(simulation, building.id()));
+        assertTrue(requested.contains("projection: in_progress (0 of 17 cell(s) confirmed)"), requested);
+
+        // Drive one cell in by hand, then report a conflict, to check both lines at once.
+        var cells = BuildingBlueprint.cells(BuildingType.HALL);
+        simulation.applyBuildingWork(building.id(), List.of(
+                CellObservation.of(0, cells.get(0).kind()),
+                CellObservation.of(1, BlockKind.UNMANAGED)));
+        String stopped = String.join("\n", SimulationCommands.buildingInfoLines(simulation, building.id()));
+        assertTrue(stopped.contains("projection: conflicted (1 of 17 cell(s) confirmed)"), stopped);
+        assertTrue(stopped.contains("conflict: cell (1,0,0) already held unmanaged"), stopped);
+
+        assertNull(SimulationCommands.buildingInfoLines(simulation, BuildingId.of(404L)));
+    }
+
+    /** Requesting a projection states the bounds an operator would otherwise take on trust. */
+    @Test
+    void requestingAProjectionReportsTheBudgetAndTheNoForceLoadRule() {
+        WorldSimulation simulation = grownWorld();
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(0, 0), 64);
+
+        String lines = String.join("\n",
+                SimulationCommands.projectionStatusLines(simulation.requestBuildingProjection(building.id())));
+
+        assertTrue(lines.contains("Building 1 projection: in_progress (0 of 17 cell(s) confirmed)."), lines);
+        assertTrue(lines.contains("bounded to 8 cell(s) per cycle"), lines);
+        assertTrue(lines.contains("never force-loads a chunk"), lines);
     }
 
     /**

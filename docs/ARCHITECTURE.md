@@ -32,6 +32,7 @@ has an argument attached.
                 │     └── SubsistenceDriftSubsystem  every ten in-game days
                 ├── Settlements / Settlement         state, never ticked
                 ├── Persons / Person                 state, never ticked
+                ├── Buildings / Building             state, never ticked
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
                 └── SimulationData + migrations      the persisted projection
@@ -41,6 +42,8 @@ has an argument attached.
               ServerSimulation   decides when a tick happens and when data is written
               PersonInterest     bounded server-side player relevance policy
               PersonProjector     one explicit/automatic villager projection lifecycle
+              BuildingProjector   bounded, additive block projection for buildings
+              BuildingBlocks      the one block <-> kind translation
               MinecraftWorldView read-only adapter onto one level
               SimulationDataCodec maps SimulationData to NBT
               SimulationCommands  gamemaster-gated inspection and founding
@@ -136,7 +139,7 @@ correctness bug wearing a performance costume.
 
 ### Persistent logical identity is independent of Minecraft entity UUIDs
 
-**Current.** `SettlementId` and `PersonId` are `long` values allocated by the core as
+**Current.** `SettlementId`, `PersonId` and `BuildingId` are `long` values allocated by the core as
 `max(existing) + 1`, with no RNG, clock or iteration-order dependence
 ([ADR-0004](adr/0004-settlements.md)). A physical person entity has a Minecraft UUID and carries
 the logical `PersonId` in metadata, but neither UUID is stored in or used to allocate the logical

@@ -44,7 +44,17 @@ Each of these has at least one test that fails if the property is broken.
 | Player interest excludes dead people; living people retain the V1 acquisition/retention policy | `PersonInterestTest` |
 | Movement inside the hysteresis band cannot recreate a projection; teleport/dimension change/disconnect makes it irrelevant | `PersonInterestTest` |
 | Automatic interest uses a once-per-second cadence, explicit ownership wins, and one poll has a hard physical-change budget | `PersonInterestTest` |
-| Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest` |
+| Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest`, `BuildingsTest` |
+| A logical building exists, is owned and persists with no block in existence; its id is allocated, never derived | `BuildingsTest`, `SimulationDataCodecTest` |
+| A projection never exceeds its per-cycle cell budget, and a cycle that decides nothing is not a mutation | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| A cell is confirmed by observation, never by the intent to write it, so an interrupted projection resumes safely | `BuildingProjectionTest` |
+| A cell already holding its desired kind is confirmed and never rewritten; repeated cycles duplicate nothing | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| A block the projection did not place is preserved, recorded as a conflict, and pauses the building rather than being overwritten or retried | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| Re-requesting a conflicted projection resumes from the confirmed cells and does not discard progress | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| A cell in an unloaded chunk is skipped, confirms nothing, and is still unloaded afterwards | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
+| Buildings are state, not a system: a finished building costs one status check and is never polled | `BuildingProjectionTest` |
+| A building's progress survives save/reload, and a v8 file migrates to v9 with no building manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| The reported building-projection breakdown always covers every building | `BuildingSummaryTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -77,8 +87,8 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
 | A logical transaction commits at most once beyond the founding/person-death operations | Those two domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
-| Player modifications are never silently destroyed unless an explicit policy permits it | Nothing is ever built or removed. This becomes the central test of reconciliation. |
-| Large physical world work beyond bounded person projection is bounded, resumable and idempotent | Person V1 has a 16-change cap, creation-order cursor and epoch fence. No building/block projection workload exists to test the broader rule. |
+| Player modifications are never silently destroyed unless an explicit policy permits it | **Now partly enforced for buildings**: an unexpected block is preserved and recorded rather than overwritten, and no operation can remove a block at all, because a blueprint cell may only name a placeable kind. Still unenforced for any future physical domain. |
+| Large physical world work beyond bounded person projection is bounded, resumable and idempotent | **Now enforced for buildings**: an 8-cell per-cycle cap, a progress bitmask that is its own resume cursor, and observation-only confirmation. The *general* rule across every future physical domain is still unenforceable until a second such domain exists. |
 
 See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
@@ -223,6 +233,8 @@ What it pins:
   hysteresis, teleport/dimension/disconnect irrelevance, explicit ownership, unloaded-projection
   retry intent, the 20-tick cadence and the 16-change cap;
 - schema 8 writes person `life_state` and explicit `settlement_founded` / `person_died` fact types;
+- schema 9 writes a `buildings` list with a per-cell confirmed bitmask, an explicit status, and a
+  conflict only when the status is `conflicted`; a schema 8 document loads with an empty list;
   a dead person and death fact round-trip, while a real schema 7 document with neither field loads
   every person as alive and every undiscriminated fact as the founding type, manufacturing no death;
 
@@ -276,6 +288,47 @@ reviewable Gradle task rather than committed as an opaque binary fixture. Unit t
 stale-epoch, inactive-projection and save/reload cases; the GameTest earns its cost by proving that
 Minecraft's real death event reaches the adapter and the typed operation, which no pure JUnit test
 can establish.
+
+## In-game tests: the physical building projection
+
+`BuildingProjectionGameTest` is the same kind of thing for the block half, and exists for the same
+reason: the pure model can prove the reconciliation rule exactly, but only a real server can prove
+that a cell the model has not confirmed really is a block in a real chunk, and that a chunk which is
+not loaded really is left alone.
+
+Three tests, because the three claims are separate and none implies the others:
+
+- **Convergence.** A projection of a clean site ends with exactly the blueprint's seventeen cells,
+  each holding its desired block, and leaves a block just outside the blueprint untouched. It also
+  counts: with one cell already correct, the projection makes exactly sixteen placements, so no cell
+  was written twice and the correct one was not written at all.
+- **Divergence.** A block the projection did not place survives, is recorded as a conflict naming
+  that exact cell, and pauses the building — the cells after it are never built around it, further
+  cycles change nothing, and re-requesting resumes without discarding confirmed progress and
+  conflicts again on the same block rather than getting past it.
+- **Unloaded chunks.** A building anchored in an unloaded chunk places nothing, confirms nothing,
+  does not become complete, and — the assertion that matters — the chunk is *still* unloaded
+  afterwards, which is what distinguishes skipping from force-loading.
+
+Each test drives `BuildingProjector.projectCycle` directly rather than waiting for the poll. That is
+deliberate: in 26.2 a GameTest's deferred callbacks run outside the one place the framework catches
+exceptions, so a condition that must wait for many poll cycles can only be expressed by polling, and
+a poll bug would crash the server rather than fail the test. Driving the adapter synchronously keeps
+every assertion inside `run()`, where a failure is reported as a failed test, and makes the
+per-cycle work countable — which is what the budget claim needs anyway. The poll's own cadence is
+covered by a unit test on `BuildingProjector.isProjectionTick` and by the dev-server run below.
+
+**One thing about the test scene is not what it looks like.** The building structure is a one-cube
+scene, and the seventeen cells of the blueprint extend past it. That is not sloppiness: a GameTest
+position is a plain offset from the structure origin rather than a box that has to contain the work
+(the person-death test already places an entity at (1, 2, 3) of a one-cube scene), and a larger scene
+makes the framework force-load a wider block of chunks around every test instance. On 26.2 that is
+what drove the light engine into an out-of-memory during test *setup* on this machine, before any
+test body ran. Each test therefore states every one of its own cells rather than relying on whatever
+the framework left around the structure.
+
+All five required tests pass: `./gradlew :neoforge:runGameTestServer` reports
+`All 5 required tests passed :)` — one vanilla, the person-death boundary, and these three.
 
 ## Dev-server verification
 
@@ -404,6 +457,33 @@ adapter and command surface:
 - `save-all flush` followed by a clean stop wrote the dead state and fact. Restart logged schema v8,
   kept person 1 dead, again refused rematerialization, and invalidated only the remaining living
   projection generation. The logical person and its history were not resurrected or duplicated.
+
+A third dedicated-server pass on 2026-09-25 covered the building slice, and it is worth being
+precise about what it could and could not reach, because that shapes the result:
+
+- **The real v8 → v9 migration, with content.** The development world held 2 settlements, 31 people
+  and 3 historical facts at schema v8. The real server logged `Upgraded simulation data from schema
+  v8 to v9` and came back with all of them, plus `0 building(s)`: a schema that adds one collection
+  changed nothing else. The migration is therefore exercised against bytes the previous build wrote,
+  not a hand-written approximation.
+- **Buildings and their progress across a real save and restart.** A schema v9 `simulation.dat`
+  holding three buildings — one finished, one with eight of seventeen cells confirmed, one paused on
+  a recorded conflict — was loaded by the real server, which logged `3 building(s)` and
+  `building projections: 1 in_progress, 1 conflicted, 1 complete`. Every identity, owner, anchor and
+  confirmed bit came back exactly. A second start, after the poll had run for forty seconds, reported
+  the same three states and an advanced tick, with zero errors in either log.
+- **The unloaded-chunk rule, on a real server.** The in-progress building sat in a chunk the server
+  never loaded, and across both starts it neither progressed nor caused a load. That is the
+  no-force-loading property observed where it matters, with a real world and a real chunk loader.
+- **What this pass could not reach.** With nobody connected the server unloads the spawn chunks it
+  loaded at startup, so no in-place resume could be driven to completion here; and the command
+  surface could not be exercised, because this build's RCON rejects every login
+  (`net.minecraft.server.rcon.thread.RconClient` answers a type-2 packet from an unauthenticated
+  client with `sendAuthFailure` and closes) and the dev launcher does not forward stdin to the server
+  console. The convergence, budget, no-rewrite and conflict paths are therefore verified on the real
+  26.2 GameTest server instead, which runs the same mod against real chunks and real blocks, and the
+  logical halves of the lifecycle are verified by the core, codec and migration tests. That split is
+  a real limitation of this pass and is recorded rather than papered over.
 
 ## What these layers have already caught
 

@@ -49,6 +49,57 @@ public final class PersistedFields {
     /** Whether the current projection generation is active. */
     public static final String PERSON_PROJECTION_ACTIVE = "projection_active";
 
+    /** The logical-building list. Absent before schema 9, where it meant no buildings existed. */
+    public static final String BUILDINGS = "buildings";
+
+    /** Building id, nested inside each building record. */
+    public static final String BUILDING_ID = "id";
+
+    /** Which fixed blueprint the building projects, by its persisted name. */
+    public static final String BUILDING_TYPE = "type";
+
+    /** The settlement that owns the building. */
+    public static final String BUILDING_SETTLEMENT = "settlement";
+
+    /** The dimension the building's anchor is in. */
+    public static final String BUILDING_DIMENSION = "dimension";
+
+    /** Building anchor X coordinate. */
+    public static final String BUILDING_X = "x";
+
+    /** Building anchor Z coordinate. */
+    public static final String BUILDING_Z = "z";
+
+    /** World Y that the blueprint's local {@code y = 0} sits at. */
+    public static final String BUILDING_BASE_Y = "base_y";
+
+    /** One bit per blueprint cell, set once the model has observed that cell holding its kind. */
+    public static final String BUILDING_CLAIMED_MASK = "claimed_mask";
+
+    /** Where the projection stands: not started, projecting, conflicted or complete. */
+    public static final String BUILDING_STATUS = "status";
+
+    /**
+     * The single cell that paused a conflicted projection.
+     *
+     * <p>Absent whenever the projection is not conflicted. This is the whole of the divergence
+     * record in V0: a projection holds at most one conflict, and the cell's offsets plus what was
+     * found there are enough for an operator to see what happened and decide what to do.
+     */
+    public static final String BUILDING_CONFLICT = "conflict";
+
+    /** Blueprint offset X of the conflicting cell. */
+    public static final String BUILDING_CONFLICT_X = "x";
+
+    /** Blueprint offset Y of the conflicting cell. */
+    public static final String BUILDING_CONFLICT_Y = "y";
+
+    /** Blueprint offset Z of the conflicting cell. */
+    public static final String BUILDING_CONFLICT_Z = "z";
+
+    /** The kind found in the conflicting cell, in the core's own vocabulary. */
+    public static final String BUILDING_CONFLICT_KIND = "observed";
+
     /** Settlement id. */
     public static final String SETTLEMENT_ID = "id";
 

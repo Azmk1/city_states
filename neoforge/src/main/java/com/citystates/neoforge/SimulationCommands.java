@@ -4,6 +4,10 @@ import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
+import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonDied;
@@ -98,6 +102,7 @@ public final class SimulationCommands {
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectSettlement)))
                 .then(personCommands())
+                .then(buildingCommands())
                 .then(Commands.literal("found")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("x", IntegerArgumentType.integer())
@@ -132,6 +137,43 @@ public final class SimulationCommands {
         builder.suggest(OVERWORLD);
         builder.suggest("minecraft:the_nether");
         builder.suggest("minecraft:the_end");
+        return builder.buildFuture();
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> buildingCommands() {
+        return Commands.literal("building")
+                .then(Commands.literal("create")
+                        .then(Commands.argument("type", StringArgumentType.word())
+                                .suggests(SimulationCommands::suggestBuildingTypes)
+                                .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("y", IntegerArgumentType.integer())
+                                                        .then(Commands.argument("z",
+                                                                        IntegerArgumentType.integer())
+                                                                .executes(context -> createBuilding(context,
+                                                                        OVERWORLD))
+                                                                .then(Commands.argument("dimension",
+                                                                        StringArgumentType.greedyString())
+                                                                        .suggests(
+                                                                                SimulationCommands::suggestDimensions)
+                                                                        .executes(context -> createBuilding(
+                                                                                context,
+                                                                                StringArgumentType
+                                                                                        .getString(context,
+                                                                                                "dimension"))))))))))
+                .then(Commands.literal("info")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::inspectBuilding)))
+                .then(Commands.literal("project")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::projectBuilding)));
+    }
+
+    private static CompletableFuture<Suggestions> suggestBuildingTypes(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        for (BuildingType type : BuildingType.values()) {
+            builder.suggest(type.persistedId());
+        }
         return builder.buildFuture();
     }
 
@@ -296,6 +338,74 @@ public final class SimulationCommands {
         }
     }
 
+    private static int createBuilding(CommandContext<CommandSourceStack> context, String dimensionId) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        BuildingType type;
+        try {
+            type = BuildingType.byPersistedId(StringArgumentType.getString(context, "type"));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        int x = IntegerArgumentType.getInteger(context, "x");
+        int y = IntegerArgumentType.getInteger(context, "y");
+        int z = IntegerArgumentType.getInteger(context, "z");
+        try {
+            WorldPosition anchor = WorldPosition.of(WorldDimension.of(dimensionId), x, z);
+            Building building = simulation.createBuilding(type, settlementId, anchor, y);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Created building " + building.id().value() + " (" + building.type() + ") in settlement "
+                            + settlementId.value() + ", anchored at " + building.anchor() + " base y "
+                            + building.baseY() + ".",
+                    "It exists logically with no blocks placed. Request its physical projection with "
+                            + "`/citystates building project " + building.id().value() + "`."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int inspectBuilding(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        BuildingId id = BuildingId.of(LongArgumentType.getLong(context, "id"));
+        List<String> lines = buildingInfoLines(simulation, id);
+        if (lines == null) {
+            source.sendFailure(Component.literal("No building with id " + id.value() + "."));
+            return 0;
+        }
+        return reply(source, lines);
+    }
+
+    private static int projectBuilding(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        BuildingId id = BuildingId.of(LongArgumentType.getLong(context, "id"));
+        try {
+            Building building = simulation.requestBuildingProjection(id);
+            // Requesting is itself a state change -- a projection in an unloaded chunk can sit
+            // here for a long while before the poll saves anything -- so the request is saved with
+            // the reply that reports it, exactly as creating the building is.
+            activeSave(source);
+            return reply(source, projectionStatusLines(building));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // Formatting: pure, server-free, and the part worth testing
     // ------------------------------------------------------------------------------------------
@@ -313,6 +423,8 @@ public final class SimulationCommands {
                 : String.join(", ", simulation.subsystemIds())));
         lines.add("  settlements: " + simulation.settlements().size());
         lines.add("  people: " + simulation.persons().size());
+        lines.add("  buildings: " + simulation.buildings().size() + " ("
+                + BuildingSummary.projections(simulation.buildings().all()) + ")");
         lines.add("  historical facts: " + simulation.history().size());
         // The seed is here so an operator reproducing a surprising world can read it off the status
         // line and reproduce it. Read-only: there is no command that changes it.
@@ -387,6 +499,53 @@ public final class SimulationCommands {
                 "  life: " + (person.alive() ? "alive" : "dead"),
                 "  projection epoch: " + person.projectionEpoch(),
                 "  projection: " + (person.projectionActive() ? "active" : "none"))).orElse(null);
+    }
+
+    /**
+     * The lines {@code /citystates building info <id>} prints, or {@code null} for an unknown id.
+     *
+     * <p>The projection line is the one an operator actually needs: how far the physical work has
+     * got, and whether it is stopped. When it is stopped, the conflict line names the cell and what
+     * was found there, which is the difference between "the projection is not finishing" and
+     * "somebody's block is in the way".
+     */
+    static List<String> buildingInfoLines(WorldSimulation simulation, BuildingId id) {
+        return simulation.buildings().find(id).map(building -> {
+            List<String> lines = new ArrayList<>();
+            lines.add("Building " + building.id().value());
+            lines.add("  type: " + building.type());
+            lines.add("  settlement: " + building.settlementId().value());
+            lines.add("  anchor: " + building.anchor() + ", base y " + building.baseY());
+            lines.add("  blueprint: " + building.cellCount() + " cell(s)");
+            lines.add("  projection: " + building.projection().status().persistedId() + " ("
+                    + building.projection().confirmedCount() + " of " + building.cellCount()
+                    + " cell(s) confirmed)");
+            lines.add("  conflict: " + building.projection().conflict()
+                    .map(BuildingProjection.Conflict::toString)
+                    .orElse("none"));
+            return List.copyOf(lines);
+        }).orElse(null);
+    }
+
+    /**
+     * The lines {@code /citystates building project <id>} prints.
+     *
+     * <p>States the two bounds an operator would otherwise have to take on trust: the per-cycle cell
+     * budget, and that no chunk is ever force-loaded. Both are the reason requesting a projection
+     * cannot spike the server or drag in unloaded terrain.
+     */
+    static List<String> projectionStatusLines(Building building) {
+        return List.of(
+                "Building " + building.id().value() + " projection: "
+                        + building.projection().status().persistedId() + " ("
+                        + building.projection().confirmedCount() + " of " + building.cellCount()
+                        + " cell(s) confirmed).",
+                "Physical work is bounded to " + BuildingProjection.MAX_CELLS_PER_CYCLE
+                        + " cell(s) per cycle and never force-loads a chunk; a cell that is already"
+                        + " correct is not rewritten.",
+                "A projection stops at a cell that already holds something unexpected, preserving it."
+                        + " Clear that block and run this command again to resume from the cells"
+                        + " already confirmed.");
     }
 
     /**

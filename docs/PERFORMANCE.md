@@ -155,6 +155,33 @@ The obvious fix, if it is ever needed, is a bulk operation that builds the two s
 same shape as the existing daily pass — rather than a per-create optimisation. That is a decision
 for whoever first needs it.
 
+## Measured: the building projection poll
+
+Once every twenty ticks the adapter walks the world's buildings in creation order and, for each one
+that is currently projecting, hands the model at most eight unconfirmed cells to examine. A
+throwaway JUnit method measured the core's two halves over 10,000 buildings and 200 cycles on
+2026-09-25 in the recorded environment: the busy pass, where every building had work left, and the
+idle pass, where every building was finished.
+
+| Pass over 10,000 buildings | Total for 200 cycles | Per once-per-second poll |
+| --- | --- | --- |
+| Every building in progress | 34.0 ms | 0.170 ms |
+| Every building complete | 24.9 ms | 0.124 ms |
+
+A completed building costs **0.012 µs**, which is the cost of looking at one record in a list and
+finding it is not projecting. That is the whole point of the design: the poll's cost is proportional
+to the buildings that still have work, not to the buildings that exist, so a world of finished
+settlements costs what an empty one costs.
+
+**No real bottleneck was found, and nothing was changed for it.** Two things are worth recording
+about what this measurement does *not* cover. It is the core only: the adapter additionally does a
+`Level.isLoaded` check and, for cells it decides to place, a `setBlock` per cell, and the numbers
+above are a lower bound on the real poll. And the per-building work is bounded by construction — a
+world with a million buildings would cost about 12 ms per poll at the measured 0.012 µs each, which
+is the point at which "walk a list once a second" would deserve a second look, and not before. No
+spatial index, worker pool or alternative data structure was added, because nothing measured
+called for one.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -173,6 +200,10 @@ Not a benchmark — a list of properties the code has by construction, each with
   state to serialise, snapshot or restore on load.
 - **Writes are on the game's schedule**, not per tick: the simulation marks data dirty and the game
   decides when to flush.
+- **Buildings are never ticked, and a finished building is never projected.** A building's progress
+  is its own resume cursor, so confirming a cell removes it from every future cycle. The cost of
+  finishing a building is proportional to the work left, not to the structure's size
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-the-building-projection-poll)).
 
 ## Deferred: candidate techniques, not policy
 

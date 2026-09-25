@@ -1,5 +1,7 @@
 package com.citystates.simulation.data;
 
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.settlement.Settlement;
@@ -34,10 +36,11 @@ import java.util.Set;
  * @param seed the world's random seed
  * @param settlements every settlement in the world
  * @param people every logical person in the world
+ * @param buildings every logical building in the world, with any projection progress
  * @param history every recorded historical fact, oldest first
  */
 public record SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
-        List<Person> people, List<HistoricalFact> history) {
+        List<Person> people, List<Building> buildings, List<HistoricalFact> history) {
 
     /**
      * The seed given to a world that has never had one: a brand new world, and every world
@@ -67,9 +70,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>6</b> — adds the world seed.
      *   <li><b>7</b> — adds logical people and their projection-fencing state.
      *   <li><b>8</b> — adds logical person life state and typed death history.
+     *   <li><b>9</b> — adds logical buildings and their per-cell projection progress.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 8;
+    public static final int CURRENT_VERSION = 9;
 
     public SimulationData {
         if (tick < 0L) {
@@ -77,39 +81,60 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         }
         Objects.requireNonNull(settlements, "settlements");
         Objects.requireNonNull(people, "people");
+        Objects.requireNonNull(buildings, "buildings");
         Objects.requireNonNull(history, "history");
         // Defensive copies: reject null elements and make the data immune to later mutation of the
         // caller's lists, which matters because save data is handed to the game's own writer.
         settlements = List.copyOf(settlements);
         people = List.copyOf(people);
+        buildings = List.copyOf(buildings);
         history = List.copyOf(history);
 
         Set<SettlementId> settlementIds = new HashSet<>();
         for (Settlement settlement : settlements) {
             settlementIds.add(settlement.id());
         }
+        Set<BuildingId> buildingIds = new HashSet<>();
         for (Person person : people) {
             if (!settlementIds.contains(person.settlementId())) {
                 throw new IllegalArgumentException("person " + person.id().value()
                         + " references missing settlement " + person.settlementId().value());
             }
         }
+        for (Building building : buildings) {
+            if (!settlementIds.contains(building.settlementId())) {
+                throw new IllegalArgumentException("building " + building.id().value()
+                        + " references missing settlement " + building.settlementId().value());
+            }
+            // Duplicate identity would silently shadow in any index built on load, so it is
+            // rejected here as well as in Buildings.restore: this is the shape handed to the game's
+            // writer, and it is the last point at which a corrupt list can be caught.
+            if (!buildingIds.add(building.id())) {
+                throw new IllegalArgumentException("duplicate building id: " + building.id().value());
+            }
+        }
+    }
+
+    /** Compatibility constructor for pre-building data; it creates no buildings. */
+    public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
+            List<Person> people, List<HistoricalFact> history) {
+        this(dataVersion, tick, seed, settlements, people, List.of(), history);
     }
 
     /** Compatibility constructor for pre-person simulation fixtures; it creates no people. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, List.of(), history);
+        this(dataVersion, tick, seed, settlements, List.of(), List.of(), history);
     }
 
     /** Data for a world that has never been simulated. */
     public static SimulationData fresh() {
-        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of());
+        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of(), List.of());
     }
 
     /** The same data at a different tick, preserving the schema version, seed and everything else. */
     public SimulationData withTick(long newTick) {
-        return new SimulationData(dataVersion, newTick, seed, settlements, people, history);
+        return new SimulationData(dataVersion, newTick, seed, settlements, people, buildings, history);
     }
 
     /** Whether this data is already written in the schema this build produces. */

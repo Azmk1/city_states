@@ -1,5 +1,10 @@
 package com.citystates.simulation;
 
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
@@ -63,6 +68,14 @@ public final class WorldSimulation {
     /** The world's people. Owned by the context and never advanced merely because they exist. */
     public Persons persons() {
         return context.persons();
+    }
+
+    /**
+     * The world's buildings. Owned by the context and never advanced merely because they exist: a
+     * building is a fact, and its projection advances only when the glue asks for work.
+     */
+    public Buildings buildings() {
+        return context.buildings();
     }
 
     /** The world's history. Owned by the context; this is a convenience accessor for the glue. */
@@ -143,6 +156,59 @@ public final class WorldSimulation {
         }
         context.history().record(new PersonDied(context.time(), dead.orElseThrow()));
         return true;
+    }
+
+    /**
+     * Declares one logical building owned by an existing settlement.
+     *
+     * <p>This is the whole of "a building exists": no block is placed, nothing is loaded, and the
+     * building is immediately persistent. Its physical projection is a separate, explicitly
+     * requested step, which is what makes the logical and physical lives separable.
+     *
+     * @throws IllegalArgumentException if the settlement does not exist, so a building can never
+     *     refer to an owner the world does not have
+     */
+    public Building createBuilding(BuildingType type, SettlementId settlementId, WorldPosition anchor,
+            int baseY) {
+        Objects.requireNonNull(type, "type");
+        if (!context.settlements().find(settlementId).isPresent()) {
+            throw new IllegalArgumentException("no settlement with id " + settlementId.value());
+        }
+        return context.buildings().create(type, settlementId, anchor, baseY);
+    }
+
+    /**
+     * Asks for a building's physical projection, or resumes one paused on a recorded conflict.
+     *
+     * <p>Idempotent: a second request while projecting, or after completing, changes nothing.
+     */
+    public Building requestBuildingProjection(BuildingId id) {
+        return context.buildings().requestProjection(id);
+    }
+
+    /**
+     * The next bounded batch of cells this building's projection should look at.
+     *
+     * <p>The budget is the caller's bound on one cycle's work, and the model hands back at most that
+     * many cells. Confirmed cells are never returned again, so the cost of finishing a building is
+     * proportional to the work left rather than to the size of the structure.
+     */
+    public List<Buildings.PendingCell> buildingWork(BuildingId id, int budget) {
+        return context.buildings().pendingWork(id, budget);
+    }
+
+    /**
+     * Applies one cycle of block observations for a building's projection.
+     *
+     * <p>The glue observes; the model decides. A cell already holding its desired kind is confirmed
+     * and not written, a cell holding empty space produces a placement for the caller to perform, a
+     * cell in an unloaded chunk is skipped, and anything else is preserved and recorded as the
+     * conflict that pauses this building. Confirmations are derived from what the world is observed
+     * to hold, never from the fact that a write was requested, so an interruption between the two
+     * cannot leave a building claiming a block it never placed.
+     */
+    public Buildings.ProjectionStep applyBuildingWork(BuildingId id, List<CellObservation> observations) {
+        return context.buildings().applyWork(id, observations);
     }
 
     /**

@@ -2,6 +2,7 @@ package com.citystates.neoforge;
 
 import com.citystates.neoforge.persistence.SavedSimulationState;
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldSimulation;
@@ -49,6 +50,7 @@ public final class ServerSimulation {
     private final SavedSimulationState savedState;
     private final PersonProjector personProjector;
     private final PersonInterest personInterest;
+    private final BuildingProjector buildingProjector;
     private final boolean persistent;
 
     private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState, boolean persistent) {
@@ -57,6 +59,7 @@ public final class ServerSimulation {
         this.persistent = persistent;
         this.personProjector = new PersonProjector();
         this.personInterest = new PersonInterest(personProjector);
+        this.buildingProjector = new BuildingProjector();
     }
 
     @SubscribeEvent
@@ -68,6 +71,7 @@ public final class ServerSimulation {
         SimulationData restored = SimulationData.fresh();
         Settlements settlements = Settlements.empty();
         Persons persons = Persons.empty();
+        Buildings buildings = Buildings.empty();
         WorldHistory history = WorldHistory.empty();
         boolean persistent = true;
         try {
@@ -75,6 +79,7 @@ public final class ServerSimulation {
             restored = SimulationDataMigrations.migrate(onDisk);
             settlements = Settlements.restore(restored.settlements());
             persons = Persons.restore(restored.people());
+            buildings = Buildings.restore(restored.buildings());
             history = WorldHistory.restore(restored.history());
             if (onDisk.dataVersion() != restored.dataVersion()) {
                 CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
@@ -92,6 +97,7 @@ public final class ServerSimulation {
             restored = SimulationData.fresh();
             settlements = Settlements.empty();
             persons = Persons.empty();
+            buildings = Buildings.empty();
             history = WorldHistory.empty();
             CityStatesMod.LOGGER.error("Could not read persisted simulation data: {}", e.getMessage());
             CityStatesMod.LOGGER.error(
@@ -104,7 +110,8 @@ public final class ServerSimulation {
         // which is what lets a restarted world continue its random sequence rather than restart it.
         SimulationRandom random = new SimulationRandom(restored.seed());
         SimulationContext context = new SimulationContext(
-                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random, persons);
+                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random,
+                persons, buildings);
 
         // The world's autonomous systems, registered here and nowhere else. Both run on a coarse
         // cadence: population once per simulated day, subsistence drift once every ten days. No
@@ -126,10 +133,15 @@ public final class ServerSimulation {
         }
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
-                        + "{} person(s), {} historical fact(s), {} subsystem(s), seed={}, persistent={}, "
-                        + "invalidated projection(s)={})",
-                simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(), history.size(),
-                simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections);
+                        + "{} person(s), {} building(s), {} historical fact(s), {} subsystem(s), seed={}, "
+                        + "persistent={}, invalidated projection(s)={}, building projections: {})",
+                simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(),
+                buildings.size(), history.size(),
+                simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections,
+                // A half-built projection is resumed by the poll from exactly this state, so the
+                // line is how an operator sees that a restart picked up where it left off rather
+                // than starting the building again.
+                BuildingSummary.projections(buildings.all()));
     }
 
     @SubscribeEvent
@@ -141,6 +153,7 @@ public final class ServerSimulation {
 
         active.simulation.tick();
         active.personInterest.tick(active, event.getServer());
+        active.buildingProjector.tick(active, event.getServer());
 
         if (active.persistent && active.simulation.tickCount() % SAVE_INTERVAL_TICKS == 0L) {
             active.save();
@@ -178,6 +191,7 @@ public final class ServerSimulation {
                 simulation.randomSeed(),
                 simulation.settlements().all(),
                 simulation.persons().all(),
+                simulation.buildings().all(),
                 simulation.history().all()));
     }
 
@@ -204,6 +218,11 @@ public final class ServerSimulation {
     /** The feature-specific physical person projection adapter for this server. */
     PersonProjector personProjector() {
         return personProjector;
+    }
+
+    /** The feature-specific physical building projection adapter for this server. */
+    BuildingProjector buildingProjector() {
+        return buildingProjector;
     }
 
     /**
