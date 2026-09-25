@@ -19,6 +19,13 @@ import java.util.Optional;
  * explicitly and is never rebuilt from a hash map's value order, so a world's buildings are always
  * enumerated — and therefore always written to disk, and always polled — in creation order.
  *
+ * <p><b>The order of the two halves.</b> Construction is logical and comes first: it advances on
+ * simulated time and finishes whether or not anybody is looking at the chunk the building is in. A
+ * projection is physical and comes second, and it may do nothing at all until construction is
+ * complete. That is enforced here rather than trusted — {@link #pendingWork} and
+ * {@link #applyWork} both refuse a building that is still being built — so a projection cannot be
+ * hurried by asking more often, and the world can never get ahead of the model.
+ *
  * <p><b>The reconciliation rule, in full.</b> For one unconfirmed cell, given what the world was
  * found to hold:
  *
@@ -84,15 +91,17 @@ public final class Buildings {
     /**
      * Declares one logical building, allocating its id.
      *
-     * <p>No block is placed and no projection is started: the building exists, and that is a
-     * complete, persistable fact on its own. A projection is requested separately.
+     * <p>No block is placed and no projection is started: the building exists, starts constructing,
+     * and that is a complete, persistable fact on its own. Its construction needs
+     * {@link Construction#DEFAULT_REQUIRED_WORK} units of work and no observation of anything, and
+     * its physical projection is requested separately.
      */
     public Building create(BuildingType type, SettlementId settlementId, WorldPosition anchor, int baseY) {
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(settlementId, "settlementId");
         Objects.requireNonNull(anchor, "anchor");
         Building building = new Building(BuildingId.of(nextId), type, settlementId, anchor, baseY,
-                BuildingProjection.notStarted());
+                Construction.starting(), BuildingProjection.notStarted());
 
         Map<BuildingId, Building> updatedById = new LinkedHashMap<>(byId);
         updatedById.put(building.id(), building);
@@ -138,10 +147,59 @@ public final class Buildings {
      *
      * <p>Asking twice changes nothing the second time, and asking again after a conflict resumes
      * from the cells already confirmed instead of starting over.
+     *
+     * <p>The request is a standing intent, not a start signal: asking for a building that is still
+     * constructing is accepted, and the projection simply has no work to do until the construction
+     * is complete. That is what lets a projection be requested from a command or a script at the
+     * moment a building is declared, and still begin by itself once the building is finished.
      */
     public Building requestProjection(BuildingId id) {
         Building building = require(id);
         return replace(building.withProjection(building.projection().requested()));
+    }
+
+    /**
+     * Advances every unfinished building by one pass of work.
+     *
+     * <p>The whole of the construction rule, and the reason it can be proven without a game: nothing
+     * here reads the world, asks whether a chunk is loaded, or looks at a block. A building that
+     * has finished is left alone, so a world whose city is all built costs one linear scan of
+     * already-allocated objects and no allocation of its own — and the same list instance it
+     * returned last time, so a snapshot handed out earlier is still exactly what was saved.
+     *
+     * <p>One pass over both collections rather than a per-building update, because the alternative
+     * is quadratic in the number of buildings and this is the one place a world's whole building
+     * list is walked.
+     *
+     * @param workPerPass how much work this pass did for each unfinished building; must be positive
+     * @return how many buildings were advanced
+     */
+    public int advanceConstruction(long workPerPass) {
+        if (workPerPass < 1L) {
+            throw new IllegalArgumentException("a construction pass must do work, but did " + workPerPass);
+        }
+        List<Building> updated = new ArrayList<>(ordered.size());
+        Map<BuildingId, Building> updatedById = new LinkedHashMap<>(byId);
+        int advanced = 0;
+        for (Building building : ordered) {
+            if (building.construction().isComplete()) {
+                updated.add(building);
+                continue;
+            }
+            Construction moved = building.construction().advanced(workPerPass);
+            Building next = building.withConstruction(moved);
+            updated.add(next);
+            updatedById.put(next.id(), next);
+            advanced++;
+        }
+        if (advanced == 0) {
+            // Nothing to do: leave both collections exactly as they were, so a pass over a finished
+            // city is not merely harmless but invisible.
+            return 0;
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updated);
+        return advanced;
     }
 
     /**
@@ -150,7 +208,8 @@ public final class Buildings {
      * <p>This is the whole of the per-cycle cost: confirmed cells are skipped without being
      * examined, so a projection resumes where it stopped and never rescans a finished structure.
      * A building that is not currently projecting returns nothing, so a paused or completed
-     * building costs a status check and nothing else.
+     * building costs a status check and nothing else — and so does a building whose construction is
+     * not finished yet, which is the case that lets a city be built with nobody anywhere near it.
      *
      * @param budget the most cells this cycle may look at; must be positive
      */
@@ -159,7 +218,7 @@ public final class Buildings {
             throw new IllegalArgumentException("budget must be at least 1 but was " + budget);
         }
         Building building = require(id);
-        if (!building.projection().isProjecting()) {
+        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
             return List.of();
         }
         List<BlueprintCell> cells = BuildingBlueprint.cells(building.type());
@@ -185,11 +244,16 @@ public final class Buildings {
      * and confirming them is not this method's: a cell is confirmed only once a later cycle
      * observes it holding what it wanted, so an interruption between the write and the confirmation
      * resumes safely instead of leaving a building that claims a block it never placed.
+     *
+     * <p>A building that is still constructing is refused the same way a paused one is, and for the
+     * same reason: it is a no-op that returns the building untouched. Observations reaching here for
+     * such a building are a caller's mistake, but the correction is to do nothing rather than to
+     * build something early.
      */
     public ProjectionStep applyWork(BuildingId id, List<CellObservation> observations) {
         Objects.requireNonNull(observations, "observations");
         Building building = require(id);
-        if (!building.projection().isProjecting()) {
+        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
             return new ProjectionStep(building, List.of());
         }
 

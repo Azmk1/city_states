@@ -71,9 +71,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>7</b> — adds logical people and their projection-fencing state.
      *   <li><b>8</b> — adds logical person life state and typed death history.
      *   <li><b>9</b> — adds logical buildings and their per-cell projection progress.
+     *   <li><b>10</b> — adds logical construction progress to each building.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 9;
+    public static final int CURRENT_VERSION = 10;
 
     public SimulationData {
         if (tick < 0L) {

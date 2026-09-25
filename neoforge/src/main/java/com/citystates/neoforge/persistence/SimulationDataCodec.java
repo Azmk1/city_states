@@ -5,6 +5,7 @@ import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.building.BlockKind;
 import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
@@ -42,8 +43,8 @@ import java.util.Optional;
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
  *       location and no history, schema 3 files have no population, schema 4 files have no
- *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, and
- *       schema 8 files have no buildings; all
+ *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
+ *       files have no buildings, and schema 9 files have no construction progress on a building; all
  *       of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
@@ -154,6 +155,33 @@ final class SimulationDataCodec {
             BlockKind::byPersistedId, BlockKind::persistedId);
 
     /**
+     * How much construction a building has had, always written and tolerated as absent.
+     *
+     * <p>Absent means "the build that wrote this file had no construction model", which has one
+     * sensible reading: the building is finished. Under schema 9 a declared building was already the
+     * finished thing — its projection could be requested the moment it existed — so a world whose
+     * projection progress is complete must load as a building that has finished constructing, or
+     * the core's own rule that a projection cannot outrun its construction would refuse the file.
+     * It is a stated modelling decision rather than a fact recovered from the file; see
+     * {@code docs/adr/0012-logical-construction.md}.
+     */
+    private static final MapCodec<Long> CONSTRUCTION_WORK_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.BUILDING_CONSTRUCTION_WORK)
+            .xmap(optionalWork -> optionalWork.orElse(Construction.DEFAULT_REQUIRED_WORK), Optional::of);
+
+    /**
+     * How much construction a building needs, always written and tolerated as absent.
+     *
+     * <p>Absent takes the same requirement a new building is declared with, which is the only
+     * reading available: schema 9 recorded no requirement, and a requirement dug out of a file
+     * would be an invented fact.
+     */
+    private static final MapCodec<Long> CONSTRUCTION_REQUIRED_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.BUILDING_CONSTRUCTION_REQUIRED)
+            .xmap(optionalRequired -> optionalRequired.orElse(Construction.DEFAULT_REQUIRED_WORK),
+                    Optional::of);
+
+    /**
      * The one cell that paused a conflicted projection.
      *
      * <p>Written only when there is a conflict. This is genuinely absent-or-present data rather than
@@ -178,12 +206,17 @@ final class SimulationDataCodec {
                     .optionalFieldOf(PersistedFields.BUILDING_CONFLICT);
 
     /**
-     * A logical building: identity, ownership, anchor, base height, and projection progress.
+     * A logical building: identity, ownership, anchor, base height, construction progress and
+     * projection progress.
      *
      * <p>Note what is <b>not</b> here: no blueprint, no block, no chunk. The shape of a building is
-     * code that ships with the mod, and the document records only which cells have been confirmed.
-     * That is what makes a building loadable with no world present at all, and it is why the two
-     * halves of a building can be reasoned about separately.
+     * code that ships with the mod, and the document records only how far the two kinds of progress
+     * have got. That is what makes a building loadable with no world present at all, and it is why
+     * the two halves of a building can be reasoned about separately.
+     *
+     * <p>The construction counters are two independent longs rather than a stored status, because
+     * "complete" is arithmetic: work equal to required. Storing it would add a third field that
+     * could disagree with the two it summarises, and the core rejects such a record anyway.
      */
     private static final Codec<Building> BUILDING_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.BUILDING_ID)
@@ -199,14 +232,18 @@ final class SimulationDataCodec {
                             .forGetter(building -> building.anchor().z()),
                     Codec.INT.fieldOf(PersistedFields.BUILDING_BASE_Y)
                             .forGetter(Building::baseY),
+                    CONSTRUCTION_WORK_CODEC.forGetter(building -> building.construction().work()),
+                    CONSTRUCTION_REQUIRED_CODEC.forGetter(building -> building.construction().required()),
                     Codec.LONG.fieldOf(PersistedFields.BUILDING_CLAIMED_MASK)
                             .forGetter(building -> building.projection().claimedMask()),
                     PROJECTION_STATUS_CODEC.fieldOf(PersistedFields.BUILDING_STATUS)
                             .forGetter(building -> building.projection().status()),
                     OPTIONAL_CONFLICT_CODEC.forGetter(building -> building.projection().conflict()))
-            .apply(instance, (id, type, settlement, dimension, x, z, baseY, claimedMask, status, conflict)
+            .apply(instance, (id, type, settlement, dimension, x, z, baseY, constructionWork,
+                    constructionRequired, claimedMask, status, conflict)
                     -> new Building(BuildingId.of(id), type, SettlementId.of(settlement),
                             new WorldPosition(dimension, x, z), baseY,
+                            new Construction(constructionWork, constructionRequired),
                             new BuildingProjection(claimedMask, status, conflict))));
 
     /** A single settlement, flat and self-describing. */

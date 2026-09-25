@@ -182,6 +182,80 @@ is the point at which "walk a list once a second" would deserve a second look, a
 spatial index, worker pool or alternative data structure was added, because nothing measured
 called for one.
 
+**Corrected by a later measurement — the lookup half, not the apply half.** The table above measures
+a poll in which every building is *finished*, so it never paid the cost of writing a cell. See
+[the projection apply cost](#measured-the-projection-apply-cost-is-linear-in-the-world-not-the-building)
+below: a poll in which every building still has eight cells to write is three orders of magnitude
+more expensive, and it is that number, not the 0.012 µs, that describes the expensive shape. The
+2026-09-25 figures above are left exactly as recorded.
+
+## Measured: the construction pass
+
+The hourly construction pass over a world of `n` buildings, measured 2026-09-25 in the recorded
+environment by a throwaway JUnit method against the core, best of five runs, each world built in one
+bulk `Buildings.restore` the way a server load builds it. An *unfinished* pass is the cost of the
+first pass over a city that is still being built; an *idle* pass is the cost of every pass after
+that, when there is nothing left to advance.
+
+| Buildings | Unfinished pass | µs per building | Idle pass (all finished) | µs per building |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.170 ms | 0.170 | 0.076 ms | 0.076 |
+| 10,000 | 2.704 ms | 0.270 | 0.824 ms | 0.082 |
+| 100,000 | 27.597 ms | 0.276 | 9.404 ms | 0.094 |
+
+Linear, and the idle pass is about a third of the unfinished one because a finished building is not
+replaced at all — the pass returns without rebuilding either collection. That is the same
+`changed == 0` property the daily population pass has, asserted there as object identity and
+here as the absence of a replacement.
+
+**The number that matters is the per-tick one.** One pass per 1,000 ticks, measured by ticking a
+world with a city in it for a whole in-game hour:
+
+| Buildings | One in-game hour of ticks | ms per Minecraft tick |
+| ---: | ---: | ---: |
+| 1,000 | 0.44 ms | 0.00044 |
+| 10,000 | 5.79 ms | 0.0058 |
+| 100,000 | 23.99 ms | 0.024 |
+
+A world with a hundred thousand buildings under construction costs 24 µs per Minecraft tick. There
+is no bottleneck here at any scale the project can reach, and nothing was changed to make it faster.
+
+## Measured: the projection apply cost is linear in the world, not the building
+
+A later measurement, 2026-09-25, same environment, same throwaway-harness rule. It looked for the
+cost of physical catch-up, and found the one real bottleneck in the building projection — which
+**predates the construction slice and was not introduced by it.**
+
+The work is identical in all three rows below: one building, seventeen cells, six projection
+cycles from an empty site to a finished one. Only the number of *other* buildings in the world
+changes.
+
+| Buildings in the world | Total for one building's catch-up | Per `applyWork` call |
+| ---: | ---: | ---: |
+| 1,000 | 1.45 ms | 0.24 ms |
+| 10,000 | 14.58 ms | 2.43 ms |
+| 100,000 | 127.69 ms | 21.28 ms |
+
+Ten times the buildings is ten times the cost of a cycle for one of them, because
+`Buildings.applyWork` rebuilds the collection's index (`byId` and the creation-ordered list) on
+every call. A projection cycle for one building is therefore charged for every building in the
+world. Expressed as the adapter's poll — every building projecting, eight cells each, once per
+second — this is 188 ms for 1,000 buildings and **15.2 seconds for 10,000**, against 0.8 ms and
+2.3 ms for the same poll when every building is finished and nothing is written.
+
+That is a real bottleneck, found by measurement rather than by inspection, and it is **deliberately
+not fixed here.** The fix is a batched apply that rebuilds both collections once per cycle, which
+is a change to the projection slice's contract rather than to the construction slice's, and the
+scale that makes it bite — ten thousand buildings all projecting in the same second — is a shape
+this project has not reached and has no feature that would reach it. It is recorded so the next
+person to add a city generator knows the number. What the construction gating does do is reduce
+exposure to it: a building does not project at all until it is finished, so a city still being
+built is not in the poll's expensive path.
+
+The lesson generalises past buildings and is already written down in
+[the maturity rule](#the-maturity-rule): a measurement of the *look* is not a measurement of the
+*work*, and the earlier poll figure was confident and wrong about the shape it covered.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -204,6 +278,11 @@ Not a benchmark — a list of properties the code has by construction, each with
   is its own resume cursor, so confirming a cell removes it from every future cycle. The cost of
   finishing a building is proportional to the work left, not to the structure's size
   ([PERFORMANCE.md](PERFORMANCE.md#measured-the-building-projection-poll)).
+- **Construction is not a per-tick cost, and it reads nothing.** One pass per in-game hour, 0.02 ms
+  per Minecraft tick with 100,000 buildings under construction, and a finished city costs a scan
+  and no allocation. It is a function of simulated time alone, so a building in an unloaded chunk
+  progresses exactly as fast as one under a player's feet
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-the-construction-pass)).
 
 ## Deferred: candidate techniques, not policy
 

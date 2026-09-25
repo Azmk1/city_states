@@ -38,7 +38,9 @@ import java.util.Objects;
  * from the clock would reintroduce the wall-clock dependence the seed exists to prevent.
  * The same applies to buildings: a world with no {@code buildings} list predates logical
  * buildings and takes an empty list, so no building and no projection progress is ever
- * manufactured for a world that never had one.
+ * manufactured for a world that never had one. A building in a schema 9 world has no
+ * construction progress recorded and takes it as finished, which is the only reading that
+ * keeps such a world loadable — see {@code docs/adr/0012-logical-construction.md}.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -73,7 +75,8 @@ public final class SimulationDataMigrations {
             5, data -> stampAs(6, data),
             6, data -> stampAs(7, data),
             7, data -> stampAs(8, data),
-            8, data -> stampAs(9, data));
+            8, data -> stampAs(9, data),
+            9, data -> stampAs(10, data));
 
     private SimulationDataMigrations() {
     }

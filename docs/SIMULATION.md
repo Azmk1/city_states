@@ -51,7 +51,8 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Two exist. Both are deterministic functions of state, seed and tick.
+Three exist. Each is a deterministic function of state, seed and tick, and each declares its own
+cadence.
 
 ### `population` — every in-game day
 
@@ -78,6 +79,18 @@ not an event worth remembering.
 
 Its interval is a whole number of days, so drift lands on day boundaries and both subsystems agree
 on when a day is. [ADR-0010](adr/0010-deterministic-randomness.md).
+
+### `building-construction` — every in-game hour
+
+Every unfinished building gains one unit of construction work. It is the only thing that moves
+construction, and it reads nothing at all: no `WorldView`, no block, no clock, no draw. A building
+declared now is finished in three in-game hours, in a chunk that nobody has ever been near.
+
+The requirement is a fixed three units for every building, which is a placeholder with just enough
+structure to be worth having, exactly like the capacity drift above. It records **no history fact**
+— a building finishing is state, not an event worth remembering — and it moves **no projection
+state**: the model may be finished long before any block is placed. [Construction](#construction)
+below and [ADR-0012](adr/0012-logical-construction.md).
 
 ## Settlement
 
@@ -141,15 +154,18 @@ can carry that claim is:
 ```java
 record Building(
     BuildingId id, BuildingType type, SettlementId settlementId,
-    WorldPosition anchor, int baseY, BuildingProjection projection)
+    WorldPosition anchor, int baseY, Construction construction, BuildingProjection projection)
 ```
 
 - `BuildingId` is a deterministic `max(existing) + 1`, so a building's identity never comes from a
   block, a chunk or anything about the world it stands in.
 - A building belongs to an existing settlement. Its anchor is a `WorldPosition` (a dimension and an
   x/z) plus a separate explicit `baseY`, because `WorldPosition` deliberately has no height.
-- `createBuilding` places nothing and asks for nothing. The building exists, is owned, and is
-  persistent from that moment. This is the property the whole slice exists to demonstrate.
+- `createBuilding` places nothing and asks for nothing. The building exists, is owned, is
+  persistent from that moment, and starts constructing. This is the property the whole slice exists
+  to demonstrate.
+- The two kinds of progress are separate records, and the order between them is enforced. See
+  [Construction](#construction) below.
 - The only physical state is `BuildingProjection`: one confirmed bit per blueprint cell, a status,
   and optionally the one conflict that stopped it. That is enough to resume a half-built
   projection and to tell an operator what is in the way, and deliberately not enough to rebuild the
@@ -158,14 +174,47 @@ record Building(
   order. Changing it changes what a future projection builds and cannot rewrite what an existing
   world believes it has.
 - `requestBuildingProjection` is the separate, explicit step that asks for blocks. It is idempotent,
-  and re-requesting after a conflict resumes from the cells already confirmed.
+  and re-requesting after a conflict resumes from the cells already confirmed. It may be made while
+  the building is still constructing: the request stands and the projection begins by itself when
+  the construction finishes.
 - Buildings are state, not a system. Nothing ticks them. The projection advances only when the
   adapter asks for work, on its own bounded cadence.
 
 There is no construction worker, resource, job, housing, upgrade, road, city generation, rotation,
-variant or procedural architecture. The physical half — bounded per-cycle work, resumption, the
-conservative conflict rule and the no-force-loading rule — is in
-[MATERIALIZATION.md](MATERIALIZATION.md) and [ADR-0011](adr/0011-building-projection.md).
+variant or procedural architecture. The logical half — the construction counter, its cadence and
+the gate it puts in front of the projection — is in [ADR-0012](adr/0012-logical-construction.md),
+and the physical half — bounded per-cycle work, resumption, the conservative conflict rule and the
+no-force-loading rule — is in [MATERIALIZATION.md](MATERIALIZATION.md) and
+[ADR-0011](adr/0011-building-projection.md).
+
+## Construction
+
+A building is not finished when its blocks appear. It is finished when the simulation says so, and
+the two events can be hours or days apart.
+
+```java
+record Construction(long work, long required)
+```
+
+- `work` and `required` are the whole record. **Complete is arithmetic** — `work == required` — not
+  a stored flag, and `Construction.Status` (`not started`, `in progress`, `complete`) is derived
+  from the two numbers for reporting. Two fields that could disagree are worse than one field that
+  is computed.
+- `ConstructionSubsystem` advances every unfinished building by one unit once every
+  `INTERVAL_TICKS = 1000` ticks — one in-game hour — with a requirement of
+  `DEFAULT_REQUIRED_WORK = 3`. A building declared now is finished in three in-game hours.
+- The pass reads **nothing**: not `WorldView`, not a block, not a clock, not a random number. That
+  is what lets a settlement finish being built in a chunk no player has ever been near, and it is
+  tested with a `WorldView` whose every method throws rather than with a permissive stub.
+- A finished building is left alone, and a pass that advances nothing does not even replace the
+  collections it would have replaced.
+- **The projection may not run before the construction is complete.** `Buildings.pendingWork` and
+  `Buildings.applyWork` both refuse an unfinished building, `BuildingProjector` checks again before
+  touching a level, and `Building` itself refuses a record whose projection is complete while its
+  construction is not. The world may lag the model by as long as it likes; it may never lead it.
+- A work unit is an abstract step of an abstract process. There is no labour, cost, resource,
+  schedule or cause behind it, and the record says so rather than implying a model that does not
+  exist. See [ADR-0012](adr/0012-logical-construction.md).
 
 ## `WorldPosition`
 

@@ -17,6 +17,8 @@ import com.citystates.simulation.building.BuildingBlueprint;
 import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.CellObservation;
+import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.settlement.PopulationSubsystem;
@@ -353,10 +355,13 @@ class SimulationCommandsTest {
     }
 
     /**
-     * The building readout names the anchor, the progress, and the conflict that stopped it.
+     * The building readout names the anchor, both kinds of progress, and the conflict that stopped
+     * it.
      *
      * <p>The conflict line is the whole reason an operator can act on a stopped projection: without
-     * the cell and what was found in it, "not finishing" is indistinguishable from "broken".
+     * the cell and what was found in it, "not finishing" is indistinguishable from "broken". The
+     * construction line is what stops a building that has simply not finished being built from
+     * looking like one that is stuck.
      */
     @Test
     void buildingInfoShowsProgressAndTheConflictThatStoppedIt() {
@@ -370,12 +375,14 @@ class SimulationCommandsTest {
         assertTrue(declared.contains("settlement: 1"), declared);
         assertTrue(declared.contains("base y 70"), declared);
         assertTrue(declared.contains("blueprint: 17 cell(s)"), declared);
+        assertTrue(declared.contains("construction: 0 of 3 unit(s) (not started)"), declared);
         assertTrue(declared.contains("projection: not_started (0 of 17 cell(s) confirmed)"), declared);
         assertTrue(declared.contains("conflict: none"), declared);
 
         simulation.requestBuildingProjection(building.id());
         String requested = String.join("\n", SimulationCommands.buildingInfoLines(simulation, building.id()));
         assertTrue(requested.contains("projection: in_progress (0 of 17 cell(s) confirmed)"), requested);
+        constructFully(simulation, building.id());
 
         // Drive one cell in by hand, then report a conflict, to check both lines at once.
         var cells = BuildingBlueprint.cells(BuildingType.HALL);
@@ -396,12 +403,22 @@ class SimulationCommandsTest {
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(0, 0), 64);
 
-        String lines = String.join("\n",
+        String unfinished = String.join("\n",
                 SimulationCommands.projectionStatusLines(simulation.requestBuildingProjection(building.id())));
 
-        assertTrue(lines.contains("Building 1 projection: in_progress (0 of 17 cell(s) confirmed)."), lines);
-        assertTrue(lines.contains("bounded to 8 cell(s) per cycle"), lines);
-        assertTrue(lines.contains("never force-loads a chunk"), lines);
+        assertTrue(unfinished.contains("construction 0 of 3 unit(s) (not started)"), unfinished);
+        assertTrue(unfinished.contains("The construction is not complete, so nothing will be placed"),
+                unfinished);
+        assertTrue(unfinished.contains("bounded to 8 cell(s) per cycle"), unfinished);
+        assertTrue(unfinished.contains("never force-loads a chunk"), unfinished);
+
+        constructFully(simulation, building.id());
+        String finished = String.join("\n",
+                SimulationCommands.projectionStatusLines(simulation.requestBuildingProjection(building.id())));
+
+        assertTrue(finished.contains("construction 3 of 3 unit(s) (complete)"), finished);
+        assertTrue(finished.contains("The construction is complete, so the projection may place"),
+                finished);
     }
 
     /**
@@ -437,7 +454,8 @@ class SimulationCommandsTest {
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                         com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of(new PopulationSubsystem(), new com.citystates.simulation.building
+                        .ConstructionSubsystem()));
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         advanceDays(simulation, 2L);
@@ -452,6 +470,23 @@ class SimulationCommandsTest {
         for (long i = 0L; i < ticks; i++) {
             simulation.tick();
         }
+    }
+
+    /**
+     * Drives one building's construction to completion on the real hourly cadence, because a
+     * projection may not do anything before that. Uses the real subsystem rather than poking the
+     * counters, so the command output is read from the same state a running server would hold.
+     */
+    private static void constructFully(WorldSimulation simulation, BuildingId id) {
+        long limit = ConstructionSubsystem.INTERVAL_TICKS * (Construction.DEFAULT_REQUIRED_WORK + 1L);
+        long guard = 0L;
+        while (!simulation.buildings().find(id).orElseThrow().construction().isComplete()
+                && guard <= limit) {
+            simulation.tick();
+            guard++;
+        }
+        assertTrue(simulation.buildings().find(id).orElseThrow().construction().isComplete(),
+                "the building's construction did not finish within " + limit + " ticks");
     }
 
     /**

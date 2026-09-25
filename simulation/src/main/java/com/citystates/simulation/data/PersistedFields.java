@@ -73,6 +73,25 @@ public final class PersistedFields {
     /** World Y that the blueprint's local {@code y = 0} sits at. */
     public static final String BUILDING_BASE_Y = "base_y";
 
+    /**
+     * How much logical construction a building has had.
+     *
+     * <p>Absent before schema 10, where it is read as the required work — see
+     * {@code docs/adr/0012-logical-construction.md} for why "finished" is the only reading that
+     * keeps a schema 9 world loadable.
+     */
+    public static final String BUILDING_CONSTRUCTION_WORK = "construction_work";
+
+    /**
+     * How much logical construction a building needs before it may be projected.
+     *
+     * <p>Absent before schema 10, where it is read as
+     * {@link com.citystates.simulation.building.Construction#DEFAULT_REQUIRED_WORK}. Persisted per
+     * building rather than looked up from its type, so a building keeps the requirement it was
+     * declared under.
+     */
+    public static final String BUILDING_CONSTRUCTION_REQUIRED = "construction_required";
+
     /** One bit per blueprint cell, set once the model has observed that cell holding its kind. */
     public static final String BUILDING_CLAIMED_MASK = "claimed_mask";
 

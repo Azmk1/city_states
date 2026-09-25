@@ -76,6 +76,8 @@ class BuildingProjectionTest {
         assertTrue(blocks.isEmpty(), "declaring a building must not touch the world");
         assertEquals(0L, building.projection().claimedMask(),
                 "a building that has never projected claims nothing");
+        assertEquals(0L, building.construction().work(),
+                "declaring a building starts it constructing, and nothing more");
     }
 
     /** A building may not be owned by a settlement that does not exist. */
@@ -365,6 +367,7 @@ class BuildingProjectionTest {
         Settlement before = simulation.settlements().find(SettlementId.of(1L)).orElseThrow();
         int factsBefore = simulation.history().size();
         simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L), WorldPosition.overworld(0, 0), 64);
+        construct(simulation);
         simulation.requestBuildingProjection(ID);
 
         Driver driver = new Driver(simulation);
@@ -481,11 +484,33 @@ class BuildingProjectionTest {
         return simulation;
     }
 
+    /**
+     * A world with one building whose construction is already finished, because a projection may
+     * not run before that. Construction is driven through the real subsystem on the real cadence
+     * rather than by poking the counters, so the projection tests also prove the two halves fit
+     * together in the order a real world runs them.
+     */
     private static WorldSimulation projectingBuilding() {
         WorldSimulation simulation = worldWithSettlement();
         simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L), WorldPosition.overworld(8, 8), 70);
+        construct(simulation);
         simulation.requestBuildingProjection(ID);
         return simulation;
+    }
+
+    /**
+     * Runs the single building's construction to completion on the real hourly cadence, because a
+     * projection is not allowed to do anything until it has.
+     */
+    private static void construct(WorldSimulation simulation) {
+        long guard = 0L;
+        long limit = ConstructionSubsystem.INTERVAL_TICKS * (Construction.DEFAULT_REQUIRED_WORK + 1L);
+        while (!current(simulation).construction().isComplete() && guard <= limit) {
+            simulation.tick();
+            guard++;
+        }
+        assertTrue(current(simulation).construction().isComplete(),
+                "the building's construction did not finish within " + limit + " ticks");
     }
 
     private static Building current(WorldSimulation simulation) {
@@ -497,7 +522,7 @@ class BuildingProjectionTest {
                 new SimulationContext(
                         SimulationTime.ZERO, NO_WORLD, Settlements.empty(), WorldHistory.empty(),
                         new SimulationRandom(SimulationData.DEFAULT_SEED), people, buildings),
-                List.of(new PopulationSubsystem()));
+                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
     }
 
     /** The save/load round trip, through the persisted shape and the real migration chain. */
@@ -515,6 +540,6 @@ class BuildingProjectionTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings())),
-                List.of(new PopulationSubsystem()));
+                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
     }
 }

@@ -29,10 +29,12 @@ has an argument attached.
               WorldSimulation ── owns clock + ordered subsystems
                 ├── Subsystem          declares its own cadence
                 │     ├── PopulationSubsystem         every in-game day
-                │     └── SubsistenceDriftSubsystem  every ten in-game days
+                │     ├── SubsistenceDriftSubsystem  every ten in-game days
+                │     └── ConstructionSubsystem      every in-game hour
                 ├── Settlements / Settlement         state, never ticked
                 ├── Persons / Person                 state, never ticked
                 ├── Buildings / Building             state, never ticked
+                │     └── Construction / projection  two progress records, in that order
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
                 └── SimulationData + migrations      the persisted projection
@@ -42,7 +44,8 @@ has an argument attached.
               ServerSimulation   decides when a tick happens and when data is written
               PersonInterest     bounded server-side player relevance policy
               PersonProjector     one explicit/automatic villager projection lifecycle
-              BuildingProjector   bounded, additive block projection for buildings
+              BuildingProjector   bounded, additive block projection for buildings,
+                                  gated on the building's construction being complete
               BuildingBlocks      the one block <-> kind translation
               MinecraftWorldView read-only adapter onto one level
               SimulationDataCodec maps SimulationData to NBT
@@ -157,7 +160,10 @@ heightmap before asking for a surface height. It never calls a loading chunk API
 
 Worth stating precisely: **no simulation subsystem currently calls `WorldView` at all.** Player
 positions and loaded-chunk readiness are observed only by `:neoforge`; they choose physical
-fidelity and never feed a logical location back into the core.
+fidelity and never feed a logical location back into the core. `ConstructionSubsystem` is the
+clearest case of why that matters: a building finishes being built in a chunk that has never been
+loaded, because nothing about its construction is a function of the world's loadedness
+([ADR-0012](adr/0012-logical-construction.md)).
 
 ### Physical state must never blindly replace newer logical state
 

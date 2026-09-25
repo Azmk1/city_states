@@ -23,6 +23,7 @@ import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
+import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
@@ -749,7 +750,95 @@ class SimulationDataCodecTest {
         Building building = decoded.buildings().get(0);
         assertEquals(BuildingProjection.Status.NOT_STARTED, building.projection().status());
         assertEquals(0L, building.projection().claimedMask());
+        assertEquals(0L, building.construction().work());
         assertTrue(building.projection().conflict().isEmpty());
+    }
+
+    /**
+     * Construction progress survives the round trip at every point in its life, because a building
+     * that was half built when the server stopped must be half built when it starts again.
+     */
+    @Test
+    void roundTripsConstructionProgressAtEveryStage() {
+        for (long work = 0L; work <= Construction.DEFAULT_REQUIRED_WORK; work++) {
+            SimulationData data = dataWithBuildingAtConstructionWork(work);
+
+            Building building = decode(encode(data)).buildings().get(0);
+
+            assertEquals(work, building.construction().work());
+            assertEquals(Construction.DEFAULT_REQUIRED_WORK, building.construction().required());
+            assertEquals(work == Construction.DEFAULT_REQUIRED_WORK,
+                    building.construction().isComplete());
+        }
+    }
+
+    /**
+     * A schema 9 document has no construction fields at all, and decodes as a finished building.
+     *
+     * <p>This is the compatibility case a real world depends on. Under schema 9 a declared building
+     * was already the finished thing, and a world whose projection progress is complete would be
+     * unreadable if its buildings came back half built — the core refuses a projection that has
+     * outrun its construction. So absence means finished, and the two fields are both written back
+     * out explicitly afterwards.
+     */
+    @Test
+    void decodesAVersionNineBuildingAsFinishedConstructing() {
+        CompoundTag writtenByVersionNine = encode(dataWithBuilding());
+        writtenByVersionNine.putInt(PersistedFields.DATA_VERSION, 9);
+        CompoundTag building =
+                (CompoundTag) writtenByVersionNine.getList(PersistedFields.BUILDINGS).orElseThrow().get(0);
+        building.remove(PersistedFields.BUILDING_CONSTRUCTION_WORK);
+        building.remove(PersistedFields.BUILDING_CONSTRUCTION_REQUIRED);
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionNine));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        Building loaded = migrated.buildings().get(0);
+        assertEquals(Construction.DEFAULT_REQUIRED_WORK, loaded.construction().work());
+        assertEquals(Construction.DEFAULT_REQUIRED_WORK, loaded.construction().required());
+        assertTrue(loaded.construction().isComplete(), "a schema 9 building is already finished");
+
+        CompoundTag reSaved = encode(migrated);
+        CompoundTag rewritten = (CompoundTag) reSaved.getList(PersistedFields.BUILDINGS)
+                .orElseThrow().get(0);
+        assertEquals(Construction.DEFAULT_REQUIRED_WORK,
+                rewritten.getLong(PersistedFields.BUILDING_CONSTRUCTION_WORK).orElseThrow());
+        assertEquals(Construction.DEFAULT_REQUIRED_WORK,
+                rewritten.getLong(PersistedFields.BUILDING_CONSTRUCTION_REQUIRED).orElseThrow());
+    }
+
+    /**
+     * The counters are validated on the way in, exactly as they are in the model: more work than
+     * the building needs, and a building that needs nothing, are both unreadable rather than
+     * quietly repaired.
+     */
+    @Test
+    void rejectsImpossibleConstructionProgress() {
+        CompoundTag tooMuchWork = encode(dataWithBuildingAtConstructionWork(0L));
+        ((CompoundTag) tooMuchWork.getList(PersistedFields.BUILDINGS).orElseThrow().get(0))
+                .putLong(PersistedFields.BUILDING_CONSTRUCTION_WORK, 99L);
+        assertUndecodable(tooMuchWork, "work beyond the required amount");
+
+        CompoundTag noWorkNeeded = encode(dataWithBuildingAtConstructionWork(0L));
+        ((CompoundTag) noWorkNeeded.getList(PersistedFields.BUILDINGS).orElseThrow().get(0))
+                .putLong(PersistedFields.BUILDING_CONSTRUCTION_REQUIRED, 0L);
+        assertUndecodable(noWorkNeeded, "a building that needs no work at all");
+    }
+
+    /**
+     * A complete projection on a building that is still being built is the one combination the two
+     * halves must never be saved in, and the file is refused rather than believed.
+     */
+    @Test
+    void rejectsACompleteProjectionOnAnUnfinishedBuilding() {
+        CompoundTag document = encode(dataWithBuildingAtConstructionWork(0L));
+        CompoundTag building = (CompoundTag) document.getList(PersistedFields.BUILDINGS)
+                .orElseThrow().get(0);
+        building.putLong(PersistedFields.BUILDING_CLAIMED_MASK,
+                (1L << BuildingBlueprint.cellCount(BuildingType.HALL)) - 1L);
+        building.putString(PersistedFields.BUILDING_STATUS, "complete");
+
+        assertUndecodable(document, "a projected building whose construction is unfinished");
     }
 
     /**
@@ -771,6 +860,8 @@ class SimulationDataCodecTest {
         assertTrue(building.contains(PersistedFields.BUILDING_BASE_Y));
         assertTrue(building.contains(PersistedFields.BUILDING_CLAIMED_MASK));
         assertTrue(building.contains(PersistedFields.BUILDING_STATUS));
+        assertTrue(building.contains(PersistedFields.BUILDING_CONSTRUCTION_WORK));
+        assertTrue(building.contains(PersistedFields.BUILDING_CONSTRUCTION_REQUIRED));
         assertFalse(text.contains("blueprint"), text);
         assertFalse(text.contains("stone"), text);
         assertFalse(text.contains("bricks"), text);
@@ -864,7 +955,8 @@ class SimulationDataCodecTest {
     @Test
     void rejectsABuildingReferencingAMissingSettlement() {
         Building orphan = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(99L),
-                WorldPosition.overworld(0, 0), 64, BuildingProjection.notStarted());
+                WorldPosition.overworld(0, 0), 64, Construction.starting(),
+                BuildingProjection.notStarted());
         List<Settlement> settlements = Settlements.empty().all();
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
@@ -875,10 +967,17 @@ class SimulationDataCodecTest {
     }
 
     private static SimulationData dataWithBuilding() {
+        return dataWithBuildingAtConstructionWork(0L);
+    }
+
+    /** One declared building with an exact amount of construction done, and nothing projected. */
+    private static SimulationData dataWithBuildingAtConstructionWork(long work) {
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
                 dataWithTwoSettlements().settlements(), List.of(),
                 List.of(new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
-                        WorldPosition.overworld(100, 200), 70, BuildingProjection.notStarted())),
+                        WorldPosition.overworld(100, 200), 70,
+                        new Construction(work, Construction.DEFAULT_REQUIRED_WORK),
+                        BuildingProjection.notStarted())),
                 List.of());
     }
 
@@ -889,6 +988,12 @@ class SimulationDataCodecTest {
         Buildings buildings = Buildings.empty();
         Building created = buildings.create(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
+        // A projection is only allowed to run on a finished building, so the construction is
+        // finished first: the fixture builds its state through the model rather than around it.
+        while (!created.construction().isComplete()) {
+            buildings.advanceConstruction(1L);
+            created = buildings.find(created.id()).orElseThrow();
+        }
         buildings.requestProjection(created.id());
         List<BlueprintCell> cells = BuildingBlueprint.cells(BuildingType.HALL);
         buildings.applyWork(created.id(), List.of(

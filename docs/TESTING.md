@@ -54,7 +54,11 @@ Each of these has at least one test that fails if the property is broken.
 | A cell in an unloaded chunk is skipped, confirms nothing, and is still unloaded afterwards | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
 | Buildings are state, not a system: a finished building costs one status check and is never polled | `BuildingProjectionTest` |
 | A building's progress survives save/reload, and a v8 file migrates to v9 with no building manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
-| The reported building-projection breakdown always covers every building | `BuildingSummaryTest` |
+| A building's construction starts at zero work, advances only on the hourly cadence, and completes with no world access at all | `BuildingConstructionTest` |
+| A projection does no work — and no harm — before the construction is complete, and a record that says otherwise is rejected | `BuildingConstructionTest`, `BuildingProjectionGameTest` |
+| Mid-construction and completed-but-unprojected progress both survive a save/reload exactly | `BuildingConstructionTest`, `SimulationDataCodecTest` |
+| A real chunk that is not loaded is left unloaded through three in-game hours of construction, and blocks appear only once it is loaded | `BuildingConstructionGameTest` |
+| The reported construction and projection breakdowns always cover every building | `BuildingSummaryTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -235,6 +239,9 @@ What it pins:
 - schema 8 writes person `life_state` and explicit `settlement_founded` / `person_died` fact types;
 - schema 9 writes a `buildings` list with a per-cell confirmed bitmask, an explicit status, and a
   conflict only when the status is `conflicted`; a schema 8 document loads with an empty list;
+- schema 10 writes a building's `construction_work` and `construction_required`; a real schema 9
+  document with neither field loads every building as finished constructing and writes both fields
+  back out, and a document claiming a complete projection on an unfinished building is rejected;
   a dead person and death fact round-trip, while a real schema 7 document with neither field loads
   every person as alive and every undiscriminated fact as the founding type, manufacturing no death;
 
@@ -329,6 +336,34 @@ the framework left around the structure.
 
 All five required tests pass: `./gradlew :neoforge:runGameTestServer` reports
 `All 5 required tests passed :)` — one vanilla, the person-death boundary, and these three.
+
+## In-game tests: construction in an unloaded chunk
+
+`BuildingConstructionGameTest` covers the seam the projection tests cannot: a building the simulation
+*finishes* in a chunk that is genuinely not loaded, and blocks that appear only once that chunk is
+there. The core already proves that construction needs nothing from the world, with a `WorldView`
+whose every method throws; what only a real server can show is that a real chunk loader is never
+asked, and that the projection's per-cell loadedness check is the only thing standing between a
+finished building and a loaded one.
+
+Three tests:
+
+- **Finishing while unloaded.** Three in-game hours of hourly construction passes in an unloaded
+  chunk, with the chunk asserted unloaded *after every pass* rather than only at the end, and with
+  no projection cell confirmed — because confirming one would require reading the world. The
+  projection is then requested there and places nothing, still without loading the chunk.
+- **The transition.** The request comes first, while there is nothing to project, and a cycle
+  places zero cells. The construction finishes anyway. The test then does the one thing the mod
+  never does — explicitly loads the chunk, standing in for a player walking in — and the existing
+  bounded projector catches up to exactly seventeen placements in cycles of at most eight, after
+  which further cycles place nothing at all.
+- **Divergence after construction.** A finished building that meets a player's block still stops,
+  still preserves the block, still names the cell and what was in it, and still resumes onto the
+  same block when re-requested. The construction is untouched by any of it.
+
+These three bring the required total to eight: `./gradlew :neoforge:runGameTestServer` reports
+`All 8 required tests passed :)` — one vanilla, the person-death boundary, the three projection
+tests and these three.
 
 ## Dev-server verification
 
@@ -477,13 +512,55 @@ precise about what it could and could not reach, because that shapes the result:
   no-force-loading property observed where it matters, with a real world and a real chunk loader.
 - **What this pass could not reach.** With nobody connected the server unloads the spawn chunks it
   loaded at startup, so no in-place resume could be driven to completion here; and the command
-  surface could not be exercised, because this build's RCON rejects every login
-  (`net.minecraft.server.rcon.thread.RconClient` answers a type-2 packet from an unauthenticated
-  client with `sendAuthFailure` and closes) and the dev launcher does not forward stdin to the server
+  surface could not be exercised, because this build's RCON rejected every login
+  (`net.minecraft.server.rcon.thread.RconClient` answered a type-2 packet from an unauthenticated
+  client with `sendAuthFailure` and closed) and the dev launcher does not forward stdin to the server
   console. The convergence, budget, no-rewrite and conflict paths are therefore verified on the real
   26.2 GameTest server instead, which runs the same mod against real chunks and real blocks, and the
   logical halves of the lifecycle are verified by the core, codec and migration tests. That split is
   a real limitation of this pass and is recorded rather than papered over.
+
+**That RCON limitation was wrong, and the fourth dedicated-server pass on 2026-09-25 corrected it.**
+A small Node client speaking the documented packet format — little-endian length, id, type 3 to log
+in, type 2 to run a command — authenticated against the same build that had rejected every earlier
+attempt, and drove the live command surface. The earlier failure was in the client, not the server,
+and the lesson is the same one the empty-`history` field taught: a limitation recorded from one
+failed attempt is a statement about the attempt. Recorded here so the next pass does not repeat the
+detour, and the client was thrown away afterwards like every other harness in this project.
+
+A fourth dedicated-server pass on 2026-09-25 verified the construction slice end to end:
+
+- **The real v9 → v10 migration, with buildings in three states.** A schema v9 `simulation.dat` was
+  written by backdating real schema 10 output — the construction fields stripped and the version
+  stamped — so the server performed the actual upgrade rather than reading a file this build wrote.
+  It logged `Upgraded simulation data from schema v9 to v10` and came back with its 2 settlements, 12
+  people, 3 buildings and 2 facts, reporting `building construction: 3 complete` (absence read as
+  finished, which is the only reading that keeps a v9 world loadable) and
+  `building projections: 1 not_started, 1 conflicted, 1 complete`. Zero errors.
+- **Exact progress across a restart, read back through the command surface.** A schema v10 save
+  holding `1 of 3` and `2 of 3` units on two buildings and a complete, unprojected third was loaded by
+  the real server. Before a single construction pass had run, `/citystates building info` reported
+  `1 of 3 unit(s) (in progress)`, `2 of 3 unit(s) (in progress)` with `4 of 17 cell(s) confirmed`, and
+  `3 of 3 unit(s) (complete)` with `not_started`. Both halves of both buildings came back exactly.
+- **Logical completion on a real server, with the chunk never loaded.** The building at 1 of 3 was at
+  2 of 3 about an in-game hour later, and `/citystates status` then reported `1 in progress, 2
+  complete` — progress made by a simulation that had never been near the terrain. Zero errors across
+  five server starts.
+- **The live command surface.** `/citystates status`, `/citystates building create hall 1 -40 96 -96`,
+  `/citystates building info 4` and `/citystates building project 4` all returned their full output
+  over RCON, including the line that matters for this slice: *the construction is not complete, so
+  nothing will be placed until it is; the request stands and the projection begins by itself
+  afterwards*. The building created by the command was reported at `0 of 3 unit(s) (not started)` and
+  then appeared in the next status as in progress.
+- **No force-loading, and a real catch-up.** With no players online, a completed building's
+  projection was requested and stayed at `0 of 17 cell(s) confirmed` for the rest of the session —
+  the mod did not load the chunk to make progress. After an operator ran vanilla
+  `forceload add 16 -96`, the next poll materialized the building in the real world:
+  `execute if block 16 96 -96 minecraft:stone` reported `Test passed`, and the projection then
+  stopped on a genuine `conflict: cell (0,1,0) already held unmanaged` with 9 of 17 cells confirmed,
+  preserving the block that was in the way. The conservative rule, on real terrain, reached by the
+  only route that can reach it.
+- **A clean stop.** `stop` over RCON produced `Stopping server` and `All dimensions are saved`.
 
 ## What these layers have already caught
 
@@ -638,6 +715,50 @@ either way.
 The honest summary: drift roughly a third more CPU at 50k–100k settlements, paid once every ten
 in-game days, on top of a daily pass that already runs. It is linear in settlement count like every
 other coarse pass here, and it is not a per-tick cost at all.
+
+### The construction pass, and the projection's real cost
+
+The third subsystem and the second half of the building projection, measured 2026-09-25 by one
+throwaway JUnit method against the core. Worlds were built in one bulk `Buildings.restore` — the
+shape a server load takes — because asking 10,000 buildings for their projections one at a time
+would have spent the whole measurement in the collection's copy-on-write. Every measured state was
+built as records directly, and each case was warmed before timing.
+
+| Buildings | Unfinished pass | Idle pass (all finished) |
+| ---: | ---: | ---: |
+| 1,000 | 0.170 ms | 0.076 ms |
+| 10,000 | 2.704 ms | 0.824 ms |
+| 100,000 | 27.597 ms | 9.404 ms |
+
+Both linear, and the idle pass about a third of the unfinished one because a finished building is
+not replaced at all. Ticking a world with a city in it for a whole in-game hour — one construction
+pass among 1,000 ticks — costs 0.44 ms, 5.79 ms and 23.99 ms at 1,000, 10,000 and 100,000
+buildings, or 0.00044, 0.0058 and 0.024 ms per Minecraft tick. A hundred thousand buildings under
+construction cost 24 µs per tick; there is no bottleneck to optimise.
+
+The projection measurement is the one that found something. The work is identical in every row — one
+building, seventeen cells, six cycles from an empty site to a finished one — and only the number of
+*other* buildings in the world changes:
+
+| Buildings in the world | Total for that one building | Per `applyWork` call |
+| ---: | ---: | ---: |
+| 1,000 | 1.45 ms | 0.24 ms |
+| 10,000 | 14.58 ms | 2.43 ms |
+| 100,000 | 127.69 ms | 21.28 ms |
+
+`Buildings.applyWork` rebuilds the collection's index on every call, so one building's cycle is
+charged for every building in the world. As an adapter poll — every building projecting, eight cells
+each, once per second — that is 188 ms at 1,000 buildings and 15.2 **seconds** at 10,000, against
+0.8 ms and 2.3 ms for the same poll when nothing is written. This predates the construction slice
+and was not fixed by it: the fix is a batched apply rebuilding both collections once per cycle,
+which belongs to the projection's contract, and the scale that makes it bite is a shape no feature
+in this project reaches. Recorded in [PERFORMANCE.md](PERFORMANCE.md) so the next person to write a
+city generator knows the number, and left alone on purpose.
+
+**The measurement lesson repeats itself.** The earlier projection figure was a poll in which every
+building was finished, so it never paid for writing a cell and reported 0.012 µs per building. That
+was true and it was the wrong shape to generalise from, exactly as the first drift comparison was
+wrong about what it held constant. A measurement of the *look* is not a measurement of the *work*.
 
 ## What is not tested yet
 

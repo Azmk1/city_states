@@ -97,7 +97,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(9, migrated.dataVersion());
+        assertEquals(10, migrated.dataVersion());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.people().isEmpty(), "migration must not invent people");
@@ -113,14 +113,14 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeven);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(9, migrated.dataVersion());
+        assertEquals(10, migrated.dataVersion());
         assertEquals(List.of(living), migrated.people());
         assertTrue(migrated.people().get(0).alive());
         assertTrue(migrated.history().isEmpty(), "migration must not invent a death fact");
     }
 
     /**
-     * A v8 world becomes a v9 world with everything it had and no buildings at all.
+     * A v8 world becomes a current world with everything it had and no buildings at all.
      *
      * <p>A world written before logical buildings existed has nothing to migrate but its version
      * number. Stamping anything else here would fabricate a building, a settlement's built
@@ -137,7 +137,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEight);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(9, migrated.dataVersion());
+        assertEquals(10, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
@@ -147,7 +147,7 @@ class SimulationDataMigrationsTest {
 
     /**
      * The v5-to-v6 link: a v5 world keeps its settlements and capacities intact and takes the one
-     * documented legacy seed; the following v6-to-v9 steps then carry those people-free worlds
+     * documented legacy seed; the following steps then carry those people-free worlds
      * forward without manufacturing people or buildings.
      *
      * <p>The seed policy is the interesting part. A v5 file predates randomness, so there is nothing

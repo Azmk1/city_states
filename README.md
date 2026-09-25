@@ -47,7 +47,8 @@ neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence code
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
-              0010 deterministic randomness)
+              0010 deterministic randomness, 0011 building projection,
+              0012 logical construction)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -113,8 +114,14 @@ expensive to retrofit later.
 9. **Tests are part of the foundation.** The core has unit tests that run in under a second with
    no game, the glue's codec is tested against real NBT without launching one, and the whole chain
    is verified by launching the dev server. See [docs/TESTING.md](docs/TESTING.md).
-10. **No third-party code without provenance.** Source, licence and what we took must be recorded
-   in [docs/provenance.md](docs/provenance.md) before code is copied.
+10. **The world and the model are allowed to disagree, in one direction only.** A building is
+    finished when the simulation says so — hours before its blocks exist, in a chunk nobody has been
+    near — and a projection may only add, never take, and may never run ahead of the building it is
+    projecting. What a player built in the way is preserved and reported, not resolved. See
+    [docs/adr/0011-building-projection.md](docs/adr/0011-building-projection.md) and
+    [docs/adr/0012-logical-construction.md](docs/adr/0012-logical-construction.md).
+11. **No third-party code without provenance.** Source, licence and what we took must be recorded
+    in [docs/provenance.md](docs/provenance.md) before code is copied.
 
 ## Build, test, run
 
@@ -158,8 +165,11 @@ materialize/dematerialize takes ownership from the automatic player-interest pol
 projection does not make it disappear when the operator later walks away. There is no arbitrary
 person state-edit command. A building is declared logically by one command and built physically by
 another, which is the whole point of the slice: `building create` places nothing and returns a
-building that already exists and is already saved, and `building project` is what asks for blocks.
-`building info` reports how many cells are confirmed and, if the projection stopped, which cell and
+building that already exists, is already saved, and is already constructing. `building project` is
+what asks for blocks, and it may be run before the construction is finished — the request stands and
+the projection begins by itself afterwards, because a projection may not run ahead of the building
+it is projecting. `building info` reports both kinds of progress: how much construction is done
+(`1 of 3 unit(s)`) and how many cells are confirmed, and if the projection stopped, which cell and
 what was found there — the difference between "not finishing" and "somebody's block is in the way".
 The projection never force-loads a chunk and never overwrites a block it did not place; there is no
 command to edit blocks, because the model has no operation that would. `list` and `info` show the population/capacity pair because that is what
@@ -194,21 +204,25 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 9` with a tick
-matching how long the server has been running (at most one save interval behind). Restarting must log
-the tick it resumed from, and what it loaded:
+The simulation data file is compressed NBT whose payload should read `data_version: 10` with a
+tick matching how long the server has been running (at most one save interval behind). Restarting
+must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v9, 2 settlement(s), 1 person(s), 2 building(s), 3 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building projections: 1 in_progress, 1 complete)
+City States simulation started at tick 24000 (data schema v10, 2 settlement(s), 1 person(s), 2 building(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete)
 ```
 
-Loading a world written by an older build must additionally log the upgrade, must not invent history
-it never had, and should come back with the fields it was missing. Schema 8 worlds have no buildings
-at all, so they load as a world with none; schema 7 people have no life-state field, so they load
-as living, and the migration never manufactures a death:
+The two building breakdowns are separate because they can legitimately disagree: a finished building
+whose projection has not been asked for, or whose chunk nobody is near, is the ordinary state of a
+city. Loading a world written by an older build must additionally log the upgrade, must not invent
+history it never had, and should come back with the fields it was missing. Schema 9 worlds have no
+construction progress on a building, so every building loads as finished constructing — the only
+reading that keeps a world whose projection is already complete loadable. Schema 8 worlds have no
+buildings at all, so they load as a world with none; schema 7 people have no life-state field, so
+they load as living, and the migration never manufactures a death:
 
 ```
-Upgraded simulation data from schema v8 to v9
+Upgraded simulation data from schema v8 to v10
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -257,3 +271,9 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   time is O(n²): ~5.5 s for 16,000, minutes by 100,000. A running server is unaffected (it bulk-loads
   a world and adds settlements as players found them), but a future bulk-founder would need a
   different operation. Measured figures in [docs/TESTING.md](docs/TESTING.md).
+- **A projection cycle is charged for the whole world.** `Buildings.applyWork` rebuilds the
+  collection's index on every call, so projecting one building costs the same index rebuild whether
+  the world has 1,000 buildings or 100,000: 0.24 ms per call against 21.3 ms. A poll in which every
+  building is projecting is 188 ms at 1,000 buildings and 15.2 s at 10,000. This predates the
+  construction slice, is not fixed by it, and belongs to whoever next needs a city of that size
+  ([docs/PERFORMANCE.md](docs/PERFORMANCE.md)).

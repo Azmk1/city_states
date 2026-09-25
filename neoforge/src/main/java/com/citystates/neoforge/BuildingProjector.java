@@ -23,17 +23,22 @@ import net.minecraft.world.level.block.Block;
  * never chooses to overwrite anything, and never advances the building's own state: every decision
  * belongs to {@link Buildings}, where it is testable without a game.
  *
- * <p>Four rules keep the physical work honest, and each is a reason this cannot become a tick
+ * <p>Five rules keep the physical work honest, and each is a reason this cannot become a tick
  * spike or a source of silent destruction:
  *
  * <ol>
+ *   <li><b>Never before the building is finished.</b> A building whose logical construction is
+ *       incomplete is skipped, here and again inside the model. The world can lag the model by as
+ *       long as it likes, but it can never get ahead of it.
  *   <li><b>Bounded.</b> One cycle asks the model for at most
  *       {@link BuildingProjection#MAX_CELLS_PER_CYCLE} cells, and runs on a
  *       {@link #INTERVAL_TICKS}-tick cadence. A building is never more expensive than that budget,
  *       however large the world or however many buildings exist.
  *   <li><b>No force-loading.</b> A cell is observed only if {@link ServerLevel#isLoaded} says its
  *       chunk already is. An unobservable cell is reported as such and skipped, so an unbuilt
- *       building in a far chunk costs one status check and never pulls the chunk in.
+ *       building in a far chunk costs one status check and never pulls the chunk in. This is also
+ *       the whole of the relevance poll: no index of players, tickets or spawn chunks is consulted,
+ *       because "is this chunk loaded right now" already answers the only question that matters.
  *   <li><b>Additive.</b> Only cells the model returned are written, and the model returns a cell
  *       only when the world was empty where it wanted something. Nothing here can remove a block.
  *   <li><b>Bounded by the model, resumable by construction.</b> Confirmed cells are never
@@ -70,7 +75,7 @@ final class BuildingProjector {
             return;
         }
         for (Building building : active.simulation().buildings().all()) {
-            if (building.projection().isProjecting()) {
+            if (building.projection().isProjecting() && building.construction().isComplete()) {
                 projectCycle(active, server, building.id());
             }
         }
@@ -92,7 +97,9 @@ final class BuildingProjector {
     int projectCycle(ServerSimulation active, MinecraftServer server, BuildingId id) {
         Building building = active.simulation().buildings().find(id).orElseThrow(
                 () -> new IllegalArgumentException("no building with id " + id.value()));
-        if (!building.projection().isProjecting()) {
+        if (!building.projection().isProjecting() || !building.construction().isComplete()) {
+            // Either not asked for, or still being built. Both are answered here rather than by
+            // touching a chunk, which is what keeps a requested-but-unfinished building free.
             return 0;
         }
         ServerLevel level = levelFor(server, building.anchor().dimension());

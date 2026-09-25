@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `8`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `10`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -72,13 +72,16 @@ payload is `SimulationData`:
 | `buildings[].id` | long | Stable `BuildingId`, `>= 1`; never derived from a block or a chunk. |
 | `buildings[].type` | string | Which fixed blueprint this building projects. |
 | `buildings[].settlement` | long | Existing settlement id that owns the building. |
-| `buildings[].anchor_dimension` | string | Dimension the anchor is in. |
-| `buildings[].anchor_x`, `buildings[].anchor_z` | int | Horizontal anchor block coordinates. |
+| `buildings[].dimension` | string | Dimension the anchor is in. |
+| `buildings[].x`, `buildings[].z` | int | Horizontal anchor block coordinates. |
 | `buildings[].base_y` | int | World Y that the blueprint's local `y = 0` sits at. |
-| `buildings[].confirmed` | long | Bitmask of blueprint cells the projection has observed holding what it wanted. `0` when nothing is confirmed. |
+| `buildings[].construction_work` | long | Logical construction done. Absent before schema 10, where it means the building is finished constructing. |
+| `buildings[].construction_required` | long | Logical construction needed, `>= 1`. Absent before schema 10, where it means 3. |
+| `buildings[].claimed_mask` | long | Bitmask of blueprint cells the projection has observed holding what it wanted. `0` when nothing is confirmed. |
 | `buildings[].status` | string | `not_started`, `in_progress`, `conflicted` or `complete`. |
-| `buildings[].conflict_x`, `buildings[].conflict_y`, `buildings[].conflict_z` | int | Blueprint offsets of the cell that stopped a conflicted projection. Present only when the status is `conflicted`. |
-| `buildings[].conflict_kind` | string | The kind actually found in that cell. Present only when the status is `conflicted`. |
+| `buildings[].conflict` | compound | The one cell that stopped a conflicted projection. Present only when the status is `conflicted`. |
+| `buildings[].conflict.x`, `buildings[].conflict.y`, `buildings[].conflict.z` | int | Blueprint offsets of that cell. |
+| `buildings[].conflict.observed` | string | The kind actually found in that cell. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
@@ -134,7 +137,8 @@ why a conflicted projection is persisted rather than resolved.
 | 6 | + `seed` | the deterministic-randomness build |
 | 7 | + `people` with projection epoch/active state | the player-interest/person-projection build |
 | 8 | + person `life_state`; typed `settlement_founded` / `person_died` history | the terminal-death build |
-| 9 | + `buildings`, with per-cell projection progress and an optional conflict | this build |
+| 9 | + `buildings`, with per-cell projection progress and an optional conflict | the building-projection build |
+| 10 | + `construction_work` / `construction_required` on each building | this build |
 
 ## When it is written
 
@@ -164,6 +168,15 @@ most a hard crash can lose is a few minutes of simulation.
    empty because a pre-schema-7 world could not have recorded logical people. A missing person
    `life_state` means alive because schema 7 had only living people; a missing history `type` means
    `settlement_founded` because schemas 3–7 had only that fact type.
+
+   A building with no `construction_work` is **finished constructing**, and a missing
+   `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
+   from the file, and it is the only reading that keeps a schema 9 world loadable: under schema 9 a
+   declared building was already the finished thing, so a world whose projection progress is
+   `complete` would otherwise be a document the core refuses, because a projection may not outrun
+   its construction. The alternative default — not started — was considered and rejected: it would
+   have made every existing world's buildings re-construct for three in-game hours, which is a claim
+   the file cannot support ([ADR-0012](adr/0012-logical-construction.md)).
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
 4. `Settlements.restore(...)` rebuilds settlements and `Persons.restore(...)` rebuilds people,

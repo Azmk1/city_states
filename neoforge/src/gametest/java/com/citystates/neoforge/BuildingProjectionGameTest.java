@@ -9,6 +9,8 @@ import com.citystates.simulation.building.BuildingBlueprint;
 import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
@@ -39,7 +41,9 @@ import net.neoforged.neoforge.event.RegisterGameTestsEvent;
  * alone, and that the cells the model approves are the cells that end up in the world. Those need
  * a real server, so they are checked here.
  *
- * <p>Each test calls {@link BuildingProjector#projectCycle} directly rather than waiting for the
+ * <p>Each test finishes its building's construction first, because a projection is not allowed to
+ * run before that; the construction side of the seam is in {@link BuildingConstructionGameTest}.
+ * Each test also calls {@link BuildingProjector#projectCycle} directly rather than waiting for the
  * poll. That is a deliberate choice and not a shortcut around it. In 26.2 a GameTest's deferred
  * callbacks run outside the one place the framework catches exceptions, so a condition that has to
  * wait for many poll cycles can only be expressed by polling, and a failure to poll correctly
@@ -140,6 +144,23 @@ final class BuildingProjectionGameTest {
         return BuildingBlocks.cellPosition(building.anchor(), building.baseY(), cell);
     }
 
+    /**
+     * Finishes the building's construction on the real hourly cadence, because a projection has
+     * nothing to do until the model says the building exists in the world.
+     */
+    private static void constructFully(ServerSimulation active, BuildingId id) {
+        long guard = 0L;
+        long limit = ConstructionSubsystem.INTERVAL_TICKS * (Construction.DEFAULT_REQUIRED_WORK + 1L);
+        while (!building(active, id).construction().isComplete()) {
+            if (guard >= limit) {
+                throw new IllegalStateException("building " + id.value()
+                        + " did not finish constructing within " + limit + " ticks");
+            }
+            active.simulation().tick();
+            guard++;
+        }
+    }
+
     private static void setBlock(ServerLevel level, BlockPos position, Block block) {
         level.setBlock(position, block.defaultBlockState(), 3);
     }
@@ -194,6 +215,7 @@ final class BuildingProjectionGameTest {
             }
             setBlock(level, outside, Blocks.DIRT);
 
+            constructFully(active, id);
             active.simulation().requestBuildingProjection(id);
 
             int placed = 0;
@@ -272,6 +294,7 @@ final class BuildingProjectionGameTest {
             BlockPos blockedAt = positionOf(building, blocked);
             setBlock(level, blockedAt, Blocks.DIRT);
 
+            constructFully(active, id);
             active.simulation().requestBuildingProjection(id);
             active.buildingProjector().projectCycle(active, level.getServer(), id);
 
@@ -342,7 +365,10 @@ final class BuildingProjectionGameTest {
     // Test three: unloaded chunks
     // ------------------------------------------------------------------------------------------
 
-    /** A building whose cells are in an unloaded chunk is skipped, and the chunk stays unloaded. */
+    /**
+     * A finished building whose cells are in an unloaded chunk is skipped, and the chunk stays
+     * unloaded — which is the whole physical half of "the model finished it hours ago".
+     */
     private static final class SkippingUnloadedProjection extends GameTestInstance {
 
         private static final MapCodec<SkippingUnloadedProjection> CODEC =
@@ -373,6 +399,11 @@ final class BuildingProjectionGameTest {
             assertTrue(!level.isLoaded(firstCell),
                     "the test needs a cell in an unloaded chunk, but its chunk is already loaded");
 
+            // Constructed logically, three in-game hours later, with the chunk never loaded: the
+            // construction of this building is finished before the projection is even requested.
+            constructFully(active, id);
+            assertTrue(!level.isLoaded(firstCell),
+                    "constructing a building loaded its chunk, which is a force-load");
             simulation.requestBuildingProjection(id);
             int placed = active.buildingProjector().projectCycle(active, level.getServer(), id);
 
@@ -380,7 +411,8 @@ final class BuildingProjectionGameTest {
             assertTrue(!level.isLoaded(firstCell),
                     "projecting an unloaded building loaded its chunk, which is a force-load");
 
-            // The building is unaffected: still there, still owned, still waiting, not complete.
+            // The building is unaffected: still there, still owned, still finished being built,
+            // still waiting for the world to look at it.
             Building skipped = building(active, id);
             assertTrue(skipped.projection().status() == BuildingProjection.Status.IN_PROGRESS,
                     "a skipped building should still be waiting, but it is "
@@ -388,6 +420,8 @@ final class BuildingProjectionGameTest {
             assertTrue(skipped.projection().confirmedCount() == 0,
                     "a skipped building must not confirm any cell");
             assertTrue(!skipped.isComplete(), "a skipped building must not be complete");
+            assertTrue(skipped.construction().isComplete(),
+                    "a skipped projection must not disturb the finished construction");
             helper.succeed();
         }
 

@@ -65,6 +65,19 @@ class BuildingsTest {
         assertEquals(one.ids(), other.ids());
     }
 
+    /** A new building starts unbuilt, with no projection started on its behalf. */
+    @Test
+    void aCreatedBuildingStartsConstructingAndNotProjecting() {
+        Buildings buildings = Buildings.empty();
+
+        Building building = buildings.create(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(0, 0), 64);
+
+        assertEquals(Construction.starting(), building.construction());
+        assertEquals(0L, building.construction().work());
+        assertEquals(BuildingProjection.Status.NOT_STARTED, building.projection().status());
+    }
+
     @Test
     void restoreKeepsTheGivenOrderAndContinuesTheIdSequence() {
         Buildings original = Buildings.empty();
@@ -104,9 +117,9 @@ class BuildingsTest {
         WorldPosition anchor = WorldPosition.overworld(0, 0);
 
         assertThrows(IllegalArgumentException.class, () -> new Building(id, BuildingType.HALL,
-                SettlementId.of(1L), anchor, 400, BuildingProjection.notStarted()));
+                SettlementId.of(1L), anchor, 400, Construction.starting(), BuildingProjection.notStarted()));
         assertThrows(IllegalArgumentException.class, () -> new Building(id, BuildingType.HALL,
-                SettlementId.of(1L), anchor, -500, BuildingProjection.notStarted()));
+                SettlementId.of(1L), anchor, -500, Construction.starting(), BuildingProjection.notStarted()));
     }
 
     /** The blueprint's vertical extent has to fit under the anchor it is given. */
@@ -116,7 +129,7 @@ class BuildingsTest {
 
         assertThrows(IllegalArgumentException.class, () -> new Building(BuildingId.of(1L),
                 BuildingType.HALL, SettlementId.of(1L), WorldPosition.overworld(0, 0), tooHigh,
-                BuildingProjection.notStarted()));
+                Construction.starting(), BuildingProjection.notStarted()));
     }
 
     @Test
@@ -126,6 +139,7 @@ class BuildingsTest {
         assertNotEquals(0L, oneBitTooMany, "the blueprint must have at least one cell");
         assertThrows(IllegalArgumentException.class, () -> new Building(BuildingId.of(1L),
                 BuildingType.HALL, SettlementId.of(1L), WorldPosition.overworld(0, 0), 64,
+                Construction.starting(),
                 new BuildingProjection(oneBitTooMany, BuildingProjection.Status.IN_PROGRESS,
                         java.util.Optional.empty())));
     }
@@ -135,12 +149,14 @@ class BuildingsTest {
     void aCompleteProjectionMustHaveConfirmedEveryCell() {
         int cells = BuildingBlueprint.cellCount(BuildingType.HALL);
         WorldPosition anchor = WorldPosition.overworld(0, 0);
+        Construction finished = new Construction(Construction.DEFAULT_REQUIRED_WORK,
+                Construction.DEFAULT_REQUIRED_WORK);
 
         assertThrows(IllegalArgumentException.class, () -> new Building(BuildingId.of(1L),
-                BuildingType.HALL, SettlementId.of(1L), anchor, 64,
+                BuildingType.HALL, SettlementId.of(1L), anchor, 64, finished,
                 new BuildingProjection(1L, BuildingProjection.Status.COMPLETE, java.util.Optional.empty())));
         assertThrows(IllegalArgumentException.class, () -> new Building(BuildingId.of(1L),
-                BuildingType.HALL, SettlementId.of(1L), anchor, 64,
+                BuildingType.HALL, SettlementId.of(1L), anchor, 64, finished,
                 new BuildingProjection(BuildingBlueprint.fullMask(BuildingType.HALL),
                         BuildingProjection.Status.IN_PROGRESS, java.util.Optional.empty())));
     }

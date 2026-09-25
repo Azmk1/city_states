@@ -3,6 +3,7 @@ package com.citystates.neoforge;
 import com.citystates.neoforge.persistence.SavedSimulationState;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldSimulation;
@@ -113,14 +114,16 @@ public final class ServerSimulation {
                 SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random,
                 persons, buildings);
 
-        // The world's autonomous systems, registered here and nowhere else. Both run on a coarse
-        // cadence: population once per simulated day, subsistence drift once every ten days. No
-        // player action, no per-tick cost, and settlements themselves remain state that nothing
-        // ticks. Order is the order listed: population reacts to the capacity as of the previous
-        // drift on a shared boundary, which is a fixed, documented rule rather than an accident.
-        // See docs/adr/0007-population.md and docs/adr/0010-deterministic-randomness.md.
-        WorldSimulation simulation = new WorldSimulation(context,
-                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+        // The world's autonomous systems, registered here and nowhere else. All of them run on a
+        // coarse cadence: population once per simulated day, subsistence drift once every ten days,
+        // building construction once per in-game hour. No player action, no per-tick cost, and
+        // settlements and buildings themselves remain state that nothing ticks. Order is the order
+        // listed: population reacts to the capacity as of the previous drift on a shared boundary,
+        // which is a fixed, documented rule rather than an accident.
+        // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md and
+        // docs/adr/0012-logical-construction.md.
+        WorldSimulation simulation = new WorldSimulation(context, List.of(
+                new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem()));
         simulation.restoreTick(restored.tick());
         int invalidatedProjections = simulation.recoverPersonProjections();
 
@@ -134,13 +137,17 @@ public final class ServerSimulation {
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
                         + "{} person(s), {} building(s), {} historical fact(s), {} subsystem(s), seed={}, "
-                        + "persistent={}, invalidated projection(s)={}, building projections: {})",
+                        + "persistent={}, invalidated projection(s)={}, building construction: {}, "
+                        + "building projections: {})",
                 simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(),
                 buildings.size(), history.size(),
                 simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections,
-                // A half-built projection is resumed by the poll from exactly this state, so the
-                // line is how an operator sees that a restart picked up where it left off rather
-                // than starting the building again.
+                // Both halves are reported because they can legitimately disagree: a half-built
+                // projection is resumed by the poll from exactly this state, and a building whose
+                // construction is still running is resumed by the hourly pass. So the line is how an
+                // operator sees that a restart picked up where it left off rather than starting
+                // again.
+                BuildingSummary.constructions(buildings.all()),
                 BuildingSummary.projections(buildings.all()));
     }
 

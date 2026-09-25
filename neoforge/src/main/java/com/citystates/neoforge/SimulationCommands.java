@@ -363,8 +363,12 @@ public final class SimulationCommands {
                     "Created building " + building.id().value() + " (" + building.type() + ") in settlement "
                             + settlementId.value() + ", anchored at " + building.anchor() + " base y "
                             + building.baseY() + ".",
-                    "It exists logically with no blocks placed. Request its physical projection with "
-                            + "`/citystates building project " + building.id().value() + "`."));
+                    "It exists logically with no blocks placed, and it is already constructing. Its "
+                            + "construction needs " + building.construction().required() + " unit(s) of work"
+                            + " and no observation of the world at all.",
+                    "Request its physical projection with `/citystates building project "
+                            + building.id().value() + "`; nothing is placed before the construction"
+                            + " is complete."));
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
@@ -425,6 +429,7 @@ public final class SimulationCommands {
         lines.add("  people: " + simulation.persons().size());
         lines.add("  buildings: " + simulation.buildings().size() + " ("
                 + BuildingSummary.projections(simulation.buildings().all()) + ")");
+        lines.add("  construction: " + BuildingSummary.constructions(simulation.buildings().all()));
         lines.add("  historical facts: " + simulation.history().size());
         // The seed is here so an operator reproducing a surprising world can read it off the status
         // line and reproduce it. Read-only: there is no command that changes it.
@@ -504,10 +509,12 @@ public final class SimulationCommands {
     /**
      * The lines {@code /citystates building info <id>} prints, or {@code null} for an unknown id.
      *
-     * <p>The projection line is the one an operator actually needs: how far the physical work has
-     * got, and whether it is stopped. When it is stopped, the conflict line names the cell and what
-     * was found there, which is the difference between "the projection is not finishing" and
-     * "somebody's block is in the way".
+     * <p>Construction and projection are reported separately because they are two different
+     * questions, and the interesting case is the one where they disagree: a finished building with
+     * no confirmed cells is a building the model has finished and the world has not looked at, which
+     * is the normal state of a city far from anybody. When a projection is stopped, the conflict
+     * line names the cell and what was found there, which is the difference between "the projection
+     * is not finishing" and "somebody's block is in the way".
      */
     static List<String> buildingInfoLines(WorldSimulation simulation, BuildingId id) {
         return simulation.buildings().find(id).map(building -> {
@@ -517,6 +524,9 @@ public final class SimulationCommands {
             lines.add("  settlement: " + building.settlementId().value());
             lines.add("  anchor: " + building.anchor() + ", base y " + building.baseY());
             lines.add("  blueprint: " + building.cellCount() + " cell(s)");
+            lines.add("  construction: " + building.construction().work() + " of "
+                    + building.construction().required() + " unit(s) ("
+                    + building.construction().status().label() + ")");
             lines.add("  projection: " + building.projection().status().persistedId() + " ("
                     + building.projection().confirmedCount() + " of " + building.cellCount()
                     + " cell(s) confirmed)");
@@ -530,16 +540,24 @@ public final class SimulationCommands {
     /**
      * The lines {@code /citystates building project <id>} prints.
      *
-     * <p>States the two bounds an operator would otherwise have to take on trust: the per-cycle cell
-     * budget, and that no chunk is ever force-loaded. Both are the reason requesting a projection
-     * cannot spike the server or drag in unloaded terrain.
+     * <p>States the three bounds an operator would otherwise have to take on trust: that nothing is
+     * placed before the construction is complete, the per-cycle cell budget, and that no chunk is
+     * ever force-loaded. All three are the reason requesting a projection cannot spike the server,
+     * build a building early, or drag in unloaded terrain.
      */
     static List<String> projectionStatusLines(Building building) {
         return List.of(
                 "Building " + building.id().value() + " projection: "
                         + building.projection().status().persistedId() + " ("
                         + building.projection().confirmedCount() + " of " + building.cellCount()
-                        + " cell(s) confirmed).",
+                        + " cell(s) confirmed), construction "
+                        + building.construction().work() + " of " + building.construction().required()
+                        + " unit(s) (" + building.construction().status().label() + ").",
+                building.construction().isComplete()
+                        ? "The construction is complete, so the projection may place blocks as soon "
+                                + "as the chunk is loaded."
+                        : "The construction is not complete, so nothing will be placed until it is;"
+                                + " the request stands and the projection begins by itself afterwards.",
                 "Physical work is bounded to " + BuildingProjection.MAX_CELLS_PER_CYCLE
                         + " cell(s) per cycle and never force-loads a chunk; a cell that is already"
                         + " correct is not rewritten.",

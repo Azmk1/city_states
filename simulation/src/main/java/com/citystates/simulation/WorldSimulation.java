@@ -71,8 +71,8 @@ public final class WorldSimulation {
     }
 
     /**
-     * The world's buildings. Owned by the context and never advanced merely because they exist: a
-     * building is a fact, and its projection advances only when the glue asks for work.
+     * The world's buildings. Owned by the context. Construction is advanced by a subsystem on its
+     * own coarse cadence, and a building's projection advances only when the glue asks for work.
      */
     public Buildings buildings() {
         return context.buildings();
@@ -162,8 +162,10 @@ public final class WorldSimulation {
      * Declares one logical building owned by an existing settlement.
      *
      * <p>This is the whole of "a building exists": no block is placed, nothing is loaded, and the
-     * building is immediately persistent. Its physical projection is a separate, explicitly
-     * requested step, which is what makes the logical and physical lives separable.
+     * building is immediately persistent. It starts constructing at once, on simulated time alone,
+     * and its physical projection is a separate, explicitly requested step which may do nothing
+     * until the construction is complete — which is what makes the logical and physical lives
+     * separable, and what lets a city be finished in a world nobody is in.
      *
      * @throws IllegalArgumentException if the settlement does not exist, so a building can never
      *     refer to an owner the world does not have
@@ -180,7 +182,9 @@ public final class WorldSimulation {
     /**
      * Asks for a building's physical projection, or resumes one paused on a recorded conflict.
      *
-     * <p>Idempotent: a second request while projecting, or after completing, changes nothing.
+     * <p>Idempotent: a second request while projecting, or after completing, changes nothing. It is
+     * also a standing intent rather than a start signal — a request made while the building is
+     * still constructing is accepted, and the projection begins by itself once it is finished.
      */
     public Building requestBuildingProjection(BuildingId id) {
         return context.buildings().requestProjection(id);
@@ -191,7 +195,8 @@ public final class WorldSimulation {
      *
      * <p>The budget is the caller's bound on one cycle's work, and the model hands back at most that
      * many cells. Confirmed cells are never returned again, so the cost of finishing a building is
-     * proportional to the work left rather than to the size of the structure.
+     * proportional to the work left rather than to the size of the structure. Nothing is handed back
+     * at all until the building's construction is complete.
      */
     public List<Buildings.PendingCell> buildingWork(BuildingId id, int budget) {
         return context.buildings().pendingWork(id, budget);
@@ -205,7 +210,8 @@ public final class WorldSimulation {
      * cell in an unloaded chunk is skipped, and anything else is preserved and recorded as the
      * conflict that pauses this building. Confirmations are derived from what the world is observed
      * to hold, never from the fact that a write was requested, so an interruption between the two
-     * cannot leave a building claiming a block it never placed.
+     * cannot leave a building claiming a block it never placed. A building that has not finished
+     * constructing is left exactly as it is.
      */
     public Buildings.ProjectionStep applyBuildingWork(BuildingId id, List<CellObservation> observations) {
         return context.buildings().applyWork(id, observations);

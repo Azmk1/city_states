@@ -233,6 +233,30 @@ observation finds it holding what was wanted, so a crash between the write and t
 resumes instead of leaving a building that claims a block it never placed. The cost is that a
 projection needs one extra cycle to finish a cell, and that is the whole trade.
 
+## The logical and physical halves of a building are allowed to disagree
+
+A building is finished being built by the simulation, hours before its blocks exist. That gap is
+the point of the construction model, and it puts an ordering rule in front of the whole physical
+half: **a projection may not do anything until the building's construction is complete.**
+
+The rule is enforced three times over — `Buildings.pendingWork` and `Buildings.applyWork` refuse an
+unfinished building, and `BuildingProjector` checks again before touching a level — because the
+property is the entire claim. The world may lag the model by as long as it likes; it may never lead
+it. `Building` itself refuses to be constructed with a complete projection and an unfinished
+construction, so a save file that claims otherwise is unreadable rather than believed.
+
+A projection request is a standing intent rather than a start signal, so an operator can ask for a
+building the moment it is declared and the projection begins by itself when the construction
+finishes. After that point everything is the same bounded, resumable, no-force-loading work
+described above: a finished building whose chunk is loaded is projected within seconds, and one
+whose chunk is unloaded waits, costing a status check per second, until somebody is near.
+[ADR-0012](adr/0012-logical-construction.md).
+
+The two states are reported separately — the startup log and `/citystates status` both give a
+construction breakdown and a projection breakdown — because a world where one building is finished
+being built and a different one is finished being materialized is the ordinary state of a city, and
+an operator needs to be able to tell those two apart.
+
 ## Crash-safe, idempotent, resumable projection work
 
 Physical world mutation is the first thing in this project that can stall a server tick, and the
@@ -251,15 +275,22 @@ build, resume or reconcile — the resume rule is the same data the projection w
 
 - **Bounded.** At most `MAX_CELLS_PER_CYCLE` (8) cells of one building per cycle, on the same
   twenty-tick cadence as the interest poll. The bound is a constant in the core, not a tuning knob
-  in the adapter, so the per-cycle cost of a projection is checkable without launching a game.
+  in the adapter, so the per-cycle cost of a projection is checkable without launching a game. A
+  building whose construction is unfinished is skipped before any of this, so a city that is still
+  being built costs one status check per building per second.
 - **Idempotent.** Observations for already-confirmed cells are ignored, so repeating a cycle cannot
   duplicate an effect. A completed building is not polled at all, and a paused one costs one status
   check.
 - **Resumable.** Progress is persisted, and a restart picks up at the first unconfirmed cell. A real
   dedicated server was verified restoring a finished, a half-built and a paused building from one
-  save file and reporting all three states on startup.
+  save file and reporting all three states on startup, and a mid-construction restart was verified
+  preserving exact progress — `1 of 3` and `2 of 3` units on two different buildings, read back
+  through the live command surface before a single construction pass had run.
 - **No force-loading.** A cell in an unloaded chunk is skipped and reported as such, so an unbuilt
-  building in a far chunk costs one status check and never drags the chunk in.
+  building in a far chunk costs one status check and never drags the chunk in. Verified on a real
+  dedicated server with no players online: a finished building's projection was requested and left
+  at zero confirmed cells for as long as the server ran, and the blocks appeared only after an
+  operator force-loaded the chunk with a vanilla command.
 
 What is deliberately absent is a second scheduler. Buildings are polled by the same tick handler as
 persons, on the same cadence, with their own bound — not by a general projection framework that
