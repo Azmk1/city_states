@@ -1,0 +1,17 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+    }
+}
+
+plugins {
+    // Lets Gradle provision the Java 25 toolchain that Minecraft 26.2 requires when the
+    // local machine does not already have it.
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '1.0.0'
+}
+
+rootProject.name = 'city-states'
+
+// Module boundaries are load-bearing, see docs/adr/0002-module-boundaries.md
+include 'simulation' // pure Java simulation core; Minecraft must never appear on this classpath
+include 'neoforge'   // NeoForge glue; the only module allowed to touch Minecraft

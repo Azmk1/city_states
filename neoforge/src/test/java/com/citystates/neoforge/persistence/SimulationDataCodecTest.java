@@ -1,0 +1,358 @@
+package com.citystates.neoforge.persistence;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.WorldDimension;
+import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.WorldSimulation;
+import com.citystates.simulation.WorldView;
+import com.citystates.simulation.data.PersistedFields;
+import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.data.SimulationDataMigrations;
+import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.settlement.PopulationSubsystem;
+import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.Settlements;
+import java.util.List;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Headless integration test for the persistence boundary: the real codec, real NBT operations and
+ * the real migration chain, with no game running.
+ *
+ * <p>This is where the glue stops being untested. The core's unit tests prove the model round-trips
+ * through {@link SimulationData}; this proves the bytes do, and that a file written by any previous
+ * schema still loads.
+ */
+class SimulationDataCodecTest {
+
+    private static final WorldView NO_WORLD = new WorldView() {
+        @Override
+        public long worldGameTime() {
+            return 0L;
+        }
+
+        @Override
+        public boolean isChunkLoaded(int chunkX, int chunkZ) {
+            return false;
+        }
+    };
+
+    @Test
+    void roundTripsSettlementStateThroughNbt() {
+        SimulationData data = dataWithTwoSettlements();
+
+        assertEquals(data, decode(encode(data)));
+    }
+
+    @Test
+    void roundTripsFoundingHistoryThroughNbt() {
+        SimulationData data = dataWithHistory();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(2, decoded.history().size());
+        SettlementFounded first = (SettlementFounded) decoded.history().get(0);
+        assertEquals("Aquileia", first.settlement().name());
+        assertEquals(WorldDimension.OVERWORLD, first.settlement().location().dimension());
+        SettlementFounded second = (SettlementFounded) decoded.history().get(1);
+        assertEquals("minecraft:the_nether", second.settlement().location().dimension().id());
+    }
+
+    /** The on-disk vocabulary is owned by the core, so this pins the glue to {@link PersistedFields}. */
+    @Test
+    void writesTheFieldNamesTheCoreDeclares() {
+        CompoundTag encoded = encode(dataWithHistory());
+
+        assertTrue(encoded.contains(PersistedFields.DATA_VERSION));
+        assertTrue(encoded.contains(PersistedFields.TICK));
+        assertTrue(encoded.contains(PersistedFields.HISTORY));
+
+        ListTag settlements = encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow();
+        assertEquals(2, settlements.size());
+        for (Tag settlement : settlements) {
+            CompoundTag asCompound = (CompoundTag) settlement;
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_ID));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_NAME));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_FOUNDED_AT));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_POPULATION));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_DIMENSION));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_X));
+            assertTrue(asCompound.contains(PersistedFields.SETTLEMENT_Z));
+        }
+        // Written explicitly even when it is the overworld, so a future change of default cannot
+        // reinterpret data written today.
+        assertEquals(List.of("minecraft:overworld", "minecraft:the_nether"), settlements.stream()
+                .map(settlement -> ((CompoundTag) settlement)
+                        .getString(PersistedFields.SETTLEMENT_DIMENSION).orElseThrow())
+                .toList());
+
+        CompoundTag firstFact = (CompoundTag) encoded.getList(PersistedFields.HISTORY).orElseThrow().get(0);
+        assertTrue(firstFact.contains(PersistedFields.HISTORY_AT));
+        assertTrue(firstFact.contains(PersistedFields.HISTORY_SETTLEMENT));
+        assertTrue(((CompoundTag) firstFact.get(PersistedFields.HISTORY_SETTLEMENT)).contains(PersistedFields.SETTLEMENT_NAME));
+    }
+
+    @Test
+    void roundTripsAWorldWithNoSettlementsOrHistoryYet() {
+        SimulationData empty = SimulationData.fresh();
+
+        assertEquals(empty, decode(encode(empty)));
+    }
+
+    /**
+     * A world with nothing in it still has a shape. This is a regression test for a real defect:
+     * {@code optionalFieldOf(name, List.of())} omits the field whenever the value equals the default,
+     * so the empty history silently vanished from every file this build wrote, leaving a document
+     * whose shape depended on a default and which only the version number distinguished from a
+     * schema-1 file. Found by loading a real world, not by a test — hence this test.
+     */
+    @Test
+    void alwaysWritesTheListFieldsEvenWhenTheyAreEmpty() {
+        CompoundTag encoded = encode(SimulationData.fresh());
+
+        assertTrue(encoded.contains(PersistedFields.SETTLEMENTS));
+        assertTrue(encoded.contains(PersistedFields.HISTORY));
+        assertTrue(encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow().isEmpty());
+        assertTrue(encoded.getList(PersistedFields.HISTORY).orElseThrow().isEmpty());
+        assertEquals(SimulationData.fresh(), decode(encoded));
+    }
+
+    /**
+     * The compatibility guarantee, at the byte level: a version 1 file has no {@code settlements}
+     * field at all, because the build that wrote it had never heard of settlements.
+     */
+    @Test
+    void decodesAversionOneDocumentThatHasNoSettlementsField() {
+        CompoundTag writtenByVersionOne = new CompoundTag();
+        writtenByVersionOne.putInt(PersistedFields.DATA_VERSION, 1);
+        writtenByVersionOne.putLong(PersistedFields.TICK, 12_000L);
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionOne)
+                .getOrThrow();
+        assertTrue(decoded.settlements().isEmpty());
+        assertTrue(decoded.history().isEmpty());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertTrue(migrated.isCurrent());
+        assertEquals(12_000L, migrated.tick());
+        assertTrue(migrated.settlements().isEmpty());
+        assertTrue(migrated.history().isEmpty());
+    }
+
+    /**
+     * The upgrade path for the build that shipped settlements but did not yet know about dimensions
+     * or history: locations without a dimension meant the overworld, and history stays empty rather
+     * than being back-filled from founding times we happen to know.
+     */
+    @Test
+    void decodesAVersionTwoDocumentWithoutDimensionsOrHistory() {
+        CompoundTag writtenByVersionTwo = encode(dataWithTwoSettlements());
+        writtenByVersionTwo.putInt(PersistedFields.DATA_VERSION, 2);
+        writtenByVersionTwo.remove(PersistedFields.HISTORY);
+        for (Tag settlement : writtenByVersionTwo.getList(PersistedFields.SETTLEMENTS).orElseThrow()) {
+            ((CompoundTag) settlement).remove(PersistedFields.SETTLEMENT_DIMENSION);
+        }
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionTwo)
+                .getOrThrow();
+
+        for (Settlement settlement : decoded.settlements()) {
+            assertEquals(WorldDimension.OVERWORLD, settlement.location().dimension());
+        }
+        assertTrue(decoded.history().isEmpty());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertTrue(migrated.isCurrent());
+        assertEquals(2, migrated.settlements().size());
+        assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
+    }
+
+    /**
+     * The documented cost of tolerating a missing dimension: a document that lost the field is read
+     * as the overworld rather than rejected. Accepted, because the alternative is one decoder per
+     * schema version; see {@code docs/adr/0005-dimension-aware-locations.md}.
+     */
+    @Test
+    void readsADocumentWithoutADimensionAsTheOverworld() {
+        CompoundTag stripped = encode(dataWithTwoSettlements());
+        for (Tag settlement : stripped.getList(PersistedFields.SETTLEMENTS).orElseThrow()) {
+            ((CompoundTag) settlement).remove(PersistedFields.SETTLEMENT_DIMENSION);
+        }
+
+        SimulationData decoded = SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, stripped).getOrThrow();
+
+        assertEquals(SimulationData.CURRENT_VERSION, decoded.dataVersion());
+        for (Settlement settlement : decoded.settlements()) {
+            assertEquals(WorldDimension.OVERWORLD, settlement.location().dimension());
+        }
+    }
+
+    /**
+     * The upgrade path for the build that shipped history: a version 3 document has no population
+     * field anywhere, and every settlement it does have — and every settlement its founding facts
+     * carry — takes the founding baseline. The baseline is written back on the next save, and no
+     * time is credited for however long the world has been running.
+     */
+    @Test
+    void decodesAVersionThreeDocumentWithoutPopulationUsingTheFoundingBaseline() {
+        CompoundTag writtenByVersionThree = encode(dataWithHistory());
+        writtenByVersionThree.putInt(PersistedFields.DATA_VERSION, 3);
+        stripPopulation(writtenByVersionThree.getList(PersistedFields.SETTLEMENTS).orElseThrow());
+        for (Tag fact : writtenByVersionThree.getList(PersistedFields.HISTORY).orElseThrow()) {
+            stripPopulation(((CompoundTag) fact).getCompound(PersistedFields.HISTORY_SETTLEMENT).orElseThrow());
+        }
+
+        SimulationData decoded = SimulationDataCodec.CODEC
+                .parse(NbtOps.INSTANCE, writtenByVersionThree)
+                .getOrThrow();
+
+        assertEquals(3, decoded.dataVersion());
+        for (Settlement settlement : decoded.settlements()) {
+            assertEquals(Settlement.INITIAL_POPULATION, settlement.population());
+        }
+        for (HistoricalFact fact : decoded.history()) {
+            assertEquals(Settlement.INITIAL_POPULATION,
+                    ((SettlementFounded) fact).settlement().population());
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertTrue(migrated.isCurrent());
+        assertEquals(2, migrated.settlements().size());
+        assertEquals(2, migrated.history().size());
+        for (Settlement settlement : migrated.settlements()) {
+            assertEquals(Settlement.INITIAL_POPULATION, settlement.population());
+        }
+    }
+
+    /**
+     * A negative population is a corrupt file, not a settlement that needs clamping. Repairing it
+     * would let a world silently grow from a value the player never had.
+     */
+    @Test
+    void rejectsANegativePopulationInsteadOfClampingIt() {
+        CompoundTag corrupted = encode(dataWithTwoSettlements());
+        ((CompoundTag) corrupted.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(0))
+                .putLong(PersistedFields.SETTLEMENT_POPULATION, -1L);
+
+        assertThrows(RuntimeException.class, () -> SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, corrupted));
+    }
+
+    /**
+     * Determinism, at the byte level: two independently built and independently simulated worlds
+     * encode to the same document. This is the property the whole "no random numbers, no per-tick
+     * scanning, creation-ordered snapshots" discipline exists to protect, and it is cheap to assert
+     * at this layer because the encoder is right here.
+     */
+    @Test
+    void twoIdenticalSimulationRunsEncodeToIdenticalBytes() {
+        CompoundTag first = encode(runOneSimulatedYear());
+        CompoundTag second = encode(runOneSimulatedYear());
+
+        assertEquals(first, second);
+    }
+
+    private static void stripPopulation(ListTag settlements) {
+        for (Tag settlement : settlements) {
+            stripPopulation((CompoundTag) settlement);
+        }
+    }
+
+    private static void stripPopulation(CompoundTag settlement) {
+        settlement.remove(PersistedFields.SETTLEMENT_POPULATION);
+    }
+
+    /** Built by simulation and advanced a simulated year, with no hand-written state. */
+    private static SimulationData runOneSimulatedYear() {
+        Settlements settlements = Settlements.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
+                List.of(new PopulationSubsystem()));
+        simulation.restoreTick(1200L);
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        for (int day = 0; day < 365; day++) {
+            long ticks = SimulationTime.TICKS_PER_DAY;
+            for (long i = 0L; i < ticks; i++) {
+                simulation.tick();
+            }
+        }
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+    }
+
+    /**
+     * Bad data must fail loudly rather than be repaired into something plausible. Whether the
+     * core's constructor throws or the codec converts it into a decode error, the loader sees an
+     * exception and treats the file as unreadable — which is the point.
+     */
+    @Test
+    void rejectsInvalidValuesInsteadOfRepairingThem() {
+        CompoundTag corrupted = encode(dataWithTwoSettlements());
+        corrupted.putLong(PersistedFields.TICK, -1L);
+
+        assertThrows(RuntimeException.class, () -> SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, corrupted));
+    }
+
+    /** A fact whose settlement disagrees about the founding time is not a fact we can load. */
+    @Test
+    void rejectsAFoundingFactThatContradictsItsSettlement() {
+        CompoundTag corrupted = encode(dataWithHistory());
+        ListTag history = corrupted.getList(PersistedFields.HISTORY).orElseThrow();
+        ((CompoundTag) history.get(0)).putLong(PersistedFields.HISTORY_AT, 99_999L);
+
+        assertThrows(RuntimeException.class, () -> SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, corrupted));
+    }
+
+    private static SimulationData dataWithTwoSettlements() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        settlements.create("Ravenna", SimulationTime.of(3600L),
+                WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, settlements.all(), List.of());
+    }
+
+    /** Built through the simulation, so the history under test is history the model actually produced. */
+    private static SimulationData dataWithHistory() {
+        Settlements settlements = Settlements.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history), List.of());
+
+        simulation.restoreTick(1200L);
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        for (int i = 0; i < 2400; i++) {
+            simulation.tick();
+        }
+        simulation.foundSettlement("Ravenna",
+                WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
+
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), settlements.all(), history.all());
+    }
+
+    private static CompoundTag encode(SimulationData data) {
+        Tag encoded = SimulationDataCodec.CODEC.encodeStart(NbtOps.INSTANCE, data).getOrThrow();
+        return (CompoundTag) encoded;
+    }
+
+    private static SimulationData decode(Tag tag) {
+        return SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, tag).getOrThrow();
+    }
+}

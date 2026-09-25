@@ -1,0 +1,39 @@
+### Gradle ###
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+### Minecraft modding ###
+# Development run directories (worlds, logs, crash reports) are machine state, not source.
+run/
+*/run/
+runs/
+logs/
+crash-reports/
+*.log
+
+# Local scratch: jars we are studying, ad-hoc extracts, notes we have not written up yet.
+libs/scratch/
+/scratch/
+
+### IDEs ###
+.idea/
+*.iml
+*.ipr
+*.iws
+out/
+.vscode/
+.classpath
+.project
+.settings/
+.apt_generated
+.factorypath
+bin/
+
+### OS ###
+.DS_Store
+Thumbs.db
+
+### Tooling ###
+# Client/editor state, not source.
+.freebuff/

@@ -1,0 +1,155 @@
+# City States
+
+A Minecraft Java mod for a living world: settlements, kingdoms, economies, conflicts and history
+that evolve on their own. The player is an ordinary participant in that world, not its centre.
+
+**Status: the first autonomous behaviour.** Settlements exist as data — identity, name, founding
+time, a dimension-aware location and a population — the world records that they were founded,
+chronologically, and each settlement gains one person at every simulated day boundary whether or not
+a player is watching. Everything persists, survives a restart and validates itself. There is no
+gameplay: no people or NPCs, births, resources, buildings, jobs, territory or politics. What exists
+is the target platform decision, the module boundaries, the persistence contract, the settlement
+model, the history model, one deterministic subsystem and the test setup the simulation will be
+built on.
+
+## Target platform
+
+| | |
+| --- | --- |
+| Minecraft | **26.2** |
+| Loader | **NeoForge 26.2.0.88** |
+| Java | **25** (what Minecraft 26.2 ships) |
+| Build | Gradle 9.2.1 + [ModDevGradle](https://github.com/neoforged/moddevgradle) 2.0.147 |
+| Mod id | `citystates` |
+
+Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](docs/adr/0001-target-platform.md).
+
+## Layout
+
+```
+simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
+  .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
+                    WorldPosition, WorldDimension
+  .../history/      HistoricalFact, SettlementFounded, WorldHistory
+  .../data/         SimulationData, PersistedFields, migration chain
+neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, (later) rendering.
+docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
+              0004 settlements, 0005 dimension-aware locations, 0006 world history,
+              0007 population)
+docs/         persistence.md (schema runbook), testing.md, provenance.md
+```
+
+The split is not cosmetic. `:simulation` compiles, is tested and can be reasoned about with no
+game, no world and no server; `:neoforge` is the only module that knows Minecraft exists. The
+build enforces the boundary: `./gradlew :simulation:checkNoMinecraftReferences` fails if the core
+ever references a Minecraft or NeoForge type. See [docs/adr/0002-module-boundaries.md](docs/adr/0002-module-boundaries.md).
+
+## Invariants
+
+These are the rules the rest of the project will be held to. They are cheap to keep now and
+expensive to retrofit later.
+
+1. **Simulation logic is separable from Minecraft.** The core is a plain library with a
+   deterministic tick. Enforced by the build, not by convention.
+2. **Authoritative simulation state is server-side.** The simulation is advanced from the server
+   tick only, and persisted server-side (`<world>/data/citystates/simulation.dat`). There is no
+   client-side simulation and no client-owned state.
+3. **No per-tick or global scanning.** Cadence is declared per subsystem, the world is read
+   through narrow ports rather than iterated, and the world port deliberately exposes no
+   collection-returning methods. See [docs/adr/0002-module-boundaries.md](docs/adr/0002-module-boundaries.md).
+   Corollary, and the reason settlements can exist today: **state is not a system.** A settlement
+   does not tick, nothing iterates settlements per tick, and a world with a thousand of them costs
+   the same to tick as an empty one. The world's first autonomous behaviour follows the same rule:
+   population is updated once per simulated day by a subsystem, which is zero per-tick cost and one
+   O(n) pass per day. See [docs/adr/0007-population.md](docs/adr/0007-population.md).
+4. **Persistent data is versioned from day one.** Every save file carries a `data_version`, only
+   forward migrations are allowed, and unreadable data is never overwritten. See
+   [docs/persistence.md](docs/persistence.md) and [docs/adr/0003-persistence.md](docs/adr/0003-persistence.md).
+5. **History is a record, not a mechanism.** Facts are typed, appended in time order and saved as
+   state; nothing subscribes to them, dispatches them, or rebuilds anything from them. There is no
+   event bus and no event sourcing here, and adding one has to be a decision with a use case. See
+   [docs/adr/0006-world-history.md](docs/adr/0006-world-history.md).
+6. **Tests are part of the foundation.** The core has unit tests that run in under a second with
+   no game, the glue's codec is tested against real NBT without launching one, and the whole chain
+   is verified by launching the dev server. See [docs/testing.md](docs/testing.md).
+7. **No third-party code without provenance.** Source, licence and what we took must be recorded
+   in [docs/provenance.md](docs/provenance.md) before code is copied.
+
+## Build, test, run
+
+```bash
+./gradlew build              # both modules, all tests, the boundary check
+./gradlew :simulation:test   # the fast lane: the whole simulation core, no Minecraft involved
+./gradlew :neoforge:test     # the persistence boundary: real codec, real NBT, no game launched
+./gradlew :neoforge:runClient
+./gradlew :neoforge:runServer
+```
+
+`build` produces `neoforge/build/libs/citystates-<version>.jar`, which contains the core's classes
+folded in, because a NeoForge mod is loaded from a single jar.
+
+### Verifying the dev server headlessly
+
+The simulation only advances on the server, which makes a headless check worth having. The dev
+server's working directory is `neoforge/run/`; write this into `neoforge/run/server.properties`
+before the first run so it keeps ticking with nobody connected, and so it can be driven remotely:
+
+```properties
+pause-when-empty-seconds=0
+enable-rcon=true
+rcon.port=25575
+rcon.password=citystates-dev
+```
+
+Then, while `./gradlew :neoforge:runServer` is running, `save-all flush` writes the simulation
+data to disk immediately and `stop` shuts the server down cleanly:
+
+```bash
+node -e "..." # any RCON client: connect, auth with the password above, send "save-all flush"
+gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
+```
+
+The simulation data file is compressed NBT whose payload should read `data_version: 4` with a tick
+matching how long the server has been running (at most one save interval behind). Restarting must log
+the tick it resumed from, and what it loaded:
+
+```
+City States simulation started at tick 2400 (data schema v4, 2 settlement(s), 2 historical fact(s), 1 subsystem(s), persistent=true)
+```
+
+Loading a world written by an older build must additionally log the upgrade, must not invent history
+it never had, and should come back with the fields it was missing:
+
+```
+Upgraded simulation data from schema v3 to v4
+```
+
+See [docs/testing.md](docs/testing.md) for what each layer of testing covers, and
+[docs/persistence.md](docs/persistence.md) for the schema itself.
+
+## Open decisions
+
+- **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
+  a real answer before anyone else contributes, and it constrains which projects we can copy from
+  (see [docs/provenance.md](docs/provenance.md)).
+- **Package namespace.** `com.citystates` is a placeholder; it should match wherever this is
+  eventually published.
+- **Version line.** We target a single game version exactly and port deliberately. When NeoForge
+  ships a stable build for 26.3, moving is a decision, not an automatic upgrade.- **What a settlement's location means.** `WorldPosition` is a dimension plus an (x, z) anchor: no
+  height, and no notion of what the settlement occupies in the world. Height has a genuinely awkward
+  migration (it is not recoverable from an old file, so it would have to stay absent rather than
+  defaulted), and the index that answers "which settlement owns this chunk?" without scanning is the
+  next architectural question.
+- **What owns settlement mutation.** Population has one owner already: `PopulationSubsystem`, through
+  a package-private operation with no public setter. Founding has another: `WorldSimulation`.
+  Everything else (rename, move, merge, destruction) still has none, and the next subsystem or
+  command surface will have to be given that job explicitly and narrowly rather than by default.
+- **Id allocation before deletion exists.** Ids are currently `max(existing) + 1`, which is only
+  valid while settlements cannot cease to exist. See
+  [docs/adr/0004-settlements.md](docs/adr/0004-settlements.md).
+- **How history stays bounded.** It grows for the life of a world, and `all()` copies it. Paging and
+  an index are the eventual answers; the trigger should be a measurement, not a feeling.
+- **What the second kind of fact is, and whether the on-disk history format needs a type field.**
+  The current format has no discriminator because there is exactly one kind of fact. The second one
+  is a schema change either way; deciding the shape once, with a real example, is worth more than
+  guessing now.

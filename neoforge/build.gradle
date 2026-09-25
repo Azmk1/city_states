@@ -1,0 +1,95 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev'
+}
+
+// Needed to read :simulation's compiled output below. Cheap (configuration time only) and
+// keeps the alternative -- copy-pasting the core's classes into this module -- off the table.
+evaluationDependsOn(':simulation')
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+// Unit tests run against the Minecraft classpath without launching a game, which is the only way
+// to test the parts of the glue that exist solely because a Codec cannot live in the core. NeoForge
+// loads the test classes as belonging to the mod under test, so it has to be named explicitly.
+neoForge.unitTest {
+    enable()
+    testedMod = neoForge.mods.getByName(mod_id)
+}
+
+dependencies {
+    implementation project(':simulation')
+
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+// ---------------------------------------------------------------------------
+// A NeoForge mod is loaded from a single jar, so the core's classes travel inside the mod
+// jar. Keeping the split at compile time (rather than relying on a separate runtime jar or a
+// nested jar) is what lets the core be unit tested completely on its own.
+// ---------------------------------------------------------------------------
+def simulationClasses = project(':simulation').sourceSets.main.output
+
+tasks.named('jar', Jar) {
+    from simulationClasses
+}
+
+// ---------------------------------------------------------------------------
+// Expand META-INF/neoforge.mods.toml from gradle.properties so mod metadata has exactly one
+// source of truth. Template files are MIT-licensed by the NeoForged project; see
+// docs/provenance.md.
+// ---------------------------------------------------------------------------
+tasks.register('generateModMetadata', ProcessResources) {
+    def replaceProperties = [
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_version            : mod_version,
+            mod_license            : mod_license,
+            mod_description        : mod_description,
+            mod_group_id           : mod_group_id,
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from 'src/main/templates'
+    into layout.buildDirectory.dir('generated/sources/modMetadata')
+}
+
+sourceSets.main.resources.srcDir tasks.named('generateModMetadata')
+neoForge.ideSyncTask tasks.named('generateModMetadata')

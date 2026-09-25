@@ -1,0 +1,116 @@
+package com.citystates.simulation.data;
+
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * Upgrades persisted simulation data from older schemas to {@link SimulationData#CURRENT_VERSION}.
+ *
+ * <p>Migrations only ever move forward, one version at a time, so a save from three versions
+ * back is upgraded by running three small, individually testable steps instead of one step that
+ * has to understand every historical layout.
+ *
+ * <p>Failures are loud and non-destructive. If a version cannot be upgraded (unknown older
+ * schema, or data written by a newer build of the mod), {@link UnsupportedDataVersionException}
+ * is thrown and the caller is expected to leave the file untouched rather than overwrite
+ * somebody's save with a guess. The glue module implements that policy.
+ *
+ * <h2>How a step relates to the codec</h2>
+ *
+ * A field that is absent from an older schema is given its <i>historical</i> meaning while the
+ * document is decoded — an absent settlement list meant no settlements, an absent dimension meant the
+ * overworld, an absent history meant nothing had been recorded, an absent population meant the
+ * settlement was never modelled demographically and takes the founding baseline — so by the time a
+ * step runs, the payload already has the current shape. Steps therefore <b>stamp the version and
+ * carry the data forward unchanged</b>. Two rules follow, and they are the whole policy:
+ *
+ * <ol>
+ *   <li><b>Never invent data.</b> A step must not manufacture anything the old schema could not have
+ *       contained. In particular, migrating a world that has settlements but no history must leave
+ *       history empty, even though each settlement's founding time is known and a founding fact could
+ *       be reconstructed from it. History means "this was recorded", not "this can be deduced". The
+ *       one sanctioned default is a value whose absence has only one sensible reading: a
+ *       populationless settlement takes the founding baseline, which is a stated modelling decision
+ *       rather than a fact dug up from a file.
+ *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
+ *       impossible for the old schema to have contained it.
+ * </ol>
+ *
+ * <p>The alternative — version-aware decoding with one codec per schema — would let a step do
+ * transformative work, at the cost of moving schema knowledge into the codec and multiplying the
+ * decode paths that every future version has to keep working. See
+ * {@code docs/adr/0005-dimension-aware-locations.md} and
+ * {@code docs/adr/0007-population.md}.
+ */
+public final class SimulationDataMigrations {
+
+    /** Transforms data at version {@code n} into version {@code n + 1}. */
+    @FunctionalInterface
+    public interface Step {
+        SimulationData apply(SimulationData data);
+    }
+
+    /**
+     * Registered steps, keyed by the version they upgrade <i>from</i>.
+     *
+     * <p>A step must always produce the literal version it is responsible for, never
+     * {@link SimulationData#CURRENT_VERSION}: the day a fifth version exists, the step below must
+     * still turn v1 into v2, not into v5.
+     */
+    private static final Map<Integer, Step> STEPS = Map.of(
+            1, data -> stampAs(2, data),
+            2, data -> stampAs(3, data),
+            3, data -> stampAs(4, data));
+
+    private SimulationDataMigrations() {
+    }
+
+    /** Upgrades data to {@link SimulationData#CURRENT_VERSION}. */
+    public static SimulationData migrate(SimulationData data) {
+        return migrate(data, STEPS, SimulationData.CURRENT_VERSION);
+    }
+
+    /** Records that the document is now written in {@code version}, changing nothing else. */
+    private static SimulationData stampAs(int version, SimulationData data) {
+        return new SimulationData(version, data.tick(), data.settlements(), data.history());
+    }
+
+    /**
+     * Upgrade logic with the step table and target version injected. Exists so that the chain
+     * itself can be tested with synthetic schemas, including the ordering and version-stamping
+     * rules, without inventing real migrations.
+     */
+    public static SimulationData migrate(SimulationData data, Map<Integer, Step> steps, int targetVersion) {
+        Objects.requireNonNull(data, "data");
+        Objects.requireNonNull(steps, "steps");
+        if (targetVersion < 1) {
+            throw new IllegalArgumentException("targetVersion must be >= 1 but was " + targetVersion);
+        }
+
+        int version = data.dataVersion();
+        if (version < 1) {
+            throw new UnsupportedDataVersionException(version, targetVersion,
+                    "the data is not versioned, or its version field is corrupt");
+        }
+        if (version > targetVersion) {
+            throw new UnsupportedDataVersionException(version, targetVersion,
+                    "the data was written by a newer build of the mod");
+        }
+
+        SimulationData current = data;
+        while (version < targetVersion) {
+            Step step = steps.get(version);
+            if (step == null) {
+                throw new UnsupportedDataVersionException(version, targetVersion,
+                        "no migration step is registered for this version");
+            }
+            current = Objects.requireNonNull(step.apply(current), "migration step returned null");
+            if (current.dataVersion() != version + 1) {
+                throw new IllegalStateException("migration from v" + version + " must produce v"
+                        + (version + 1) + " but produced v" + current.dataVersion());
+            }
+            version = current.dataVersion();
+        }
+        return current;
+    }
+}

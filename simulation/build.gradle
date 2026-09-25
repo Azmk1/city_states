@@ -1,0 +1,70 @@
+plugins {
+    id 'java-library'
+}
+
+java {
+    toolchain {
+        // Minecraft 26.2 ships Java 25, so the core targets the same runtime and can use
+        // modern language features without a second target to maintain.
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+    withSourcesJar()
+}
+
+dependencies {
+    testImplementation platform('org.junit:junit-bom:6.1.3')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
+
+// ---------------------------------------------------------------------------
+// Boundary guard
+//
+// The whole point of this module is that it compiles, runs and is tested without
+// Minecraft. That property decays silently, so the build enforces it: any reference to
+// a Minecraft, NeoForge or Mojang type in the compiled core fails `check`.
+//
+// This is a constant-pool scan, which is a deliberate heuristic rather than a proof. It also
+// catches class-name strings used reflectively or as resource paths, which is a feature; the
+// cost is that a legitimate string containing "net/minecraft/" would be a false positive, and
+// that trade is worth it for a check this cheap.
+// ---------------------------------------------------------------------------
+def mainClasses = layout.buildDirectory.dir('classes/java/main')
+
+tasks.register('checkNoMinecraftReferences') {
+    description = 'Fails the build if the simulation core references Minecraft, NeoForge or Mojang types.'
+    group = 'verification'
+
+    dependsOn tasks.named('classes')
+    def classesDir = mainClasses
+    inputs.files(classesDir).withPropertyName('coreClasses')
+
+    doLast {
+        def dir = classesDir.get().asFile
+        def forbidden = ['net/minecraft/', 'net/neoforged/', 'com/mojang/']
+        def offenders = []
+        dir.eachFileRecurse { file ->
+            if (!file.name.endsWith('.class')) {
+                return
+            }
+            def constantPool = new String(file.bytes, 'ISO-8859-1')
+            forbidden.each { marker ->
+                if (constantPool.contains(marker)) {
+                    offenders << "${file.name} references ${marker}"
+                }
+            }
+        }
+        if (!offenders.isEmpty()) {
+            throw new GradleException('The simulation core must stay Minecraft-free. Offenders:\n  '
+                    + offenders.join('\n  '))
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'checkNoMinecraftReferences'
+}

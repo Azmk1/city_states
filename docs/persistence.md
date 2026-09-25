@@ -1,0 +1,197 @@
+# Persistence
+
+How simulation state is stored, when it is written, and what to do when its shape changes.
+
+Decisions behind this document: [adr/0003-persistence.md](adr/0003-persistence.md), with schema
+shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md)
+and [adr/0006-world-history.md](adr/0006-world-history.md).
+
+## What is on disk
+
+```
+<world>/data/citystates/simulation.dat
+```
+
+A gzip-compressed NBT file, written through NeoForge's server-scoped `SavedData`. The vanilla layer
+wraps it as a compound with `data` (our payload) and `DataVersion` (Minecraft's own version). Our
+payload is `SimulationData`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `4`. |
+| `tick` | long | The simulation clock. |
+| `settlements` | list of compound | Every settlement in the world. |
+| `settlements[].id` | long | Stable identity, `>= 1`. |
+| `settlements[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
+| `settlements[].founded_at` | long | Simulation tick the settlement was founded at. |
+| `settlements[].population` | long | Current population, `>= 0`. Absent before schema 4, where it means the founding baseline (100). |
+| `settlements[].dimension` | string | Namespaced dimension id, e.g. `minecraft:overworld`. Absent before schema 3, where it means the overworld. |
+| `settlements[].x`, `settlements[].z` | int | Anchor block coordinates. |
+| `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
+| `history[].at` | long | Simulation tick the fact became true at. |
+| `history[].settlement` | compound | The settlement **as it was founded**, in the same shape as an entry of `settlements`. |
+
+Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
+codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
+in a serialiser.
+
+**`settlements` and `history` are always written, including when empty.** A document this build
+writes has both fields whether or not there is anything in them, so a reader learns the schema's
+shape from the file rather than from the version number plus an assumption. This costs a few bytes
+and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits a field whenever the
+value equals the default, so the obvious spelling of "a list that might be missing" silently dropped
+an empty `history` from every file this build wrote. The codec uses the `Optional`-returning overload
+and applies the default itself; there is a test that pins it.
+
+A fact's `at` must equal the `founded_at` of the settlement it carries. They are separate fields
+because a fact settles what was true at the time and must not be re-derived from later state, and
+they are checked against each other on load because a file where they disagree is not a file we
+understand.
+
+This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
+contractual; the layout of anything else may change.
+
+### Schema history
+
+| Version | Shape | Written by |
+| --- | --- | --- |
+| 1 | clock only | the bootstrap build |
+| 2 | clock + settlements (locations read as overworld) | the settlements build |
+| 3 | + `dimension` on each location, + `history` | the history build |
+| 4 | + `population` on each settlement | this build |
+
+## When it is written
+
+The simulation calls `setDirty()` whenever it has new data to persist, but it never forces a world
+save. The file is flushed when the game flushes dirty saved data:
+
+- **Vanilla autosave**, every `AUTOSAVE_INTERVAL = 6000` ticks (~5 minutes of real time) —
+  `MinecraftServer.java`;
+- **an explicit save**, e.g. `/save-all`, or `save-all flush` over RCON;
+- **server shutdown**.
+
+The rhythm is deliberate: `save()` in the glue runs once a minute so the dirty flag is set promptly
+and the tick loop does no I/O, and the game decides when it is worth touching the disk. Forcing a
+full world save every minute would be exactly the cost this project is designed to avoid, and the
+most a hard crash can lose is a few minutes of simulation.
+
+## What happens on load
+
+1. The server reads `simulation.dat` (creating a fresh state if the world is new).
+2. The codec decodes it. A missing `settlements` list or `history` decodes as empty — that is how v1
+   and v2 files load — a missing `dimension` decodes as the overworld, which is what a location
+   written before schema 3 could only have meant, and a missing `population` decodes as the founding
+   baseline, which is the only population a pre-schema-4 world can be said to have.
+3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
+   server logs `Upgraded simulation data from schema vN to vM`.
+4. `Settlements.restore(...)` rebuilds the settlement set, rejecting duplicate identity.
+5. `WorldHistory.restore(...)` rebuilds history, rejecting facts that are out of chronological order.
+6. The upgraded data is written back on the next save, so an old file is normalised once rather than
+   migrated on every start. A migrated world gains no historical facts it never recorded.
+7. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
+   `restored + 1`: no tick is re-run and none is skipped by a restart.
+
+## Failure policy
+
+| Situation | Behaviour |
+| --- | --- |
+| Version equals `CURRENT_VERSION` | Load normally. |
+| Version older, migration step registered | Upgrade, log, write the upgraded file back. |
+| Version older, **no** step registered | Log an error, start fresh, **write nothing this session**. |
+| Version newer than this build | Log an error, start fresh, **write nothing this session**. |
+| `data_version` missing or `< 1` | Same as above: treated as unreadable, not as "version 1". |
+| Payload fails to decode or validate (bad name, off-world coordinate, negative tick, malformed dimension id) | Same as above. |
+| A negative population | Same as above. A settlement cannot have negative people, so the file is treated as corrupt rather than clamped to a plausible number. |
+| Duplicate settlement ids | Same as above. Two settlements sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
+| A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
+| A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
+
+The common rule: a file we do not fully understand is never written over. The cost is one session of
+simulation progress and a log line for the operator; the alternative is silently replacing a
+year-old world.
+
+## Recipes
+
+**Adding a field that old data can live without.** Add it with a default on the read side (as
+`settlements` does), keep `CURRENT_VERSION` as it is, and note the field in the table above. Old
+files remain meaningful without being touched. Two rules for the codec:
+
+- **Always write it, even when it equals the default.** Use the `Optional`-returning overload and
+  apply the default in the mapping, not `optionalFieldOf(name, default)`, which omits the field when
+the value matches. Only write a defaultable field when it can never be reinterpreted later.
+- **Never let a default carry information the old schema did not have.** A missing dimension means
+  the overworld because that is what a pre-schema-3 location *meant*; a missing height would mean
+  nothing, so it would have to be left absent and modelled as optional.
+
+**Adding a field that changes what the document means — or makes an absence meaningful.** Bump
+`CURRENT_VERSION`, register a `Step` in `SimulationDataMigrations` keyed by the version it upgrades
+*from*, and add tests in both `SimulationDataMigrationsTest` and `SimulationDataCodecTest`.
+
+Version 1 → 2 is exactly this case, and it is worth understanding why it was bumped even though
+`settlements` is readable as absent. A v1 file means "saved by a build that had never heard of
+settlements"; a v2 file with an empty list means "a world where none have been founded". They are
+behaviourally identical today and would be indistinguishable on disk if we had not recorded the
+version — and the migration is the point: the chain now has a real, exercised member before the first
+migration that has to transform data. **A step always produces the literal version it owns**, never
+`CURRENT_VERSION`, so that a later version 3 does not retroactively change what v1 upgrades to.
+
+Version 2 → 3 (dimension-aware locations and history) and version 3 → 4 (population) are the same
+shape for the same reason, plus the standing rule below.**A step stamps the version and carries the payload forward; it never manufactures data.** Absent
+fields get their historical meaning while the document is decoded — no settlements meant no
+settlements, no dimension meant the overworld, no history meant nothing recorded, no population
+meant the founding baseline — so by the time a step runs the payload already has the current shape.
+The consequence worth stating plainly: a v2 world with settlements and no history migrates to a v3
+world with settlements and **no history**, even though every founding time is known and a fact could
+be reconstructed from it. History means "this was recorded", not "this can be deduced". A step must
+also never drop a field it did not create, even if the old schema looks like it could not have
+contained it. See [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
+[adr/0006-world-history.md](adr/0006-world-history.md) and
+[adr/0007-population.md](adr/0007-population.md).
+
+**Renaming or restructuring a field.** Bump the version and migrate. The field names in
+`PersistedFields` are contract, not implementation detail.
+
+**Changing what a value means.** Bump the version even if the layout is unchanged. A world saved
+under the old meaning is not the same world.
+
+**Changing `SettlementId` allocation.** Read
+[adr/0004-settlements.md](adr/0004-settlements.md) first: ids are currently derived as
+`max(existing) + 1`, which is only valid while settlements cannot cease to exist. Deletion turns the
+allocator's high-water mark into persisted state.
+
+## Verifying persistence by hand
+
+The dev server's working directory is `neoforge/run/`. Write this into
+`neoforge/run/server.properties` so it keeps ticking with nobody connected and can be driven
+remotely:
+
+```properties
+pause-when-empty-seconds=0
+enable-rcon=true
+rcon.port=25575
+rcon.password=citystates-dev
+```
+
+Then, while `./gradlew :neoforge:runServer` is running, any RCON client can force a write and a clean
+stop:
+
+```bash
+# send "save-all flush", then "stop"
+gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
+```
+
+Expect `data_version` to be the current schema and `tick` to match how long the server has been
+running (at most one save interval behind). Restarting should log the tick it resumed from and the
+counts it loaded:
+
+```
+City States simulation started at tick 2400 (data schema v4, 2 settlement(s), 2 historical fact(s), 1 subsystem(s), persistent=true)
+```
+
+**The strongest check available today** is to hand-write the previous schema's file and let the real
+server migrate it, because that exercises the loader, the codec, the migration chain and the write
+path together. A v2 file is the shape in the table above without `dimension` or `history`; loading it
+must log `Upgraded simulation data from schema v2 to v3`, report `0 historical fact(s)` — no facts
+invented — and, on the next save, come back as a v3 document whose locations carry an explicit
+`dimension` and which contains an empty `history`. Both of those were wrong the first time they were
+checked by hand, which is the argument for doing it by hand.

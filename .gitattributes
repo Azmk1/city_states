@@ -1,0 +1,17 @@
+# Normalise everything to LF in the repository; the working tree keeps the platform default
+# except where noted below.
+* text=auto
+
+*.java text eol=lf
+*.gradle text eol=lf
+*.properties text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+
+gradlew text eol=lf
+gradlew.bat text eol=crlf
+
+# Binary
+*.jar binary
+*.png binary

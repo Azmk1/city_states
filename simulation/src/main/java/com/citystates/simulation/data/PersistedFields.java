@@ -1,0 +1,67 @@
+package com.citystates.simulation.data;
+
+/**
+ * The canonical names of every field in the persisted simulation data.
+ *
+ * <p>The on-disk vocabulary lives in the core even though the serialisation itself cannot: the glue
+ * module owns the codec, but it builds it from these constants, so there is exactly one place that
+ * decides what a field is called. Renaming a field is therefore a schema change that shows up in
+ * review here.
+ *
+ * <p>These names are part of the permanent contract with every world that has ever been saved.
+ * Renaming one requires a migration; see {@code docs/persistence.md}.
+ */
+public final class PersistedFields {
+
+    /** Schema version of the whole document. Always the first field written. */
+    public static final String DATA_VERSION = "data_version";
+
+    /** The simulation clock. */
+    public static final String TICK = "tick";
+
+    /** The settlement list. */
+    public static final String SETTLEMENTS = "settlements";
+
+    /** Settlement id. */
+    public static final String SETTLEMENT_ID = "id";
+
+    /** Settlement display name. */
+    public static final String SETTLEMENT_NAME = "name";
+
+    /** Simulation tick the settlement was founded at. */
+    public static final String SETTLEMENT_FOUNDED_AT = "founded_at";
+
+    /**
+     * Dimension a settlement sits in. Absent in data written before schema 3, which is read as the
+     * overworld: see {@code docs/adr/0005-dimension-aware-locations.md}.
+     */
+    public static final String SETTLEMENT_DIMENSION = "dimension";
+
+    /**
+     * Current population of a settlement. Absent before schema 4, where it is read as
+     * {@link com.citystates.simulation.settlement.Settlement#INITIAL_POPULATION}: see
+     * {@code docs/adr/0007-population.md}.
+     */
+    public static final String SETTLEMENT_POPULATION = "population";
+
+    /** Settlement anchor X coordinate. */
+    public static final String SETTLEMENT_X = "x";
+
+    /** Settlement anchor Z coordinate. */
+    public static final String SETTLEMENT_Z = "z";
+
+    /** The ordered list of historical facts. Absent before schema 3. */
+    public static final String HISTORY = "history";
+
+    /** Simulation tick a historical fact became true at. */
+    public static final String HISTORY_AT = "at";
+
+    /**
+     * The settlement a founding fact is about, as it was founded. A settled value rather than a
+     * reference: history records what was true at the time, not what is true now.
+     */
+    public static final String HISTORY_SETTLEMENT = "settlement";
+
+    private PersistedFields() {
+    }
+}

@@ -1,0 +1,71 @@
+package com.citystates.simulation;
+
+import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.settlement.Settlements;
+import java.util.Objects;
+
+/**
+ * Everything a subsystem is allowed to see while ticking: the current simulation time, the
+ * read-only view of the world, the world's settlements, and its history.
+ *
+ * <p>Subsystems receive the context rather than reaching for singletons, which keeps the core
+ * testable and keeps "who can touch the world" answerable by reading one type.
+ *
+ * <p>Future shared services (id allocator, persistence handles) belong here too, so that they gain a
+ * single documented home instead of being passed around ad hoc.
+ */
+public final class SimulationContext {
+
+    private final WorldView world;
+    private final Settlements settlements;
+    private final WorldHistory history;
+    private SimulationTime time;
+
+    public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history) {
+        this.time = Objects.requireNonNull(time, "time");
+        this.world = Objects.requireNonNull(world, "world");
+        this.settlements = Objects.requireNonNull(settlements, "settlements");
+        this.history = Objects.requireNonNull(history, "history");
+    }
+
+    /** The current simulation time, as of the tick being processed. */
+    public SimulationTime time() {
+        return time;
+    }
+
+    /** The read-only view of the game world. */
+    public WorldView world() {
+        return world;
+    }
+
+    /**
+     * The world's settlements.
+     *
+     * <p>Reachable while ticking, but not ticked: a settlement is state that future subsystems will
+     * read and change, not a system with a cadence of its own. Reading settlements is cheap;
+     * iterating all of them on every tick is not, and is the thing to keep out of this design. See
+     * {@code docs/adr/0004-settlements.md}.
+     */
+    public Settlements settlements() {
+        return settlements;
+    }
+
+    /**
+     * The world's history.
+     *
+     * <p>Appendable from anywhere in the simulation, because recording that something happened is
+     * what a subsystem does. Reading it costs a copy, so read it when there is a reason to, not
+     * every tick.
+     */
+    public WorldHistory history() {
+        return history;
+    }
+
+    /**
+     * Moves the clock. Called only by {@link WorldSimulation} so that time advances in exactly
+     * one place, including when a persisted clock is restored.
+     */
+    void setTime(SimulationTime newTime) {
+        this.time = Objects.requireNonNull(newTime, "newTime");
+    }
+}

@@ -1,0 +1,148 @@
+package com.citystates.neoforge;
+
+import com.citystates.neoforge.persistence.SavedSimulationState;
+import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.WorldSimulation;
+import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.data.SimulationDataMigrations;
+import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.settlement.PopulationSubsystem;
+import com.citystates.simulation.settlement.Settlements;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import net.minecraft.server.MinecraftServer;
+import net.neoforged.bus.api.SubscribeEvent;
+import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * Owns the single live {@link WorldSimulation} for a running server and decides when it advances.
+ *
+ * <p>Three things, and only three things, happen here: build the simulation from persisted state
+ * when a server starts, advance it from the server tick, and write it back periodically and on
+ * shutdown. There is no client-side counterpart, on purpose.
+ *
+ * <p>Server-side authority is the invariant this class exists to hold: the world's simulation runs
+ * once, in {@code ServerTickEvent}, and never anywhere else.
+ */
+@EventBusSubscriber(modid = CityStatesMod.MOD_ID)
+public final class ServerSimulation {
+
+    /** Roughly once a minute. Simulation progress is cheap to lose, so this is not precious. */
+    private static final long SAVE_INTERVAL_TICKS = 1200L;
+
+    /**
+     * Live simulations, keyed by the server instance. Keyed by identity because a single-player
+     * client can host more than one server in one process across session restarts.
+     */
+    private static final Map<MinecraftServer, ServerSimulation> ACTIVE = new IdentityHashMap<>();
+
+    private final WorldSimulation simulation;
+    private final SavedSimulationState savedState;
+    private final boolean persistent;
+
+    private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState, boolean persistent) {
+        this.simulation = simulation;
+        this.savedState = savedState;
+        this.persistent = persistent;
+    }
+
+    @SubscribeEvent
+    public static void onServerStarting(ServerStartingEvent event) {
+        MinecraftServer server = event.getServer();
+
+        SavedSimulationState savedState = server.getDataStorage().computeIfAbsent(SavedSimulationState.TYPE);
+
+        SimulationData restored = SimulationData.fresh();
+        Settlements settlements = Settlements.empty();
+        WorldHistory history = WorldHistory.empty();
+        boolean persistent = true;
+        try {
+            SimulationData onDisk = savedState.data();
+            restored = SimulationDataMigrations.migrate(onDisk);
+            settlements = Settlements.restore(restored.settlements());
+            history = WorldHistory.restore(restored.history());
+            if (onDisk.dataVersion() != restored.dataVersion()) {
+                CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
+                        onDisk.dataVersion(), restored.dataVersion());
+            }
+            // Normalise the file to the schema this build writes (a no-op unless a migration ran).
+            savedState.applyData(restored);
+        } catch (RuntimeException e) {
+            // Not a crash: starting a fresh simulation is recoverable, destroying somebody's world
+            // data is not. So we keep the bad file exactly as it is and refuse to write this
+            // session. This also covers integrity failures such as duplicate settlement ids or
+            // history that is out of order, which are just as unreadable as an unknown version.
+            // See docs/persistence.md for the policy.
+            persistent = false;
+            restored = SimulationData.fresh();
+            settlements = Settlements.empty();
+            history = WorldHistory.empty();
+            CityStatesMod.LOGGER.error("Could not read persisted simulation data: {}", e.getMessage());
+            CityStatesMod.LOGGER.error(
+                    "Simulation will start fresh for this session and nothing will be written back, "
+                            + "so the existing data file is preserved for inspection.");
+        }
+
+        SimulationContext context = new SimulationContext(
+                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history);
+
+        // The world's autonomous systems, registered here and nowhere else. Population is the
+        // first, and it runs once per simulated day: no player action, no per-tick cost, and
+        // settlements themselves remain state that nothing ticks. See
+        // docs/adr/0007-population.md.
+        WorldSimulation simulation = new WorldSimulation(context, List.of(new PopulationSubsystem()));
+        simulation.restoreTick(restored.tick());
+
+        ACTIVE.put(server, new ServerSimulation(simulation, savedState, persistent));
+        CityStatesMod.LOGGER.info(
+                "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
+                        + "{} historical fact(s), {} subsystem(s), persistent={})",
+                simulation.tickCount(), restored.dataVersion(), settlements.size(), history.size(),
+                simulation.subsystemIds().size(), persistent);
+    }
+
+    @SubscribeEvent
+    public static void onServerTick(ServerTickEvent.Post event) {
+        ServerSimulation active = ACTIVE.get(event.getServer());
+        if (active == null) {
+            return;
+        }
+
+        active.simulation.tick();
+
+        if (active.persistent && active.simulation.tickCount() % SAVE_INTERVAL_TICKS == 0L) {
+            active.save();
+        }
+    }
+
+    @SubscribeEvent
+    public static void onServerStopped(ServerStoppedEvent event) {
+        ServerSimulation active = ACTIVE.remove(event.getServer());
+        if (active != null) {
+            active.save();
+        }
+    }
+
+    private void save() {
+        if (!persistent) {
+            return;
+        }
+        savedState.applyData(new SimulationData(
+                SimulationData.CURRENT_VERSION,
+                simulation.tickCount(),
+                simulation.settlements().all(),
+                simulation.history().all()));
+    }
+
+    /** The live simulation for a server, if one is running. Exists for tests and diagnostics. */
+    static WorldSimulation simulationOf(MinecraftServer server) {
+        ServerSimulation active = ACTIVE.get(Objects.requireNonNull(server, "server"));
+        return active == null ? null : active.simulation;
+    }
+}

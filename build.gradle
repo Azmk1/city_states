@@ -1,0 +1,25 @@
+plugins {
+    // Declared once here so modules can apply it without repeating the version.
+    id 'net.neoforged.moddev' version '2.0.147' apply false
+}
+
+// Target platform and mod metadata live in gradle.properties so that a version bump is a
+// one-line change in a reviewed file.
+allprojects {
+    group = mod_group_id
+    version = mod_version
+}
+
+subprojects {
+    repositories {
+        mavenCentral()
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+}
+
+tasks.named('wrapper', Wrapper).configure {
+    distributionType = Wrapper.DistributionType.BIN
+}
