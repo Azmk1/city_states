@@ -1,0 +1,198 @@
+# Performance
+
+What has actually been measured on this project, what has not, and the rule that keeps the
+distinction from eroding.
+
+**Nothing in this document is a performance target.** There is no benchmark task, no JMH harness
+and no CI timing threshold, and there will not be one until there is a regression a threshold would
+actually catch. The measured numbers below are observations with a date and an environment, recorded
+so the next change has something to compare against. They are not gates, and a slow machine is not a
+failing build.
+
+The full narrative of these measurements, including how two of them were initially wrong, is in
+[TESTING.md](TESTING.md#scale-measurements). This page is the summary and the rule.
+
+## The maturity rule
+
+Performance work on this project happens in this order, and an optimisation that skips a step is not
+adopted:
+
+1. **Avoid unnecessary work.** The cheapest optimisation is not doing the thing. State is not a
+   system; a settlement does not tick. Cadence is declared, so nothing is computed per tick just
+   because it exists. This is where most of the wins have been, and it is the step that needs no
+   measurement to justify.
+2. **Choose appropriate fidelity and cadence.** A world of distant settlements does not need the
+   same update rate as one the player is standing in. Deciding *how often* something runs, and how
+   precisely, usually beats making it faster.
+3. **Measure.** On this workload, on this machine, with the date and environment written down.
+4. **Identify the bottleneck.** A measurement that does not say what was slow is not a measurement.
+5. **Apply the smallest optimisation that addresses the measured evidence.** Not the largest one
+   available, and not one that is merely well known.
+6. **Measure again.** An optimisation without a before-and-after is a guess that shipped.
+
+Step 2's "fidelity" is north star — the model currently has one fidelity for everything, which is
+itself the cheapest design available ([MATERIALIZATION.md](MATERIALIZATION.md)).
+
+## The environment these numbers came from
+
+Stated so a future comparison is meaningful, and because a number without its environment is not
+evidence.
+
+| | |
+| --- | --- |
+| CPU | Intel Core i5-10500H @ 2.50GHz, 6 cores / 12 threads |
+| RAM | 15.8 GiB; JVM max heap 4,052 MiB |
+| JDK | Eclipse Adoptium OpenJDK 25.0.4.1 |
+| OS | Windows 11 (build 26200), x64 |
+| Build | Gradle 9.2.1 |
+
+All figures below: measured 2026-09-25, on a pure-core world loaded with a single bulk
+`Settlements.restore` (the shape a real server load takes), best of three or five runs. The
+measurement harness was a throwaway `main` compiled against the built core and run from a scratch
+directory; it is not committed, and the method is reproduced in
+[TESTING.md](TESTING.md#scale-measurements) so the numbers can be re-derived.
+
+## Measured: the daily population pass
+
+A world of `n` settlements advanced 100 simulated days, growing from population 100 towards capacity
+200.
+
+| Settlements | ms per day | µs per settlement-day |
+| --- | --- | --- |
+| 12,500 | 1.84 | 0.15 |
+| 25,000 | 4.09 | 0.16 |
+| 50,000 | 8.98 | 0.18 |
+| 100,000 | 28.43 | 0.28 |
+
+Roughly linear to 50,000, with a superlinear tail at 100,000 tracking allocation pressure rather
+than the comparison itself: the pass rebuilds two immutable snapshots and allocates one new
+`Settlement` per changed settlement per day.
+
+**At equilibrium the same pass is 3–4× cheaper** — 7.85 ms/day at 100,000 growing settlements
+versus 28.43 ms/day — because at capacity nothing is replaced, so no records are allocated and the
+candidate snapshots are discarded. That difference is a direct consequence of the
+`changed |= updated != settlement` guard, and it is why an at-capacity settlement is asserted to be
+the *same object* rather than merely an equal one.
+
+## Measured: per-Minecraft-tick cost
+
+23,998 ticks from tick 0 cross no day boundary, so no subsystem is dispatched at all.
+
+| Settlements | Total for 23,998 ticks | ms per tick |
+| --- | --- | --- |
+| 50,000 | 0.65 ms | 0.000027 |
+| 100,000 | 1.05 ms | 0.000044 |
+
+Settlement count contributes nothing measurable. This is the scale measurement of the
+"state is not a system" invariant, and at 100,000 settlements it still holds: a quarter of a second
+of wall clock for a full in-game day of ticking.
+
+## Measured: the coarse drift pass
+
+A world advanced 50 drift boundaries (12,000,000 ticks, 500 in-game days), with and without
+`SubsistenceDriftSubsystem` registered, starting both cases below capacity so both do the same daily
+work.
+
+| Settlements | Without drift | With drift | Extra cost |
+| --- | --- | --- | --- |
+| 50,000 | 1,988 ms | 3,340 ms | +68% |
+| 100,000 | 6,793 ms | 9,151 ms | +35% |
+
+Roughly a third more CPU, paid once every ten in-game days, on top of a daily pass that already
+runs. Linear in settlement count like every other coarse pass here, and not a per-tick cost at all.
+
+**This measurement was wrong the first time and the correction is the point.** The initial comparison
+reported drift costing 2.4×, because it started every settlement at its capacity: the daily
+population pass then computed its snapshots and discarded them, while the drifting world left
+equilibrium and made the daily pass do real work. The harness was measuring "population at
+equilibrium" against "population not at equilibrium", not drift. The numbers above control for it.
+
+## Measured: founding is quadratic
+
+`Settlements.create` is copy-on-write, so founding `n` settlements one at a time is O(n²).
+
+| Settlements | Total | ms each | settlements/s |
+| --- | --- | --- | --- |
+| 2,000 | 101 ms | 0.051 | 19,800 |
+| 4,000 | 365 ms | 0.091 | 10,970 |
+| 8,000 | 1,271 ms | 0.159 | 6,290 |
+| 16,000 | 5,542 ms | 0.346 | 2,890 |
+
+Doubling the count roughly quadruples the time; 50,000 would take around a minute and 100,000
+several minutes.
+
+**This does not affect a running server**, which loads a world in one bulk `restore` and thereafter
+adds settlements as players found them one at a time — a few thousand over a world's life, where the
+whole sequence costs a few seconds. It is recorded because it is the one place where settlement
+count could become visible, and because a future system that found settlements in bulk (a migration,
+a generator, an event-driven founding rule) would hit it.
+
+The obvious fix, if it is ever needed, is a bulk operation that builds the two snapshots once — the
+same shape as the existing daily pass — rather than a per-create optimisation. That is a decision
+for whoever first needs it.
+
+## What we know is fast, and why
+
+Not a benchmark — a list of properties the code has by construction, each with a test:
+
+- **Settlements are never ticked.** A world with 100,000 settlements costs the same to tick as an
+  empty one except when a subsystem chooses otherwise. This is the single largest performance
+  property in the project and it costs nothing to maintain, because "state is not a system" is also
+  what makes the model simple.
+- **No chunk loading, ever.** `WorldView` exposes no collection, so a global scan is not expressible.
+- **Coarse passes are one O(n) traversal each**, rebuilding both immutable snapshots together rather
+  than doing n copy-on-write insertions.
+- **Snapshots are immutable and immutable collections are rebuilt, never re-derived.** Enumeration
+  order is carried by a creation-ordered list, because `Map.copyOf` randomises iteration per JVM.
+- **Randomness is stateless.** A draw is a pure function of four values, so there is no generator
+  state to serialise, snapshot or restore on load.
+- **Writes are on the game's schedule**, not per tick: the simulation marks data dirty and the game
+  decides when to flush.
+
+## Deferred: candidate techniques, not policy
+
+None of the following is in the project. They are listed so that when a bottleneck is actually
+measured, the candidate is already written down — and so that nobody adopts one of them as a
+refactor in passing. **Every one of them needs a measurement on this workload, or a concrete
+feature that makes it necessary, before adoption.**
+
+| Candidate | Would address | What would have to be true first |
+| --- | --- | --- |
+| **Primitive collections** (fastutil or similar) | Allocation and boxing in hot settlement paths | A measured allocation bottleneck *and* a dependency with a provenance entry |
+| **Structure-of-arrays layout** | Cache locality over tens of thousands of settlements | A settlement population that actually hurts, and evidence that objects are the problem rather than the passes |
+| **Spatial index** (chunk buckets, quadtree) | "Which settlements are near this block" | A feature that needs the query. Today nothing does, and growing `WorldView` to support it is prohibited |
+| **Sparse event scheduling** | Many independent reminders without scanning everything | A system with per-object timers. The absolute-cadence model currently makes these unnecessary |
+| **Timing wheels / hierarchical buckets** | Scheduling millions of delayed events cheaply | The above, at a scale that makes linear scanning of the queue the bottleneck |
+| **Persistence sharding** (per-subsystem or per-region files) | Save/load time and the blast radius of a schema change | Save or load time measured as a problem. [ADR-0003](adr/0003-persistence.md) already defers per-subsystem files for this reason |
+| **Parallel coarse passes** | A coarse pass becoming the tick's bottleneck | A measurement, *and* a plan that preserves determinism — static partitioning or ordered reduction, not racing threads |
+| **Worker pools / async persistence** | Overlapping I/O with simulation | A measurement of I/O in the tick. Currently there is none: saves are the game's job |
+| **JFR custom events / profiling instrumentation** | Seeing where time actually goes | Nothing — this one is cheap and is arguably the first thing to add *if* a bottleneck appears |
+| **Alternative GC (Shenandoah, ZGC)** | Pause behaviour at large heaps | A measured pause problem. The core's heap is small and the game owns the rest |
+| **Dirty queues / incremental rebuilds** | Avoiding full snapshot rebuilds | A measured rebuild cost, and a correctness argument for what "dirty" means — which is easy to get subtly wrong |
+
+Two of these deserve a note because they are easy to mistake for settled:
+
+- **Concurrency is not on this list as an optimisation.** The simulation is single-threaded and
+  server-thread-only by design, and `Settlements` is documented as not synchronised. Parallelism
+  would be an architectural decision with a measurement behind it, not a performance tweak, and it
+  would have to preserve determinism.
+- **A spatial index is not a prerequisite for scale.** The measured numbers above are all
+  settlement-count-driven linear passes that need no index. An index would only pay off for a query
+  that does not exist yet.
+
+## How to add a measurement
+
+When a new measurement is taken:
+
+1. **Never overwrite an existing one.** Add the new figure beside the old, with its date and
+   environment. A number that disappears is a regression nobody can investigate.
+2. **Record the environment.** CPU, cores, RAM and heap, JDK, OS. A number without it is not
+   evidence.
+3. **Record the method** well enough that it can be re-derived, and say what the harness was. The
+   two benchmarks in this project were throwaway programs precisely so that adding them does not
+   become a reason to build infrastructure.
+4. **Say what it was measuring and what it was not.** The drift measurement's first version was
+   confidently wrong about what it measured, and the fix was writing down the control, not the
+   number.
+5. **If it contradicts an earlier measurement, explain why.** Both are then on record, which is
+   more useful than either alone.

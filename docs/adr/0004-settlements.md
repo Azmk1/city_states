@@ -67,7 +67,7 @@ Supporting decisions:
 - Settlements are persisted as schema v2, and as v3 once locations gained a dimension; v1 files
   (clock only) upgrade through the chain of explicit migration steps. See
   [0003-persistence.md](0003-persistence.md), [0005-dimension-aware-locations.md](0005-dimension-aware-locations.md)
-  and [../persistence.md](../persistence.md).
+  and [../PERSISTENCE.md](../PERSISTENCE.md).
 - **Dimension is modelled; height is not.** Everything in this decision is unchanged, but the
   location gained its dimension as predicted — alongside history, which is the first system that
   needed it. Height is still absent, and it is the harder of the two: unlike a dimension it cannot be

@@ -42,8 +42,17 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness)
-docs/         persistence.md (schema runbook), testing.md, provenance.md
+docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
+              MATERIALIZATION.md (north star: nothing in it is built),
+              PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
+              TESTING.md (invariants and layers), provenance.md
+docs/research/ large-scale-simulation.md (candidate techniques; research, not policy)
+AGENTS.md     hard rules for coding agents
 ```
+
+Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): it states the principles and labels every
+claim as current, north star, or research. The [ADRs](docs/adr/) are the authority on *why* and are
+never rewritten.
 
 The split is not cosmetic. `:simulation` compiles, is tested and can be reasoned about with no
 game, no world and no server; `:neoforge` is the only module that knows Minecraft exists. The
@@ -73,7 +82,7 @@ expensive to retrofit later.
    [docs/adr/0010-deterministic-randomness.md](docs/adr/0010-deterministic-randomness.md).
 4. **Persistent data is versioned from day one.** Every save file carries a `data_version`, only
    forward migrations are allowed, and unreadable data is never overwritten. See
-   [docs/persistence.md](docs/persistence.md) and [docs/adr/0003-persistence.md](docs/adr/0003-persistence.md).
+   [docs/PERSISTENCE.md](docs/PERSISTENCE.md) and [docs/adr/0003-persistence.md](docs/adr/0003-persistence.md).
 5. **History is a record, not a mechanism.** Facts are typed, appended in time order and saved as
    state; nothing subscribes to them, dispatches them, or rebuilds anything from them. There is no
    event bus and no event sourcing here, and adding one has to be a decision with a use case. See
@@ -94,7 +103,7 @@ expensive to retrofit later.
    [docs/adr/0010-deterministic-randomness.md](docs/adr/0010-deterministic-randomness.md).
 9. **Tests are part of the foundation.** The core has unit tests that run in under a second with
    no game, the glue's codec is tested against real NBT without launching one, and the whole chain
-   is verified by launching the dev server. See [docs/testing.md](docs/testing.md).
+   is verified by launching the dev server. See [docs/TESTING.md](docs/TESTING.md).
 10. **No third-party code without provenance.** Source, licence and what we took must be recorded
    in [docs/provenance.md](docs/provenance.md) before code is copied.
 
@@ -173,8 +182,8 @@ it never had, and should come back with the fields it was missing:
 Upgraded simulation data from schema v5 to v6
 ```
 
-See [docs/testing.md](docs/testing.md) for what each layer of testing covers, and
-[docs/persistence.md](docs/persistence.md) for the schema itself.
+See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
+[docs/PERSISTENCE.md](docs/PERSISTENCE.md) for the schema itself.
 
 ## Open decisions
 
@@ -217,4 +226,4 @@ See [docs/testing.md](docs/testing.md) for what each layer of testing covers, an
 - **Founding is quadratic.** `Settlements.create` is copy-on-write, so founding settlements one at a
   time is O(n²): ~5.5 s for 16,000, minutes by 100,000. A running server is unaffected (it bulk-loads
   a world and adds settlements as players found them), but a future bulk-founder would need a
-  different operation. Measured figures in [docs/testing.md](docs/testing.md).
+  different operation. Measured figures in [docs/TESTING.md](docs/TESTING.md).

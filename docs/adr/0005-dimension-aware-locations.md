@@ -35,7 +35,7 @@ subsystems and a history format keyed on it.
 4. **The schema is bumped to 3 for this**, even though a dimension is additive and could have been
    defaulted in the codec. Two reasons: a v2 file's locations *mean* the overworld for a reason
    (there was no other dimension), and recording the version is how that reasoning stays available to
-   whoever reads the file in three years. See [../persistence.md](../persistence.md) for the standing
+   whoever reads the file in three years. See [../PERSISTENCE.md](../PERSISTENCE.md) for the standing
    rule about when an additive change earns a version bump.
 
 ## Consequences

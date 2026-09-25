@@ -178,7 +178,9 @@ that has already run past that point.
 **Derive each settlement's seed from its id, with no world seed at all.** Rejected. It is
 deterministic, but every world would then be the *same* world: there would be no way to have two
 different worlds, which is the point of a seed. The world-level seed is what makes worlds differ
-from each other while staying reproducible individually.
+from each other while staying reproducible individually. The rule that a settlement's own state must
+never determine its outcome — it is addressed by id, not derived from its content — is what later
+makes spatial locality possible without making results depend on it.
 
 **A general random-event framework — an event bus, a scheduler, an event queue.** Rejected
 explicitly, and this ADR is partly a record of that. One consumer does not justify a framework, and
@@ -187,7 +189,10 @@ mechanism; an event bus would be the same mistake in a new place.
 
 **Make capacity a random walk every tick, with smaller steps.** Rejected. It would give a settlement
 per-Minecraft-tick work for the first time in the project, which is the exact failure the cadence
-model exists to prevent. Coarse and rare is not a compromise here; it is the requirement.
+model exists to prevent. Coarse and rare is not a compromise here; it is the requirement. Related:
+the sparse schedulers and timing wheels that a per-tick model would have wanted are recorded as
+candidates, and specifically not current architecture, in
+[research/large-scale-simulation.md](../research/large-scale-simulation.md).
 
 **Record a history fact when a settlement crosses a threshold, or drifts for long enough.** Deferred,
 and deliberately not now. It is a reasonable thing to want and it needs a second fact type, which

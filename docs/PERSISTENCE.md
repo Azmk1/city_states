@@ -2,11 +2,36 @@
 
 How simulation state is stored, when it is written, and what to do when its shape changes.
 
+This is the runbook: the schema, the load path, the failure policy and the recipes for changing it.
+For why the design is this way, read the ADRs — they are authoritative and are not restated here.
+For the principles it serves, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
 Decisions behind this document: [adr/0003-persistence.md](adr/0003-persistence.md), with schema
 shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
 [adr/0006-world-history.md](adr/0006-world-history.md), [adr/0007-population.md](adr/0007-population.md),
 [adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md) and
 [adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md).
+
+## The rules this runbook serves
+
+Two invariants govern everything below, and a change that breaks either is wrong even if it
+round-trips:
+
+- **Stable identity survives every migration.** A settlement's `SettlementId`, founding time and
+  history must mean the same thing after any number of upgrades. Identity is allocated by the core
+  as `max(existing) + 1`
+  ([adr/0004-settlements.md](adr/0004-settlements.md)), and a migration that reorders, renumbers or
+  drops one silently rewrites a world's past.
+- **A save/reload without elapsed simulation preserves semantic state.** Loading and saving a world
+  that has not advanced must be a no-op in meaning, not merely in bytes. This is why the codec
+  writes defaultable fields explicitly: a file that omits a field and a file that writes the
+  default are semantically identical but structurally different, and only one of them tells a
+  future reader what the world was.
+
+The current state of the model is in [SIMULATION.md](SIMULATION.md). What is deliberately **not**
+persisted, and why, is in [MATERIALIZATION.md](MATERIALIZATION.md) — in particular, ordinary
+population movement and capacity drift are state and not history, so they are persisted as current
+values and record no facts.
 
 ## What is on disk
 
@@ -54,6 +79,13 @@ understand.
 
 This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
 contractual; the layout of anything else may change.
+
+**What is not in this file, and will not be without a decision.** There is no storage for physical
+projections, entity state, or anything describing the Minecraft world. The save is the logical model
+and nothing else, which is what allows the world to be reconstructed from it alone. When
+materialization arrives ([MATERIALIZATION.md](MATERIALIZATION.md)), the question of whether
+projection bookkeeping needs persisting — and if so, whether it belongs in this schema or beside
+it — is an open decision, not an implied one.
 
 ### Schema history
 

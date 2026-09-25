@@ -1,0 +1,202 @@
+# Simulation
+
+What the model currently is, subsystem by subsystem. Everything on this page is **current** unless
+labelled otherwise, and the reasoning for each decision is in the linked ADR rather than repeated
+here.
+
+For principles and status labels see [ARCHITECTURE.md](ARCHITECTURE.md). For what is deliberately
+not built see [MATERIALIZATION.md](MATERIALIZATION.md).
+
+## The shape
+
+`WorldSimulation` owns a clock and an ordered list of subsystems. `tick()` advances the clock by
+exactly one and calls only the subsystems whose declared cadence is due. It iterates nothing else:
+no settlements, no history, no world. That is the whole engine, and the reason a world with a
+thousand settlements costs the same to tick as an empty one until a subsystem chooses otherwise.
+
+```java
+public void tick() {
+    context.setTime(context.time().advance());
+    long currentTick = context.time().tick();
+    for (Subsystem subsystem : subsystems) {
+        if (currentTick % subsystem.intervalTicks() == 0L) {
+            subsystem.tick(context);
+        }
+    }
+}
+```
+
+`SimulationContext` is everything a subsystem may see: time, the read-only `WorldView` port,
+`Settlements`, `WorldHistory`, and `SimulationRandom`. Subsystems receive it rather than reaching
+for singletons, which is what makes "who can touch the world" answerable by reading one type.
+
+Two ordering properties are load-bearing:
+
+- **Cadence is absolute, not relative.** A subsystem declaring 24,000 runs on every multiple of
+  24,000, so "midnight" is the same event for every settlement. A settlement founded at tick 1 has
+  simply not seen one yet; it needs no timer of its own.
+- **Subsystem order is registration order** and is therefore fixed and reproducible. Where two
+  subsystems share a boundary, the registered order decides who moves first, and that is written
+  down at the registration site in `ServerSimulation` rather than left to chance.
+
+## The clock
+
+`SimulationTime` is an immutable tick count. The core's only clock. It is deliberately not the game's
+`worldGameTime`, which can jump when a player sleeps or runs `/time set` and is documented as
+unusable for cadence. `SimulationTime.TICKS_PER_DAY` is 24,000 and is a world-model constant, not a
+Minecraft constant, which is why it lives in the core.
+
+A restored clock never repeats or skips: `restoreTick(t)` means the next processed tick is `t + 1`.
+
+## Subsystems
+
+Two exist. Both are deterministic functions of state, seed and tick.
+
+### `population` — every in-game day
+
+Each settlement moves one person towards its subsistence capacity: `+1` below, unchanged at, `−1`
+above, never below zero. A unit step cannot overshoot, so equilibrium is reached exactly and held
+from either side, and a settlement at capacity is not even replaced by a new value.
+
+The pass is one O(n) traversal that rebuilds the two immutable snapshots together, rather than n
+separate copy-on-write insertions. If nothing changed, the candidate snapshots are discarded.
+
+Ownership: `Settlements.applyDailyPopulationStep()` and `Settlement.withPopulation(...)` are both
+package-private. No public setter exists. [ADR-0007](adr/0007-population.md),
+[ADR-0009](adr/0009-subsistence-capacity.md).
+
+### `subsistence-drift` — every ten in-game days
+
+Each settlement's capacity moves by at most one, in a direction chosen by the seeded draw, clamped
+to `[0, 500]`. It is a placeholder for changing conditions until farming, resources, weather and
+trade exist to give the number a cause, and it is deliberately not a model of any of them.
+
+It changes **no population**: a capacity change is felt only because the existing daily rule moves
+people towards the new number. It records **no history fact** — an ordinary fluctuation is state,
+not an event worth remembering.
+
+Its interval is a whole number of days, so drift lands on day boundaries and both subsystems agree
+on when a day is. [ADR-0010](adr/0010-deterministic-randomness.md).
+
+## Settlement
+
+An immutable, self-validating record:
+
+```java
+record Settlement(
+    SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
+    long population, long subsistenceCapacity)
+```
+
+- **Identity is a `long`**, allocated by `Settlements` as `max(existing) + 1`. No RNG, no clock, no
+  iteration-order dependence. Two worlds built the same way get the same ids. There is no deletion,
+  which is what makes that rule still correct — see the open questions below.
+- **Validation is in the constructor**, so an instance that exists is valid: non-blank,
+  non-overlong, control-character-free names; non-negative population; capacity in
+  `[MIN_CAPACITY, MAX_CAPACITY]`.
+- **Replacement is immutable and package-private.** `withPopulation` and `withSubsistenceCapacity`
+  both return a new record, or `this` when nothing changed. A test asserts both are non-public.
+- **A settlement does not tick.** It is state, not a system. The test for that is object identity
+  between boundaries, not merely an unchanged value.
+
+[ADR-0004](adr/0004-settlements.md), [ADR-0009](adr/0009-subsistence-capacity.md).
+
+### `WorldPosition`
+
+A dimension id plus X and Z block coordinates, bounded to the vanilla world limit. It is **not** a
+`BlockPos` and it carries **no height** — the harder of the two omissions, because a v1/v2 file
+does not contain terrain height at an anchor and so it cannot be defaulted. It is recorded in
+[ADR-0004](adr/0004-settlements.md) so it stays a decision rather than an oversight.
+
+## Randomness
+
+`SimulationRandom` is an immutable value holding one `long` seed, with one method:
+
+```java
+long nextLong(long bound, long stream, long tick, long subjectId)
+```
+
+A value is a pure function of the seed and the coordinates naming it. Consequences worth stating,
+because each is a failure mode made impossible rather than merely discouraged:
+
+- **Stateless.** No cursor, so a restart cannot desynchronise the sequence and there is no position
+  to persist beyond the seed. Save and reload continue the sequence by construction.
+- **No global state.** No `static` mutable field, so two simulations in one JVM cannot perturb each
+  other and no other code can perturb this one.
+- **No wall clock.** The class has no time source and accepts no clock parameter.
+- **Order-independent.** A value is addressed by id, not by visit order, so no collection's
+  iteration order can reach a result.
+- **Streams keep subsystems uncorrelated**, so capacity drift and any future random behaviour do
+  not see the same numbers.
+
+The surface is one method because one behaviour needed one method. [ADR-0010](adr/0010-deterministic-randomness.md).
+
+## History
+
+`WorldHistory` is an append-only, chronologically ordered sequence of typed facts that is itself
+saved state. It is a record, not a mechanism: nothing subscribes to it, dispatches from it, or
+rebuilds anything by replaying it. There is exactly one fact type, `SettlementFounded`, and it
+carries the settlement as it was at founding.
+
+A founding fact must agree with the settlement it carries about founding time, and that is checked
+on load, because a file where they disagree is not a file we understand.
+
+Only founding is recorded. Population movement and capacity drift are not, and that is the standing
+answer: history means "this was recorded", not "this can be deduced", and a fact per tick or per
+drift would make history a running log of state wearing a domain model's clothes.
+
+[ADR-0006](adr/0006-world-history.md).
+
+## The world port
+
+`WorldView` has two methods, and the narrowness is the point:
+
+```java
+long worldGameTime();                              // the game's own clock, readable, never used for cadence
+boolean isChunkLoaded(int chunkX, int chunkZ);     // hasChunk: reports, never loads
+```
+
+There is no "all chunks", no "all entities", no collection-returning method, because that shape of
+API is how a simulation acquires a per-tick global scan. `MinecraftWorldView` is the only
+implementation and is a thin read-only adapter over one `ServerLevel`.
+
+**Current state, stated plainly: no simulation subsystem calls `WorldView` at all.** The port
+exists, is documented and is unused. That is honest and it is a good position — a simulation that
+never asks about the world cannot accidentally load it. It also means the "simulation does not
+depend on chunk loading" invariant is currently true *structurally* (there is no path from a chunk
+to any result) rather than *by test* (no subsystem observes chunk state to be tested against).
+[ADR-0002](adr/0002-module-boundaries.md).
+
+## Persistence projection
+
+`SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, history. It
+is deliberately not the live model — a projection is a stable contract, the model is free to
+refactor. Schema is at version 6. See [PERSISTENCE.md](PERSISTENCE.md) and
+[ADR-0003](adr/0003-persistence.md).
+
+## What the model does not have
+
+Absent, with the reasoning recorded rather than forgotten:
+
+| Absent | Why |
+| --- | --- |
+| Individuals, NPCs, births, families | The demographic model is a placeholder; person-level state is not modelled at all. |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. |
+| Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
+| Movement of any kind | Nobody travels yet, so there is nothing to route. |
+| Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
+| A spatial index | Nothing queries "which settlement is near this block". When something does, it will own an incrementally maintained index rather than growing `WorldView`. |
+| Networking | The simulation is server-authoritative with no client counterpart. |
+
+## Open questions
+
+Recorded so they stay decisions:
+
+- **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
+  population and capacity are their subsystems. Rename, move, merge and destruction have no owner
+  and need one explicitly.
+- **What eventually moves a capacity for a real reason?** Terrain, soil, a build, a disaster. The
+  first such system gets a narrow domain operation.
+- **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
+  consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
+- **Is the location model right?** An (x, z) anchor with no height and no notion of extent.

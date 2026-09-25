@@ -3,9 +3,15 @@
 Four layers, deliberately separated by cost. The cheap ones run on every change; the expensive ones
 exist to catch the class of mistake the cheap ones cannot see.
 
+This document is about **invariants, not implementation details**. A test that pins how a class is
+written will fail on a harmless refactor and pass through a behaviour change; a test that pins an
+invariant catches the change that matters. Every group of tests below is therefore headed by the
+property it defends, and the properties are what the suite is for. The model they describe is in
+[SIMULATION.md](SIMULATION.md); the policy they serve is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 | Layer | Where | Cost | Catches |
 | --- | --- | --- | --- |
-| Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection |
+| Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection, determinism |
 | Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec, real NBT, the real migration chain, the command tree, permissions, command output |
 | In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | world interaction — **not yet used, see below** |
 | Dev-server verification | `:neoforge:runServer` + RCON | minutes, manual | the whole thing: mod loads, ticks, persists, reloads |
@@ -15,6 +21,58 @@ exist to catch the class of mistake the cheap ones cannot see.
 ./gradlew :neoforge:test     # the persistence boundary
 ./gradlew build              # everything, plus the module boundary check
 ```
+
+## Invariants: what this suite defends
+
+Two lists, and the distinction between them is the point.
+
+### Enforced now
+
+Each of these has at least one test that fails if the property is broken.
+
+| Invariant | Where |
+| --- | --- |
+| Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest` |
+| Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest` |
+| A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
+| Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
+| A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
+| Logical identity is deterministic and independent of any external source | `SettlementsTest` |
+| Migrations preserve identity, founding time and history | `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest` |
+| A migration never manufactures data or derives a value from the clock or contents | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
+| Save/reload without elapsed simulation preserves semantic state | `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
+| Defaultable fields are written explicitly, even when they hold the default | `SimulationDataCodecTest` |
+| Invalid data is rejected, never repaired into something plausible | `SettlementTest`, `SimulationDataCodecTest` |
+| Ordinary state movement records no history facts | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` |
+| The simulation owns its own mutation; no public setters | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
+| The core is free of Minecraft types | `:simulation:checkNoMinecraftReferences` |
+| The world port cannot force-load a chunk or express a global scan | interface shape, documented in [adr/0002](adr/0002-module-boundaries.md) |
+
+Note the last one honestly: it is enforced by the *shape* of `WorldView` — two methods, no
+collections — and by the boundary check on its one implementation using `hasChunk`. It is not
+enforced by a test, because **no simulation subsystem currently calls `WorldView` at all**. When
+something does, a test asserting "this subsystem's result is identical whether or not the chunk is
+loaded" becomes both possible and necessary.
+
+### Not yet enforceable
+
+These are the invariants the architecture is built to support, recorded so that the first feature
+touching any of them is tested against the right property rather than inventing one afterwards.
+**None has a test, and none should until the system exists** — a test for a system that does not
+exist tests nothing and is worse than no test, because it looks like coverage.
+
+| Invariant | Why it is not testable yet |
+| --- | --- |
+| Chunk unload alone cannot advance, kill, create or destroy a civilization object | There are no physical objects. True today only structurally: nothing in the core can read chunk state. |
+| Ordinary simulation never requests forced chunk loading | No subsystem consults the world at all. Once one does, assert its result is identical with and without the chunk loaded. |
+| One logical identity has at most one valid physical projection | No projections exist. |
+| A stale physical projection cannot overwrite canonical state | No observations exist. Would need an epoch or revision to make staleness detectable. |
+| A logical transaction commits at most once | There is no cross-object transaction concept; founding is single-object. |
+| Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
+| Player modifications are never silently destroyed unless an explicit policy permits it | Nothing is ever built or removed. This becomes the central test of reconciliation. |
+| Large physical world work is bounded, resumable and idempotent | No physical work exists. |
+
+See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
 ## Core unit tests
 
@@ -399,16 +457,22 @@ other coarse pass here, and it is not a per-tick cost at all.
 
 ## What is not tested yet
 
-Stated so that the gaps are visible rather than assumed:
+Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
+tested" from "not testable yet"; this section is the former.
 
 - nothing about world interaction, because nothing interacts with the world yet;
 - no recurring scale measurement. The figures above are dated observations from a throwaway harness;
   there is no benchmark task and no timing threshold, so a regression in the daily or drift pass
-  would not be caught automatically. That is an accepted gap until a change makes it matter;
+  would not be caught automatically. That is an accepted gap until a change makes it matter, and
+  the candidates are recorded in [research/large-scale-simulation.md](research/large-scale-simulation.md);
 - no test that the connection between a settlement and anything in the world is correct, because
   there is no such connection yet — `WorldPosition` is where a settlement is, not what it occupies,
   and population does not consult the world at all;
 - no test that history stays chronological under *concurrent* appends, because there is one thread
   and no concurrency to test;
 - nothing checks the file's growth as history accumulates, because there is not yet enough history
-  for the growth to mean anything.
+  for the growth to mean anything;
+- no test that founding stays affordable at large counts, because founding is currently O(n²) by
+  design and the cost is measured and recorded in [PERFORMANCE.md](PERFORMANCE.md) rather than
+  defended. A bulk-founding feature would need both.
+

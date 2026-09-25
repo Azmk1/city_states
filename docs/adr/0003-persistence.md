@@ -47,7 +47,7 @@ first refactor, at which point the only migration tool is "hope the fields are s
   before this existed" stays distinguishable from "this exists and is empty", so that a reader can
 tell what a file's shape means from the file, and so the chain has exercised members before the first
 migration that has to transform data. The reasoning and the rule for future additive changes are in
-  [../persistence.md](../persistence.md).
+  [../PERSISTENCE.md](../PERSISTENCE.md).
 - **A migration never manufactures data.** Steps stamp the version and carry the payload forward;
   absent fields take their *historical* meaning while decoding. So a v2 world with settlements gains
   no history when it becomes v3, even though every founding time is known and a fact could be
@@ -64,7 +64,7 @@ migration that has to transform data. The reasoning and the rule for future addi
   and writes `SimulationData` lives in the glue module. The schema itself stays testable; only the
   byte-level mapping is not.
 - New fields must be readable as absent (see the "adding a field" recipe in
-  [../persistence.md](../persistence.md)), so that a file predating a field never becomes unreadable
+  [../PERSISTENCE.md](../PERSISTENCE.md)), so that a file predating a field never becomes unreadable
   merely because of that. Whether an additive change also earns a version bump is a separate
   judgement, made per field: bump when the *absence* carries meaning (a settlement with no dimension
   was in the overworld because there was nowhere else to be), don't when it carries none. That

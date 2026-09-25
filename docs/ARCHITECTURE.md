@@ -1,0 +1,286 @@
+# Architecture
+
+The map of what this project is, what it is becoming, and what is merely a candidate.
+
+**This document states principles, not a feature list.** The current implementation is described
+briefly and the reasoning lives in the [ADRs](adr/), which are not duplicated here. Where this
+document and an ADR appear to disagree, the ADR is authoritative and this file is wrong.
+
+## How to read the status labels
+
+Everything below is labelled, because the most expensive documentation mistake in a project like
+this is writing a research candidate in the present tense. Three labels are used throughout this
+document and its companions:
+
+| Label | Means |
+| --- | --- |
+| **Current** | Implemented, and covered by a test you can run today. |
+| **North star** | Decided in direction, deliberately not built. Writing code against it is premature. |
+| **Research** | A candidate technique. Not policy. Needs profiling on this workload, or a concrete feature to justify it, before anyone should build it. |
+
+A fourth category matters just as much: **deferred**, meaning a question we have noticed, recorded
+the reasoning for, and consciously not answered. Deferred is not the same as research — deferred
+has an argument attached.
+
+## The shape of the thing
+
+```
+:simulation  pure Java, no Minecraft anywhere
+              WorldSimulation ── owns clock + ordered subsystems
+                ├── Subsystem          declares its own cadence
+                │     ├── PopulationSubsystem         every in-game day
+                │     └── SubsistenceDriftSubsystem  every ten in-game days
+                ├── Settlements / Settlement         state, never ticked
+                ├── WorldHistory / HistoricalFact    record, never replayed
+                ├── SimulationRandom                 stateless, seeded
+                └── SimulationData + migrations      the persisted projection
+                    ^
+                    | implementation dependency
+:neoforge    glue: the only module that knows Minecraft exists
+              ServerSimulation   decides when a tick happens and when data is written
+              MinecraftWorldView read-only adapter onto one level
+              SimulationDataCodec maps SimulationData to NBT
+              SimulationCommands  gamemaster-gated inspection and founding
+```
+
+The dependency points one way and the build proves it:
+`./gradlew :simulation:checkNoMinecraftReferences` scans the compiled core for `net/minecraft/`,
+`net/neoforged/` and `com/mojang/` and fails `check` if it finds any. The reasoning is
+[ADR-0002](adr/0002-module-boundaries.md).
+
+## Principles
+
+These are the rules worth holding onto. Each is either **current** — the code and its tests already
+enforce it — or **north star**, meaning it is a decision about direction that no code implements yet.
+The reasoning for each lives in the linked ADR; this section states what the rule *is*.
+
+### Civilization state exists independently of loaded chunks
+
+**Current.** A settlement's existence, population and capacity are fields in
+`Settlement`/`Settlements`, stored and read without reference to a chunk. The core cannot see a
+chunk at all: `WorldView` is a two-method read-only port
+(`worldGameTime()`, `isChunkLoaded(x, z)`) that deliberately exposes no collection, no "all chunks",
+no "all entities". There is no code path by which an unloaded region could stop a settlement from
+being simulated.
+
+**North star.** As people, caravans and buildings arrive, this principle has to keep holding under
+more pressure. A citizen far from a player must still age, work and die. This is the property the
+whole project exists to preserve, and it is the one most likely to be eroded by a convenient
+shortcut.
+
+### Chunk loading changes fidelity, not existence
+
+**North star.** This is the single most important architectural idea in the project, and it has no
+implementation at all yet, because nothing physical exists to be unfaithful. When materialization
+arrives, the intended model is:
+
+- a settlement is always simulated, always persisted, always authoritative;
+- when its chunk is loaded, the world *shows* a faithful projection of it;
+- when the chunk unloads, the simulation does not pause, the projection is not deleted, and the
+  settlement is untouched;
+- an unloaded settlement is simulated at whatever fidelity the design assigns to that distance, which
+  may be lower — but it still advances, and it is still the same settlement with the same id.
+
+The distinction that matters: **fidelity may vary, existence may not.** A summary-level simulation of
+a distant settlement is legitimate; a settlement that stops existing while nobody is looking is not.
+
+### The pure simulation owns civilization-scale logical truth
+
+**Current.** `Settlements` and `WorldHistory` are the authoritative model. Everything else is
+derived or observed. The core holds the settlement list, the population, the capacity, the clock and
+the history, and the glue can read them but not write them: every mutation goes through a
+package-private operation called by a subsystem ([ADR-0004](adr/0004-settlements.md),
+[ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md)).
+
+### Minecraft physical state can create legitimate observations
+
+**North star, and deliberately unbuilt.** A player building a granary, a wall or a road is doing
+something real, and when materialization exists the simulation must be able to notice. The intended
+shape is narrow and closed: an **observation** is a typed value produced by the glue from something
+that happened in the world, and it enters the model only through a **domain operation** on
+`WorldSimulation` — the same way `/citystates found` does.
+
+Two rules make this safe, and both are the reason the observation type is not just "a diff":
+
+- **Observations are not authority.** An observation is evidence that something happened, not the
+  truth about what a settlement now is. A building the player placed is a fact about the world; the
+  settlement's capacity is the model's, and it changes because a domain operation said so.
+- **No whole-record writeback.** An observation carries a typed delta, never a whole physical
+  entity's state written over a logical record. More on this in
+  [MATERIALIZATION.md](MATERIALIZATION.md).
+
+**Current, in a weaker form.** This already exists for one case: `/citystates found` is a controlled
+domain operation rather than a direct state edit, and it is the only command that changes anything
+([ADR-0008](adr/0008-admin-commands.md)).
+
+### Exactly one fidelity level owns any gameplay outcome at a time
+
+**North star.** When a settlement can be simulated at several fidelities depending on distance, it
+must be unambiguous which one decides an outcome. The rule: at any moment, a settlement has exactly
+one **authoritative fidelity level**, and it is the only one permitted to resolve anything that
+affects the world. A lower-fidelity tier may *estimate* and may be cheaper, but an estimate must
+never be the thing that decides a player's experience; when fidelity changes, the transition is an
+explicit event that resolves outstanding outcomes through the new authoritative level.
+
+This exists because the alternative — two systems both able to act on the same settlement — is how a
+simulation produces outcomes that depend on which tick happened to run first, which is a
+correctness bug wearing a performance costume.
+
+### Persistent logical identity is independent of Minecraft entity UUIDs
+
+**Current.** `SettlementId` is a `long` allocated by the core as `max(existing) + 1`, with no RNG,
+no clock and no dependency on iteration order ([ADR-0004](adr/0004-settlements.md)). There is no
+entity in the world and no UUID anywhere in the model. When entities are materialized they will
+carry a reference to a logical id; the reverse will never be true, because a logical id must outlive
+whatever physical object currently represents it.
+
+### Ordinary simulation never force-loads chunks
+
+**Current, and structurally enforced.** `MinecraftWorldView.isChunkLoaded` calls
+`getChunkSource().hasChunk`, which reports what is already loaded and never loads. The core has no
+other way to ask about the world. The narrowness of `WorldView` is the mechanism: a method returning
+"all chunks" or "all entities" would be an invitation to a global scan, so there isn't one
+([ADR-0002](adr/0002-module-boundaries.md)).
+
+Worth stating precisely: **no simulation subsystem currently calls `WorldView` at all.** The port
+exists, is documented, is tested and is unused. That is the honest current state, and it is a
+reasonable one — a simulation that never asks about the world cannot accidentally load it.
+
+### Physical state must never blindly replace newer logical state
+
+**North star, and the reason the concept exists.** The dangerous operation in a materialized world
+is "read the entity, it looks different, write it back" — because the entity may be *stale*. It may
+be unloaded, or its chunk may be old, or a migration may have just changed the model. If a
+whole-entity writeback is applied to a logical record that has moved on, the logical state is
+destroyed by a stale copy, and the player loses work they can see on the ground.
+
+The intended protections, none built yet:
+
+- typed deltas rather than whole-record writeback;
+- a **projection epoch/revision** on both sides, so a writeback from an older projection is
+  detectable and rejected rather than applied;
+- crash-safe and idempotent work, so a half-finished projection resumes rather than duplicating.
+
+### Simulation ordering and randomness must be deterministic
+
+**Current, and tested rather than assumed.**
+
+- **Ordering.** Subsystems run in a fixed registered order. Settlement enumeration is
+  creation-ordered by construction, because `Map.copyOf` randomises iteration per JVM — a real bug
+  that shipped once and is now pinned by a test. The population pass and the drift pass both rebuild
+  the immutable snapshots in one O(n) traversal, in that order.
+- **Randomness.** `SimulationRandom` is a stateless counter-based function of the persisted seed, a
+  per-subsystem stream, the simulation tick and a subject's id. No cursor, so a restart cannot
+  desynchronise the sequence; no `static` mutable state, so two worlds in one JVM cannot perturb
+  each other; no time-source parameter, so a wall clock has nowhere to enter
+  ([ADR-0010](adr/0010-deterministic-randomness.md)).
+
+The property that follows, and that the test suite asserts: *same starting state + same seed + same
+ordered operations ⇒ same canonical state*, across independent long runs and across a save/reload.
+
+### Strategic movement stays abstract; pathfinding is for local physical behaviour
+
+**North star, and a boundary rather than a plan.** When movement exists, a caravan's decision to go
+to Ravenna is a logical fact — a destination, an arrival time, possibly a route through intermediate
+logical places. It is decided by the model at model cadence. Minecraft pathfinding solves a different
+and much smaller problem: how does a specific entity get from block A to block B around that
+obstacle. Conflating them is expensive (pathfinding per strategic decision), wrong (a path through
+terrain is not a trade route), and destabilising (a reloaded chunk would change a strategic outcome).
+
+The intended split: the model decides *that* a caravan is travelling and *when* it arrives; the
+projection works out *how* the visible entity gets there, and may take longer or fail to find a
+path, which is a physical fact and not a logical one.
+
+### Large physical world mutation must be bounded, resumable and server-authoritative
+
+**North star.** When projection exists, touching the world is the first thing in this project that
+could stall a server tick: a hundred settlements deciding to rebuild at once is a hundred block
+operations. The requirements are therefore fixed now, before there is code to get wrong:
+
+- **bounded** — a hard cap on physical work per server tick, always;
+- **resumable** — interrupted work continues from where it stopped, not from the beginning;
+- **idempotent** — redoing it is safe, because a crash mid-projection must not double anything;
+- **server-authoritative** — the server decides; a client never materializes.
+
+"Eventually" is doing real work in that sentence. It is a requirement on the design, not a promise
+of when.
+
+### Schema changes require explicit, tested migrations
+
+**Current.** `SimulationData.CURRENT_VERSION` is 6. Every change bumps it, registers a step in
+`SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
+one version at a time, and **stamp the version and carry the payload forward** — a migration never
+manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
+is never overwritten: the loader starts fresh, logs, and suppresses writes for that session
+([ADR-0003](adr/0003-persistence.md), [docs/PERSISTENCE.md](PERSISTENCE.md)).
+
+### Clients never own canonical simulation state
+
+**Current.** The simulation is advanced from `ServerTickEvent.Post` and nowhere else; there is no
+client-side simulation and no client-owned copy. State is persisted server-side, attached to the
+server rather than to a level, because the simulation is a property of the world rather than of a
+dimension ([ADR-0003](adr/0003-persistence.md)). Networking does not exist yet; when it does, the
+default assumption is that clients are *told* the canonical state, never the source of it.
+
+### Optimization follows measurement, not speculation
+
+**Current as policy.** No performance technique has been adopted without a recorded measurement on
+this workload, and the measured results are kept in [docs/PERFORMANCE.md](PERFORMANCE.md) with their
+date and environment. Concretely: no primitive collections, no structure-of-arrays, no worker pools,
+no timing wheels, no alternative GC — not because they are bad, but because adopting them would be
+a guess wearing a refactor's clothes. The full rule and the deferred candidates are in
+[PERFORMANCE.md](PERFORMANCE.md).
+
+Two findings already on record are why this is a rule rather than a preference. Copy-on-write
+founding is O(n²) and was measured rather than assumed, which is why it is documented as a known
+cost with a known trigger rather than quietly fixed. And a benchmark of the drift pass initially
+reported 2.4× overhead, which was a *measurement* error — it compared an at-equilibrium world
+against a drifting one and measured equilibrium, not drift. Both are recorded in
+[docs/TESTING.md](TESTING.md).
+
+### Concurrency is not an architectural assumption
+
+**Current.** The simulation is single-threaded and server-thread-only. `Settlements` is documented
+as not synchronised, and that is deliberate, not an oversight: the server tick is the only writer.
+There are no locks, no atomics, no concurrent collections and no thread pools in the core.
+
+This is a **deferred** question, not a closed one. If a future measurement shows a coarse pass
+becoming the tick's bottleneck, parallelism is a real option — but it would be a decision with a
+measurement behind it, and it would have to preserve determinism, which means static partitioning
+or ordered reduction rather than racing threads.
+
+## What is deliberately absent
+
+Not "planned" — absent, with an argument recorded:
+
+- **No event bus, scheduler framework, ECS, generic repository, or materialization framework.**
+  One consumer does not demonstrate a useful abstraction. This is the most-repeated decision in the
+  ADRs and the most expensive to reverse.
+- **No NPCs, individuals, births, families, buildings, jobs, terrain, resources, food, economy,
+  trade, territory, kingdoms, politics, war, weather or disasters.** Each is absent because the
+  systems that would produce it do not exist, and guessing their shape produces fields that are
+  wrong in ways that are expensive to unpick once they are on disk
+  ([ADR-0004](adr/0004-settlements.md)).
+- **No spatial index.** Not yet needed: nothing queries "which settlement is near this block". When
+  something does, it will own an incrementally maintained index rather than grow a collection-returning
+  method on `WorldView`.
+- **No replay journal, no event sourcing.** Determinism comes from statelessness, not from
+  re-simulating inputs. History is a record, not a log to rebuild from
+  ([ADR-0006](adr/0006-world-history.md)).
+- **No deletion of settlements**, which is why `max(id) + 1` allocation is still correct. The
+  moment a settlement can cease to exist, the allocator's high-water mark becomes persisted state
+  and that is a schema change.
+
+## How the documents relate
+
+| Document | Scope |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | This file: principles and status labels. |
+| [SIMULATION.md](SIMULATION.md) | The world model as it exists, subsystem by subsystem. |
+| [MATERIALIZATION.md](MATERIALIZATION.md) | The north star for physical projection. Nothing in it is built. |
+| [PERFORMANCE.md](PERFORMANCE.md) | Measured results and the optimization rule. |
+| [PERSISTENCE.md](PERSISTENCE.md) | The schema, the migration chain, and the runbook. |
+| [TESTING.md](TESTING.md) | The verification layers and the invariants they defend. |
+| [research/large-scale-simulation.md](research/large-scale-simulation.md) | Candidate techniques. Research, not policy. |
+| [adr/](adr/) | Why. Authoritative, and never rewritten. |
+| [AGENTS.md](../AGENTS.md) | Hard rules, short, for coding agents. |

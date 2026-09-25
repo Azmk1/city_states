@@ -80,6 +80,11 @@ depends on.
 - The build is slightly more elaborate (multi-module, `evaluationDependsOn`, a jar that folds the
   core's classes in) and the mod jar is assembled from two modules. Accepted: the invariant is worth
   more than the simplified build.
+- **The narrowness of `WorldView` is also what keeps the north-star architecture open.** Because
+  there is no way to ask the core for "everything near here", a future system that needs spatial
+  locality has to build and own an index rather than widen the port into a global scan. The
+  candidate index is recorded, as a candidate, in
+  [research/large-scale-simulation.md](../research/large-scale-simulation.md).
 
 ## Alternatives considered
 
