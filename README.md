@@ -12,8 +12,10 @@ days its capacity drifts by at most one, because conditions change. That drift i
 deterministic: the same world always evolves the same way, and a restart continues where it left
 off. Everything persists, survives a restart and validates itself. The drift is deliberately
 artificial — a placeholder until farming, resources, weather and trade give the number a real
-cause. There is no gameplay: no people or NPCs, births, resources, buildings, jobs, territory or
-politics.
+cause. A minimal persistent `Person` now proves the next boundary: the logical person exists without
+an entity, materializes as a villager, dematerializes, and can materialize again with the same
+`PersonId` even if the entity UUID changes. This is explicit operator tooling, not automatic
+proximity-based gameplay; there is still no birth, age, family, job, building or economy simulation.
 
 ## Target platform
 
@@ -33,17 +35,18 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
+  .../person/       Person, PersonId, Persons and projection lifecycle
   .../history/      HistoricalFact, SettlementFounded, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
-              commands (SimulationCommands), (later) rendering.
+              commands, one person-projection entity/adapter and its renderer.
 docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
-              MATERIALIZATION.md (north star: nothing in it is built),
+              MATERIALIZATION.md (current V0 person slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
               TESTING.md (invariants and layers), provenance.md
 docs/research/ large-scale-simulation.md (candidate techniques; research, not policy)
@@ -68,7 +71,8 @@ expensive to retrofit later.
    deterministic tick. Enforced by the build, not by convention.
 2. **Authoritative simulation state is server-side.** The simulation is advanced from the server
    tick only, and persisted server-side (`<world>/data/citystates/simulation.dat`). There is no
-   client-side simulation and no client-owned state.
+   client-side simulation and no client-owned state. A `PersonId` is allocated by the pure core;
+   a materialized villager carries it as metadata and its entity UUID is never the person's identity.
 3. **No per-tick or global scanning.** Cadence is declared per subsystem, the world is read
    through narrow ports rather than iterated, and the world port deliberately exposes no
    collection-returning methods. See [docs/adr/0002-module-boundaries.md](docs/adr/0002-module-boundaries.md).
@@ -130,13 +134,20 @@ level. Not gameplay, and deliberately not a framework.
 /citystates list                        one line per settlement, with population of capacity
 /citystates info <id>                   one settlement, including the history about it
 /citystates found <name> <x> <z> [dimension]
+/citystates person create <name> <settlement-id>
+/citystates person info <id>
+/citystates person materialize <id> <x> <y> <z>
+/citystates person dematerialize <id>
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
-`list` and `info` show the population/capacity pair because that is what an operator needs to tell
+The four `person` subcommands are the narrow V0 lifecycle proof; materialization uses an
+already-loaded operator-supplied block position and never force-loads a chunk. There is no arbitrary
+person state-edit command. `list` and `info` show the population/capacity pair because that is what
+an operator needs to tell
 "not growing" from "growing toward a target it has not reached", and `status` shows the seed so a
 surprising world can be reproduced — but there is deliberately no command to *set* capacity or to
 *change* the seed, because the simulation has no operation that does. Reasoning:
@@ -167,19 +178,19 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 6` with a tick
+The simulation data file is compressed NBT whose payload should read `data_version: 7` with a tick
 matching how long the server has been running (at most one save interval behind). Restarting must log
 the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v6, 2 settlement(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true)
+City States simulation started at tick 24000 (data schema v7, 2 settlement(s), 1 person(s), 0 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
 ```
 
 Loading a world written by an older build must additionally log the upgrade, must not invent history
 it never had, and should come back with the fields it was missing:
 
 ```
-Upgraded simulation data from schema v5 to v6
+Upgraded simulation data from schema v6 to v7
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -187,6 +198,9 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 
 ## Open decisions
 
+- **Automatic person materialization.** V0 requires an explicit operator command and an already-loaded
+  position. Proximity, interest, chunk visibility, dematerialization distance and restart reattachment
+  need concrete simulation rules before they can own physical work.
 - **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
   a real answer before anyone else contributes, and it constrains which projects we can copy from
   (see [docs/provenance.md](docs/provenance.md)).

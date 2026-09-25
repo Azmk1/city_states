@@ -1,12 +1,12 @@
-# Materialization (north star)
+# Materialization (V0 slice and north star)
 
-> **Nothing in this document is implemented.** There is no projection code, no physical entity, no
-> caravan, no person, no building in this repository. This page records the model we intend to build
-> *towards*, so that when the first piece arrives it arrives consistent with the rest.
+> **One narrow slice is implemented:** a logical `Person` can exist with no entity, be explicitly
+> materialized as a villager, be dematerialized, and be materialized again with the same `PersonId`.
+> There is no automatic proximity system, building projection, caravan, person progression or
+> generalized materialization framework.
 >
-> Every section is labelled **north star**. If you are looking for what the code does today, read
-> [SIMULATION.md](SIMULATION.md) instead. Nothing here is a specification to implement; it is a set
-> of constraints to not contradict.
+> The current V0 slice is described below. Every broader section remains **north star**. If you are
+> looking for the logical model, read [SIMULATION.md](SIMULATION.md).
 
 The reasoning that made simulation-only the right first step is in
 [ADR-0004](adr/0004-settlements.md). This document is about the step after that.
@@ -37,6 +37,22 @@ authoritative whether or not anyone is within render distance. Loading its chunk
 its id, and does not alter its trajectory. See
 [ARCHITECTURE.md](ARCHITECTURE.md#civilization-state-exists-independently-of-loaded-chunks).
 
+### Current V0: one person projection
+
+- `Person` lives in `:simulation` and contains a deterministic `PersonId`, name, settlement id,
+  projection epoch and active flag. It is saved in `SimulationData` schema 7.
+- `/citystates person materialize <id> <x> <y> <z>` creates a no-AI, no-gravity, invulnerable
+  villager subclass in an already-loaded chunk. Its NeoForge persistent data carries only
+  `PersonId` and projection epoch.
+- A repeated materialize returns the existing valid entity. Rematerializing after dematerializing
+  may give the new entity a different UUID; the logical `PersonId` does not change.
+- Dematerialization discards a loaded entity and clears the active projection. It never removes the
+  person. If an entity is unloaded, the logical invalidation still makes its old epoch stale; the
+  entity discards itself when next ticked after loading.
+- Restart invalidates every persisted active projection before accepting any loaded entity. V0 does
+  not guess that an entity survived; the next explicit materialize creates a new generation.
+- There is no entity-to-person writeback path. Entity state can never become authoritative.
+
 ## Logical objects versus physical projections
 
 A **logical object** is the simulation's own thing: a settlement, a person, a caravan, a building's
@@ -51,7 +67,7 @@ logical object is untouched. A logical object may have zero projections (chunk u
 The asymmetry that matters: **a physical object may reference a logical id; a logical id may never
 be derived from a physical object.** Entity UUIDs are assigned by the game, are not stable across
 unload/reload in a useful sense, and are not allocated by the core. Logical identity stays
-`SettlementId`: a core-allocated `long`, deterministic, `max(existing) + 1`.
+`SettlementId` or `PersonId`: a core-allocated `long`, deterministic, `max(existing) + 1`.
 
 ## Typed observations and deltas, not whole-record writeback
 
@@ -98,10 +114,10 @@ This is the mechanism that makes "physical state must never blindly replace newe
 enforceable rather than aspirational. Without it, staleness is undetectable; with it, staleness is
 a cheap comparison.
 
-**Epochs are not a current mechanism.** There is nothing to epoch yet. This is recorded as a future
-safeguard so that the first projection is not designed in a way that makes adding one impossible
-later — in particular, the design should keep the logical object small and addressable, so an epoch
-can be added to it as a field without redesigning how projections find their target.
+**Epochs are current only for the V0 person projection.** A person stores a monotonic generation;
+an entity is valid only when its metadata carries that exact id and generation. Restart invalidates
+restored active generations, and stale entities discard themselves when loaded. No other physical
+domain has an epoch yet, and this one field is not a generalized reconciliation framework.
 
 ## Single outcome ownership
 
@@ -123,20 +139,14 @@ and this project has already established that determinism is not optional
 
 ## Person materialization and dematerialization
 
-People are the hardest case, because a person is small, numerous, individually interesting, and
-almost always somewhere far from the nearest player.
+**Current V0.** A person is a logical object with a stable id and settlement association. The
+villager entity is only a costume. Materialize, dematerialize and rematerialize preserve `PersonId`
+while the entity UUID may change. The simulation never reads entity state back, and a person remains
+present while no entity is loaded.
 
-- A person is a **logical object** with a stable id, belonging to a settlement, alive or dead.
-- Materializing a person means spawning an entity that *represents* them. The entity is a costume.
-- **Dematerializing** means despawning that entity. It must not kill the person, change their
-  settlement, or affect any outcome. Despawn-on-unload has to be indistinguishable, from the model's
-  point of view, from the entity never having existed.
-- A person's simulated life continues while they have no entity at all.
-- Death is a logical fact with a history entry. A mob killing the entity is an **observation** that
-  may lead to a logical death; the entity's disappearance is not itself the death.
-
-This is the clearest test of whether the architecture holds: **if a player walks away and comes back
-and a citizen has aged and died without them, the design is working.**
+**North star beyond the proof.** People will eventually need age, life transitions and death as
+logical state. Those are deliberately absent from V0; entity disappearance must never manufacture
+logical death, and a real death fact will need its own history type.
 
 ## Conservative building reconciliation
 
@@ -232,11 +242,10 @@ being built in one burst:
 important process note on this page, and it is the project's established position rather than a new
 one ([ADR-0004](adr/0004-settlements.md), [ADR-0006](adr/0006-world-history.md)).
 
-A vertical slice means: one logical thing, one projection, one observation, proven end to end, with
-its invariants tested. The first slice is probably the smallest interesting one — a settlement
-projecting a single marker block, or one named person existing without an entity and being
-projected on approach — and the second is deliberately not built until the first has taught us what
-we got wrong.
+A vertical slice means: one logical thing, one projection, proven end to end, with its invariants
+tested. The first slice is now the explicit person lifecycle. There is no proximity trigger,
+observation path or second projection type yet; the second slice is deliberately not built until the
+first has taught us what we got wrong.
 
 The failure mode to avoid is a `MaterializationService` with entity factories, reconcilers,
 schedulers, revision tracking and a plugin interface, written before any of it has ever been
@@ -249,8 +258,8 @@ That is the whole method.
 
 ## Summary of the constraints
 
-Everything above reduces to a short list. These are the rules a future implementation is measured
-against, and they are the ones most worth preserving even though none is implemented yet:
+Everything above reduces to a short list. The V0 person slice meets the identity, authority, epoch
+and idempotence constraints; the remaining items are still north-star obligations for future types:
 
 1. The model decides; the world is told. One direction of authority.
 2. Chunk loading changes fidelity, never existence.

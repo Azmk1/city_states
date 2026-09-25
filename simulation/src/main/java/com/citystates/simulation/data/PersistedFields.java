@@ -28,6 +28,24 @@ public final class PersistedFields {
     /** The settlement list. */
     public static final String SETTLEMENTS = "settlements";
 
+    /** The logical-person list. Absent before schema 7, where it meant no people existed. */
+    public static final String PEOPLE = "people";
+
+    /** Person id, nested inside each person record. */
+    public static final String PERSON_ID = "id";
+
+    /** Person display name. */
+    public static final String PERSON_NAME = "name";
+
+    /** The settlement a person belongs to. */
+    public static final String PERSON_SETTLEMENT = "settlement";
+
+    /** Monotonic generation used to fence stale physical projections. */
+    public static final String PERSON_PROJECTION_EPOCH = "projection_epoch";
+
+    /** Whether the current projection generation is active. */
+    public static final String PERSON_PROJECTION_ACTIVE = "projection_active";
+
     /** Settlement id. */
     public static final String SETTLEMENT_ID = "id";
 

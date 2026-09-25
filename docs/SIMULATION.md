@@ -11,8 +11,9 @@ not built see [MATERIALIZATION.md](MATERIALIZATION.md).
 
 `WorldSimulation` owns a clock and an ordered list of subsystems. `tick()` advances the clock by
 exactly one and calls only the subsystems whose declared cadence is due. It iterates nothing else:
-no settlements, no history, no world. That is the whole engine, and the reason a world with a
-thousand settlements costs the same to tick as an empty one until a subsystem chooses otherwise.
+no settlements, no people, no history, no world. That is the whole engine, and the reason a world
+with a thousand settlements costs the same to tick as an empty one until a subsystem chooses
+otherwise.
 
 ```java
 public void tick() {
@@ -27,7 +28,7 @@ public void tick() {
 ```
 
 `SimulationContext` is everything a subsystem may see: time, the read-only `WorldView` port,
-`Settlements`, `WorldHistory`, and `SimulationRandom`. Subsystems receive it rather than reaching
+`Settlements`, `Persons`, `WorldHistory`, and `SimulationRandom`. Subsystems receive it rather than reaching
 for singletons, which is what makes "who can touch the world" answerable by reading one type.
 
 Two ordering properties are load-bearing:
@@ -101,7 +102,27 @@ record Settlement(
 
 [ADR-0004](adr/0004-settlements.md), [ADR-0009](adr/0009-subsistence-capacity.md).
 
-### `WorldPosition`
+## Person
+
+A deliberately tiny logical record exists to prove that identity survives materialization:
+
+```java
+record Person(
+    PersonId id, String name, SettlementId settlementId,
+    long projectionEpoch, boolean projectionActive)
+```
+
+- `PersonId` is a deterministic `max(existing) + 1`, independent of entity UUIDs.
+- A person belongs to an existing settlement and is persistent state, not a system.
+- `projectionEpoch` advances on every explicit materialization. A physical entity is valid only
+  when its metadata carries the same id and current epoch.
+- Dematerialization clears `projectionActive` but never removes or changes the person.
+- Restart conservatively invalidates an active projection before any physical entity is trusted.
+
+There is deliberately no age, family, job, inventory, schedule, dialogue, AI, migration or death
+state yet. The Minecraft-side projection is described in [MATERIALIZATION.md](MATERIALIZATION.md).
+
+## `WorldPosition`
 
 A dimension id plus X and Z block coordinates, bounded to the vanilla world limit. It is **not** a
 `BlockPos` and it carries **no height** — the harder of the two omissions, because a v1/v2 file
@@ -169,9 +190,9 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 
 ## Persistence projection
 
-`SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, history. It
-is deliberately not the live model — a projection is a stable contract, the model is free to
-refactor. Schema is at version 6. See [PERSISTENCE.md](PERSISTENCE.md) and
+`SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
+history. It is deliberately not the live model — a projection is a stable contract, the model is
+free to refactor. Schema is at version 7. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -180,7 +201,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Individuals, NPCs, births, families | The demographic model is a placeholder; person-level state is not modelled at all. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` now exists only to prove logical/physical lifecycle. Age, family, jobs, dialogue, AI and death are still absent. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |
@@ -192,6 +213,9 @@ Absent, with the reasoning recorded rather than forgotten:
 
 Recorded so they stay decisions:
 
+- **What should trigger automatic person materialization?** V0 is explicit operator commands at
+  an already-loaded position. Proximity, interest, chunk visibility and dematerialization policy need
+  real rules before they can own entity work.
 - **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
   population and capacity are their subsystems. Rename, move, merge and destruction have no owner
   and need one explicitly.

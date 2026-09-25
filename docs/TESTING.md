@@ -32,7 +32,10 @@ Each of these has at least one test that fails if the property is broken.
 
 | Invariant | Where |
 | --- | --- |
-| Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest` |
+| Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest`, `PersonLifecycleTest` |
+| Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
+| An abstract person does not block simulation progression | `PersonLifecycleTest` |
+| Only the current projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
 | Enumeration and processing order is creation order, never hash-map order | `SettlementsTest`, `SimulationDataCodecTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
@@ -63,14 +66,14 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 
 | Invariant | Why it is not testable yet |
 | --- | --- |
-| Chunk unload alone cannot advance, kill, create or destroy a civilization object | There are no physical objects. True today only structurally: nothing in the core can read chunk state. |
+| Chunk unload alone cannot advance, kill, create or destroy a civilization object | Logical people already persist independently, but there is no broader physical object or observation whose behaviour can be varied yet. The core still cannot read chunk state. |
 | Ordinary simulation never requests forced chunk loading | No subsystem consults the world at all. Once one does, assert its result is identical with and without the chunk loaded. |
-| One logical identity has at most one valid physical projection | No projections exist. |
-| A stale physical projection cannot overwrite canonical state | No observations exist. Would need an epoch or revision to make staleness detectable. |
+| A stale physical projection cannot overwrite canonical state | The V0 person entity has no writeback path and old epochs are discarded. No physical observation types exist yet. |
+| Automatic proximity materialization stays within a tick budget | V0 has only explicit operator commands; no automatic projection policy exists. |
 | A logical transaction commits at most once | There is no cross-object transaction concept; founding is single-object. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | Nothing is ever built or removed. This becomes the central test of reconciliation. |
-| Large physical world work is bounded, resumable and idempotent | No physical work exists. |
+| Large physical world work is bounded, resumable and idempotent | V0 explicitly creates at most one person entity per command; there is no automatic projection workload yet. |
 
 See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
@@ -85,6 +88,10 @@ the only layer that stays fast as the simulation grows.
 The properties currently pinned:
 
 - the clock advances exactly one tick per tick, and a restored clock neither repeats nor skips;
+- people receive deterministic ids, survive persistence with their settlement association, continue existing
+  while abstract, and keep the same id through dematerialize/rematerialize;
+- only the latest projection epoch is valid, saved active projections are invalidated on restart,
+  and the model has no entity UUID or entity-state writeback;
 - subsystems run in a fixed order and only on their declared cadence;
 - duplicate subsystem ids and non-positive cadences are rejected;
 - **settlements are reachable but never ticked** — 500 ticks leave a settlement untouched, which is
@@ -332,6 +339,26 @@ default)` drops a field whose value equals the default. No unit test could have 
 trip is symmetric, so absent-on-disk and empty-in-memory compare equal. The fix (write the field with
 the `Optional`-returning overload) is now pinned by `alwaysWritesTheListFieldsEvenWhenTheyAreEmpty`,
 and step 2 above is the check that would catch it again by hand.
+
+## Person projection, on a real server
+
+Verified against the NeoForge 26.2 dedicated development server on 2026-09-25. The operator used
+`/citystates person create Lucia 1` against an existing settlement, then exercised the lifecycle:
+
+- With no entity, the simulation clock continued and `person info` still showed the logical person.
+- `materialize` refused an unloaded position. A temporary vanilla `/forceload` was used only to make
+  the test chunk loaded, then removed; the mod command itself never force-loads a chunk.
+- The first materialization created a `citystates:person_projection` villager whose NeoForge data
+  was exactly `citystates_person_id: 1` and `citystates_projection_epoch: 1`. Repeating the command
+  returned the same entity UUID and explicitly created no duplicate.
+- Dematerialization removed the loaded entity; the next status tick still showed one logical person.
+  Rematerialization created a different entity UUID with the same `PersonId: 1` and a new epoch.
+- Altering the entity's stored epoch to an old value made it disappear on the next entity tick; the
+  logical person remained at its current epoch. There is no entity-to-person writeback path.
+- Saving while materialized and restarting logged `invalidated projection(s)=1`; the old entity was
+  gone and the person remained. The next materialization used a new epoch. Saving while abstract and
+  restarting left the person present with no active projection and invalidated nothing.
+- The final server run stopped cleanly with no error, exception, or severe log lines.
 
 ## What these layers have already caught
 

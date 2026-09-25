@@ -1,6 +1,7 @@
 package com.citystates.simulation;
 
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.Objects;
 
@@ -22,23 +23,31 @@ public final class SimulationContext {
 
     private final WorldView world;
     private final Settlements settlements;
+    private final Persons persons;
     private final WorldHistory history;
     private final SimulationRandom random;
     private SimulationTime time;
 
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
-            SimulationRandom random) {
+            SimulationRandom random, Persons persons) {
         this.time = Objects.requireNonNull(time, "time");
         this.world = Objects.requireNonNull(world, "world");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
+        this.persons = Objects.requireNonNull(persons, "persons");
         this.history = Objects.requireNonNull(history, "history");
         this.random = Objects.requireNonNull(random, "random");
+    }
+
+    /** Compatibility constructor for simulations that do not own people. */
+    public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
+            SimulationRandom random) {
+        this(time, world, settlements, history, random, Persons.empty());
     }
 
     /** A context whose randomness comes from the documented default seed. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history) {
         this(time, world, settlements, history,
-                new SimulationRandom(com.citystates.simulation.data.SimulationData.DEFAULT_SEED));
+                new SimulationRandom(com.citystates.simulation.data.SimulationData.DEFAULT_SEED), Persons.empty());
     }
 
     /**
@@ -71,6 +80,11 @@ public final class SimulationContext {
      */
     public Settlements settlements() {
         return settlements;
+    }
+
+    /** The world's people. People are state and are never advanced merely because they exist. */
+    public Persons persons() {
+        return persons;
     }
 
     /**

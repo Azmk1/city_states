@@ -8,6 +8,7 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
@@ -18,6 +19,7 @@ import net.minecraft.server.MinecraftServer;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
+import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
 
@@ -45,12 +47,14 @@ public final class ServerSimulation {
 
     private final WorldSimulation simulation;
     private final SavedSimulationState savedState;
+    private final PersonProjector personProjector;
     private final boolean persistent;
 
     private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState, boolean persistent) {
         this.simulation = simulation;
         this.savedState = savedState;
         this.persistent = persistent;
+        this.personProjector = new PersonProjector();
     }
 
     @SubscribeEvent
@@ -61,12 +65,14 @@ public final class ServerSimulation {
 
         SimulationData restored = SimulationData.fresh();
         Settlements settlements = Settlements.empty();
+        Persons persons = Persons.empty();
         WorldHistory history = WorldHistory.empty();
         boolean persistent = true;
         try {
             SimulationData onDisk = savedState.data();
             restored = SimulationDataMigrations.migrate(onDisk);
             settlements = Settlements.restore(restored.settlements());
+            persons = Persons.restore(restored.people());
             history = WorldHistory.restore(restored.history());
             if (onDisk.dataVersion() != restored.dataVersion()) {
                 CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
@@ -83,6 +89,7 @@ public final class ServerSimulation {
             persistent = false;
             restored = SimulationData.fresh();
             settlements = Settlements.empty();
+            persons = Persons.empty();
             history = WorldHistory.empty();
             CityStatesMod.LOGGER.error("Could not read persisted simulation data: {}", e.getMessage());
             CityStatesMod.LOGGER.error(
@@ -95,7 +102,7 @@ public final class ServerSimulation {
         // which is what lets a restarted world continue its random sequence rather than restart it.
         SimulationRandom random = new SimulationRandom(restored.seed());
         SimulationContext context = new SimulationContext(
-                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random);
+                SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random, persons);
 
         // The world's autonomous systems, registered here and nowhere else. Both run on a coarse
         // cadence: population once per simulated day, subsistence drift once every ten days. No
@@ -106,13 +113,21 @@ public final class ServerSimulation {
         WorldSimulation simulation = new WorldSimulation(context,
                 List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
         simulation.restoreTick(restored.tick());
+        int invalidatedProjections = simulation.recoverPersonProjections();
 
-        ACTIVE.put(server, new ServerSimulation(simulation, savedState, persistent));
+        ServerSimulation active = new ServerSimulation(simulation, savedState, persistent);
+        ACTIVE.put(server, active);
+        if (persistent && invalidatedProjections > 0) {
+            // Persist the conservative restart decision immediately. If the process dies before the
+            // periodic save, the next startup safely repeats the same invalidation.
+            active.save();
+        }
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
-                        + "{} historical fact(s), {} subsystem(s), seed={}, persistent={})",
-                simulation.tickCount(), restored.dataVersion(), settlements.size(), history.size(),
-                simulation.subsystemIds().size(), restored.seed(), persistent);
+                        + "{} person(s), {} historical fact(s), {} subsystem(s), seed={}, persistent={}, "
+                        + "invalidated projection(s)={})",
+                simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(), history.size(),
+                simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections);
     }
 
     @SubscribeEvent
@@ -129,6 +144,18 @@ public final class ServerSimulation {
         }
     }
 
+    /**
+     * Save before the server's data storage closes. ServerStoppedEvent is too late in the current
+     * NeoForge lifecycle to guarantee that a newly dirtied SavedData is flushed.
+     */
+    @SubscribeEvent
+    public static void onServerStopping(ServerStoppingEvent event) {
+        ServerSimulation active = ACTIVE.get(event.getServer());
+        if (active != null) {
+            active.save();
+        }
+    }
+
     @SubscribeEvent
     public static void onServerStopped(ServerStoppedEvent event) {
         ServerSimulation active = ACTIVE.remove(event.getServer());
@@ -137,7 +164,8 @@ public final class ServerSimulation {
         }
     }
 
-    private void save() {
+    /** Saves the current logical projection and marks the SavedData dirty. */
+    void save() {
         if (!persistent) {
             return;
         }
@@ -146,6 +174,7 @@ public final class ServerSimulation {
                 simulation.tickCount(),
                 simulation.randomSeed(),
                 simulation.settlements().all(),
+                simulation.persons().all(),
                 simulation.history().all()));
     }
 
@@ -167,6 +196,11 @@ public final class ServerSimulation {
     /** The live simulation. The only way to reach simulation state from outside this class. */
     WorldSimulation simulation() {
         return simulation;
+    }
+
+    /** The feature-specific physical person projection adapter for this server. */
+    PersonProjector personProjector() {
+        return personProjector;
     }
 
     /**

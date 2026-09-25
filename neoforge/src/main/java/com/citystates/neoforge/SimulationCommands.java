@@ -7,8 +7,11 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -21,8 +24,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.commands.arguments.coordinates.BlockPosArgument;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.permissions.PermissionCheck;
+import net.minecraft.world.entity.Entity;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -46,8 +52,10 @@ import net.neoforged.neoforge.event.RegisterCommandsEvent;
  *   <li><b>Read-only commands read through the simulation and format what they find.</b> The
  *       formatting is the whole of their logic, which is why those methods are static and take a
  *       {@link WorldSimulation}: they can be tested with no server, no game and no Brigadier.
- *   <li><b>Minecraft types stop at this file.</b> Brigadier, {@code CommandSourceStack} and the
- *       permission types appear here and nowhere else; the core has never heard of them.
+ *   <li><b>Logical mutation still goes through the simulation.</b> Projection commands first call
+ *       {@link WorldSimulation} to issue or invalidate a projection generation, then hand that
+ *       narrow result to the feature-specific Minecraft adapter. Brigadier and command types never
+ *       enter the core.
  * </ol>
  *
  * <p>The permission boundary is one named constant, checked by Brigadier before any argument is
@@ -88,15 +96,34 @@ public final class SimulationCommands {
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectSettlement)))
+                .then(personCommands())
                 .then(Commands.literal("found")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("x", IntegerArgumentType.integer())
                                         .then(Commands.argument("z", IntegerArgumentType.integer())
-                                                .executes(context -> found(context, OVERWORLD))                                                .then(Commands
-                                                        .argument("dimension", StringArgumentType.greedyString())
+                                                .executes(context -> found(context, OVERWORLD))
+                                                .then(Commands.argument("dimension", StringArgumentType.greedyString())
                                                         .suggests(SimulationCommands::suggestDimensions)
                                                         .executes(context -> found(context, StringArgumentType
                                                                 .getString(context, "dimension"))))))));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> personCommands() {
+        return Commands.literal("person")
+                .then(Commands.literal("create")
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::createPerson))))
+                .then(Commands.literal("info")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::inspectPerson)))
+                .then(Commands.literal("materialize")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .then(Commands.argument("position", BlockPosArgument.blockPos())
+                                        .executes(SimulationCommands::materializePerson))))
+                .then(Commands.literal("dematerialize")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::dematerializePerson)));
     }
 
     private static CompletableFuture<Suggestions> suggestDimensions(CommandContext<CommandSourceStack> context,
@@ -179,6 +206,95 @@ public final class SimulationCommands {
                 "It is part of the world and of its history already; it will be saved on the normal schedule."));
     }
 
+    private static int createPerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        String name = StringArgumentType.getString(context, "name");
+        SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        try {
+            Person person = simulation.createPerson(name, settlementId);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Created person " + person.id().value() + " \"" + person.name()
+                            + "\" in settlement " + settlementId.value() + ".",
+                    "The logical person is persistent and currently has no physical entity."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int inspectPerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId id = PersonId.of(LongArgumentType.getLong(context, "id"));
+        List<String> lines = personInfoLines(simulation, id);
+        if (lines == null) {
+            source.sendFailure(Component.literal("No person with id " + id.value() + "."));
+            return 0;
+        }
+        return reply(source, lines);
+    }
+
+    private static int materializePerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        ServerSimulation active = ServerSimulation.of(source.getServer());
+        if (active == null) {
+            return noSimulation(source);
+        }
+        PersonId id = PersonId.of(LongArgumentType.getLong(context, "id"));
+        BlockPos position;
+        try {
+            // Brigadier rejects a position in an unloaded chunk. It never loads one.
+            position = BlockPosArgument.getLoadedBlockPos(context, "position");
+            PersonProjector.MaterializationResult result = active.personProjector()
+                    .materialize(active, source.getLevel(), position, id);
+            Entity entity = result.entity();
+            String common = "person " + result.person().id().value()
+                    + " \"" + result.person().name() + "\", projection epoch "
+                    + result.person().projectionEpoch() + ", entity UUID " + entity.getUUID();
+            return reply(source, result.created()
+                    ? List.of("Materialized " + common + " at " + position.toShortString() + ".",
+                            "The entity is only a projection; PersonId remains the logical identity.")
+                    : List.of("Person " + result.person().id().value()
+                            + " already has one valid projection (entity UUID " + entity.getUUID()
+                            + ", epoch " + result.person().projectionEpoch() + "). No duplicate was created."));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        } catch (CommandSyntaxException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int dematerializePerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        ServerSimulation active = ServerSimulation.of(source.getServer());
+        if (active == null) {
+            return noSimulation(source);
+        }
+        PersonId id = PersonId.of(LongArgumentType.getLong(context, "id"));
+        try {
+            PersonProjector.DematerializationResult result = active.personProjector()
+                    .dematerialize(active, source.getServer(), id);
+            return reply(source, List.of(
+                    "Dematerialized person " + result.person().id().value()
+                            + (result.removedLoadedEntity() ? " and removed its loaded entity." : "."),
+                    "The logical person still exists at projection epoch "
+                            + result.person().projectionEpoch() + " with no active projection."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // Formatting: pure, server-free, and the part worth testing
     // ------------------------------------------------------------------------------------------
@@ -195,6 +311,7 @@ public final class SimulationCommands {
                 ? "none"
                 : String.join(", ", simulation.subsystemIds())));
         lines.add("  settlements: " + simulation.settlements().size());
+        lines.add("  people: " + simulation.persons().size());
         lines.add("  historical facts: " + simulation.history().size());
         // The seed is here so an operator reproducing a surprising world can read it off the status
         // line and reproduce it. Read-only: there is no command that changes it.
@@ -260,6 +377,16 @@ public final class SimulationCommands {
         return lines;
     }
 
+    /** The lines {@code /citystates person info <id>} prints, or {@code null} for an unknown id. */
+    static List<String> personInfoLines(WorldSimulation simulation, PersonId id) {
+        return simulation.persons().find(id).map(person -> List.of(
+                "Person " + person.id().value(),
+                "  name: " + person.name(),
+                "  settlement: " + person.settlementId().value(),
+                "  projection epoch: " + person.projectionEpoch(),
+                "  projection: " + (person.projectionActive() ? "active" : "none"))).orElse(null);
+    }
+
     /**
      * The facts concerning one settlement.
      *
@@ -294,6 +421,13 @@ public final class SimulationCommands {
     private static WorldSimulation simulation(CommandSourceStack source) {
         ServerSimulation active = ServerSimulation.of(source.getServer());
         return active == null ? null : active.simulation();
+    }
+
+    private static void activeSave(CommandSourceStack source) {
+        ServerSimulation active = ServerSimulation.of(source.getServer());
+        if (active != null) {
+            active.save();
+        }
     }
 
     private static int noSimulation(CommandSourceStack source) {

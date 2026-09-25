@@ -87,7 +87,14 @@ class SimulationCommandsTest {
         assertNotNull(root.getChild("list"));
         assertNotNull(root.getChild("info"));
         assertNotNull(root.getChild("found"));
-        assertEquals(4, root.getChildren().size());
+        var person = root.getChild("person");
+        assertNotNull(person);
+        assertNotNull(person.getChild("create"));
+        assertNotNull(person.getChild("info"));
+        assertNotNull(person.getChild("materialize"));
+        assertNotNull(person.getChild("dematerialize"));
+        assertEquals(5, root.getChildren().size());
+        assertEquals(4, person.getChildren().size());
     }
 
     /**
@@ -120,6 +127,22 @@ class SimulationCommandsTest {
 
     /** The dimension is optional, and omitting it means the overworld rather than a parse error. */
     @Test
+    void thePersonLifecycleCommandsParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates person create Lucia 1",
+                "citystates person info 1",
+                "citystates person materialize 1 8 64 8",
+                "citystates person dematerialize 1")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+    }
+
+    @Test
     void theDimensionArgumentIsOptional() {
         CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
         dispatcher.register(SimulationCommands.root());
@@ -147,6 +170,7 @@ class SimulationCommandsTest {
         assertTrue(normalText.contains("schema: v" + SimulationData.CURRENT_VERSION), normalText);
         assertTrue(normalText.contains("subsystems: population"), normalText);
         assertTrue(normalText.contains("settlements: 2"), normalText);
+        assertTrue(normalText.contains("people: 0"), normalText);
         assertTrue(normalText.contains("historical facts: 2"), normalText);
         assertTrue(normalText.contains("persistence: normal"), normalText);
 
@@ -251,6 +275,25 @@ class SimulationCommandsTest {
     @Test
     void inspectReturnsNothingForAnUnknownId() {
         assertNull(SimulationCommands.inspectLines(grownWorld(), SettlementId.of(404L)));
+    }
+
+    @Test
+    void personInfoShowsLogicalIdentitySettlementAndProjectionEpoch() {
+        WorldSimulation simulation = grownWorld();
+        var created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var materialized = simulation.materializePerson(created.id());
+
+        String active = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
+        assertTrue(active.contains("Person 1"), active);
+        assertTrue(active.contains("name: Lucia"), active);
+        assertTrue(active.contains("settlement: 1"), active);
+        assertTrue(active.contains("projection epoch: " + materialized.projectionEpoch()), active);
+        assertTrue(active.contains("projection: active"), active);
+
+        simulation.dematerializePerson(created.id());
+        String abstractPerson = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
+        assertTrue(abstractPerson.contains("projection: none"), abstractPerson);
+        assertNull(SimulationCommands.personInfoLines(simulation, com.citystates.simulation.person.PersonId.of(404L)));
     }
 
     /**

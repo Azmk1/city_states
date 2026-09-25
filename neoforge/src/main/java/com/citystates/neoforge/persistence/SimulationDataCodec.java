@@ -7,6 +7,8 @@ import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.serialization.Codec;
@@ -31,7 +33,8 @@ import java.util.Optional;
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
  *       location and no history, schema 3 files have no population, schema 4 files have no
- *       subsistence capacity, and schema 5 files have no seed; all of them must still decode. The
+ *       subsistence capacity, schema 5 files have no seed, and schema 6 files have no people; all
+ *       of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
@@ -116,6 +119,19 @@ final class SimulationDataCodec {
                     new WorldPosition(dimension, x, z), population, capacity)));
 
 
+    /** A logical person, including only the projection generation used to fence stale entities. */
+    private static final Codec<Person> PERSON_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    Codec.LONG.fieldOf(PersistedFields.PERSON_ID).forGetter(person -> person.id().value()),
+                    Codec.STRING.fieldOf(PersistedFields.PERSON_NAME).forGetter(Person::name),
+                    Codec.LONG.fieldOf(PersistedFields.PERSON_SETTLEMENT)
+                            .forGetter(person -> person.settlementId().value()),
+                    Codec.LONG.fieldOf(PersistedFields.PERSON_PROJECTION_EPOCH)
+                            .forGetter(Person::projectionEpoch),
+                    Codec.BOOL.fieldOf(PersistedFields.PERSON_PROJECTION_ACTIVE)
+                            .forGetter(Person::projectionActive))
+            .apply(instance, (id, name, settlement, epoch, active) -> new Person(
+                    PersonId.of(id), name, SettlementId.of(settlement), epoch, active)));
+
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact
      * records what was true when it happened rather than pointing at whatever is true later.
@@ -136,6 +152,10 @@ final class SimulationDataCodec {
                     // ever have meant "no settlements", so no default is at risk here.
                     optionalOnReadAlwaysWritten(SETTLEMENT_CODEC, PersistedFields.SETTLEMENTS)
                             .forGetter(SimulationData::settlements),
+                    // Tolerated as absent because schemas 1 to 6 had no logical people. Absent can
+                    // only have meant an empty list; the current writer always emits it.
+                    optionalOnReadAlwaysWritten(PERSON_CODEC, PersistedFields.PEOPLE)
+                            .forGetter(SimulationData::people),
                     // Tolerated as absent because schemas 1 and 2 had no history. Absent meant
                     // nothing had been recorded, which is exactly what those versions meant — and it
                     // means loading an old world adds no facts it never recorded.

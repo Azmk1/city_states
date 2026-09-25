@@ -32,6 +32,13 @@ object — it is what the command layer is allowed to be.
 /citystates found <name> <x> <z> [dimension]
 ```
 
+**Additive scope update (2026-09-25).** The four-command surface above records the original
+checkpoint. The first earned person projection adds one focused `person` subtree with `create`,
+`info`, `materialize` and `dematerialize`; it does not add arbitrary state editing. Logical changes
+still call `WorldSimulation` first, and only the explicit materialization operation then reaches the
+feature-specific Minecraft adapter. The permission boundary, model-first rule and rejection of a
+general command framework are unchanged.
+
 Supporting decisions:
 
 1. **Minecraft types stop at `SimulationCommands`.** Brigadier, `CommandSourceStack`, `Component` and

@@ -31,6 +31,7 @@ has an argument attached.
                 │     ├── PopulationSubsystem         every in-game day
                 │     └── SubsistenceDriftSubsystem  every ten in-game days
                 ├── Settlements / Settlement         state, never ticked
+                ├── Persons / Person                 state, never ticked
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
                 └── SimulationData + migrations      the persisted projection
@@ -38,6 +39,7 @@ has an argument attached.
                     | implementation dependency
 :neoforge    glue: the only module that knows Minecraft exists
               ServerSimulation   decides when a tick happens and when data is written
+              PersonProjector     explicit person <-> villager projection lifecycle
               MinecraftWorldView read-only adapter onto one level
               SimulationDataCodec maps SimulationData to NBT
               SimulationCommands  gamemaster-gated inspection and founding
@@ -70,9 +72,9 @@ shortcut.
 
 ### Chunk loading changes fidelity, not existence
 
-**North star.** This is the single most important architectural idea in the project, and it has no
-implementation at all yet, because nothing physical exists to be unfaithful. When materialization
-arrives, the intended model is:
+**North star, with one narrow V0 slice current.** A logical person can already exist with no entity,
+be explicitly materialized as a villager, lose that entity, and be materialized again with the same
+`PersonId`. Broader fidelity changes are still unbuilt, and the intended model remains:
 
 - a settlement is always simulated, always persisted, always authoritative;
 - when its chunk is loaded, the world *shows* a faithful projection of it;
@@ -86,10 +88,10 @@ a distant settlement is legitimate; a settlement that stops existing while nobod
 
 ### The pure simulation owns civilization-scale logical truth
 
-**Current.** `Settlements` and `WorldHistory` are the authoritative model. Everything else is
-derived or observed. The core holds the settlement list, the population, the capacity, the clock and
-the history, and the glue can read them but not write them: every mutation goes through a
-package-private operation called by a subsystem ([ADR-0004](adr/0004-settlements.md),
+**Current.** `Settlements`, `Persons` and `WorldHistory` are the authoritative model. Everything else
+is derived or observed. The core holds settlements, people, the clock and history, and the glue can
+read them but not write them: every mutation goes through a domain operation on
+`WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md)).
 
 ### Minecraft physical state can create legitimate observations
@@ -109,9 +111,9 @@ Two rules make this safe, and both are the reason the observation type is not ju
   entity's state written over a logical record. More on this in
   [MATERIALIZATION.md](MATERIALIZATION.md).
 
-**Current, in a weaker form.** This already exists for one case: `/citystates found` is a controlled
-domain operation rather than a direct state edit, and it is the only command that changes anything
-([ADR-0008](adr/0008-admin-commands.md)).
+**Current, in a narrower form.** `/citystates found` is a controlled domain operation. The V0 person
+projection is also one-way: an entity carries only `PersonId` plus projection epoch for validation;
+there is no entity-state observation or writeback path ([ADR-0008](adr/0008-admin-commands.md)).
 
 ### Exactly one fidelity level owns any gameplay outcome at a time
 
@@ -128,11 +130,11 @@ correctness bug wearing a performance costume.
 
 ### Persistent logical identity is independent of Minecraft entity UUIDs
 
-**Current.** `SettlementId` is a `long` allocated by the core as `max(existing) + 1`, with no RNG,
-no clock and no dependency on iteration order ([ADR-0004](adr/0004-settlements.md)). There is no
-entity in the world and no UUID anywhere in the model. When entities are materialized they will
-carry a reference to a logical id; the reverse will never be true, because a logical id must outlive
-whatever physical object currently represents it.
+**Current.** `SettlementId` and `PersonId` are `long` values allocated by the core as
+`max(existing) + 1`, with no RNG, clock or iteration-order dependence
+([ADR-0004](adr/0004-settlements.md)). A physical person entity has a Minecraft UUID and carries
+the logical `PersonId` in metadata, but neither UUID is stored in or used to allocate the logical
+person. Dematerialize/rematerialize may change the UUID without changing identity.
 
 ### Ordinary simulation never force-loads chunks
 
@@ -148,17 +150,16 @@ reasonable one — a simulation that never asks about the world cannot accidenta
 
 ### Physical state must never blindly replace newer logical state
 
-**North star, and the reason the concept exists.** The dangerous operation in a materialized world
-is "read the entity, it looks different, write it back" — because the entity may be *stale*. It may
-be unloaded, or its chunk may be old, or a migration may have just changed the model. If a
-whole-entity writeback is applied to a logical record that has moved on, the logical state is
-destroyed by a stale copy, and the player loses work they can see on the ground.
+**Current for the narrow person projection; north star for everything else.** The dangerous
+operation in a materialized world is "read the entity, it looks different, write it back" — because
+the entity may be *stale*. The V0 person entity has no writeback path: it carries only logical id
+and projection epoch, an old epoch is stale, and restart invalidates all restored projection epochs
+before a newly loaded entity is accepted.
 
-The intended protections, none built yet:
+The broader intended protections are:
 
 - typed deltas rather than whole-record writeback;
-- a **projection epoch/revision** on both sides, so a writeback from an older projection is
-  detectable and rejected rather than applied;
+- projection epochs for each future physical domain type, as the person slice now has;
 - crash-safe and idempotent work, so a half-finished projection resumes rather than duplicating.
 
 ### Simulation ordering and randomness must be deterministic
@@ -207,7 +208,7 @@ of when.
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 6. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 7. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -258,11 +259,9 @@ Not "planned" — absent, with an argument recorded:
   decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
   queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
   universal discrete-event engine remains out of scope.
-- **No NPCs, individuals, births, families, buildings, jobs, terrain, resources, food, economy,
-  trade, territory, kingdoms, politics, war, weather or disasters.** Each is absent because the
-  systems that would produce it do not exist, and guessing their shape produces fields that are
-  wrong in ways that are expensive to unpick once they are on disk
-  ([ADR-0004](adr/0004-settlements.md)).
+- **No person demographics or society.** `Person` is only the identity/lifecycle proof: no age,
+  family, job, inventory, personality, dialogue, AI, migration or death. No buildings, resources,
+  food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist either.
 - **No spatial index.** Not yet needed: nothing queries "which settlement is near this block". When
   something does, it will own an incrementally maintained index rather than grow a collection-returning
   method on `WorldView`.
@@ -279,7 +278,7 @@ Not "planned" — absent, with an argument recorded:
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | This file: principles and status labels. |
 | [SIMULATION.md](SIMULATION.md) | The world model as it exists, subsystem by subsystem. |
-| [MATERIALIZATION.md](MATERIALIZATION.md) | The north star for physical projection. Nothing in it is built. |
+| [MATERIALIZATION.md](MATERIALIZATION.md) | The V0 person projection and the north star around it. |
 | [PERFORMANCE.md](PERFORMANCE.md) | Measured results and the optimization rule. |
 | [PERSISTENCE.md](PERSISTENCE.md) | The schema, the migration chain, and the runbook. |
 | [TESTING.md](TESTING.md) | The verification layers and the invariants they defend. |

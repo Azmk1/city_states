@@ -17,8 +17,8 @@ shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-a
 Two invariants govern everything below, and a change that breaks either is wrong even if it
 round-trips:
 
-- **Stable identity survives every migration.** A settlement's `SettlementId`, founding time and
-  history must mean the same thing after any number of upgrades. Identity is allocated by the core
+- **Stable identity survives every migration.** A settlement's `SettlementId`, a person's `PersonId`,
+  founding time and history must mean the same thing after any number of upgrades. Identity is allocated by the core
   as `max(existing) + 1`
   ([adr/0004-settlements.md](adr/0004-settlements.md)), and a migration that reorders, renumbers or
   drops one silently rewrites a world's past.
@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `6`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `7`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -56,6 +56,12 @@ payload is `SimulationData`:
 | `settlements[].subsistence_capacity` | long | How many people the settlement's conditions sustain, in `[0, 500]`. Absent before schema 5, where it means the founding baseline (200). |
 | `settlements[].dimension` | string | Namespaced dimension id, e.g. `minecraft:overworld`. Absent before schema 3, where it means the overworld. |
 | `settlements[].x`, `settlements[].z` | int | Anchor block coordinates. |
+| `people` | list of compound | Every logical person, in creation order. Absent before schema 7, where it means no people existed. |
+| `people[].id` | long | Stable `PersonId`, `>= 1`; never an entity UUID. |
+| `people[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
+| `people[].settlement` | long | Existing settlement id the person belongs to. |
+| `people[].projection_epoch` | long | Monotonic projection generation, `>= 0`. |
+| `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
 | `history[].at` | long | Simulation tick the fact became true at. |
 | `history[].settlement` | compound | The settlement **as it was founded**, in the same shape as an entry of `settlements`. |
@@ -64,7 +70,7 @@ Field names are declared once in `com.citystates.simulation.data.PersistedFields
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
 in a serialiser.
 
-**`settlements` and `history` are always written, including when empty.** A document this build
+**`settlements`, `people` and `history` are always written, including when empty.** A document this build
 writes has both fields whether or not there is anything in them, so a reader learns the schema's
 shape from the file rather than from the version number plus an assumption. This costs a few bytes
 and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits a field whenever the
@@ -80,12 +86,11 @@ understand.
 This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
 contractual; the layout of anything else may change.
 
-**What is not in this file, and will not be without a decision.** There is no storage for physical
-projections, entity state, or anything describing the Minecraft world. The save is the logical model
-and nothing else, which is what allows the world to be reconstructed from it alone. When
-materialization arrives ([MATERIALIZATION.md](MATERIALIZATION.md)), the question of whether
-projection bookkeeping needs persisting — and if so, whether it belongs in this schema or beside
-it — is an open decision, not an implied one.
+**What is not in this file.** There is no entity UUID, position, equipment or whole entity snapshot.
+A person persists only logical identity/state plus the minimum projection epoch and active flag. The
+Minecraft entity has its own native persistence, but it is never authoritative and cannot write back.
+On load V0 invalidates all active projection generations; an entity from the previous run is stale
+until it discards itself.
 
 ### Schema history
 
@@ -96,7 +101,8 @@ it — is an open decision, not an implied one.
 | 3 | + `dimension` on each location, + `history` | the history build |
 | 4 | + `population` on each settlement | the population build |
 | 5 | + `subsistence_capacity` on each settlement | the subsistence-capacity build |
-| 6 | + `seed` | this build |
+| 6 | + `seed` | the deterministic-randomness build |
+| 7 | + `people` with projection epoch/active state | this build |
 
 ## When it is written
 
@@ -120,17 +126,20 @@ most a hard crash can lose is a few minutes of simulation.
    and v2 files load — a missing `dimension` decodes as the overworld, which is what a location
    written before schema 3 could only have meant, a missing `population` decodes as the founding
    baseline, which is the only population a pre-schema-4 world can be said to have, a missing
-   `subsistence_capacity` decodes as the founding capacity for the same reason, and a missing `seed`
-   decodes as the documented legacy default, because a pre-schema-6 world has nothing in it to
-   recover a seed from and deriving one from the clock or the contents would be both inventing a
-   fact and reintroducing the wall-clock dependence the seed exists to prevent.
+   `subsistence_capacity` decodes as the founding capacity for the same reason, a missing `seed`
+   decodes as the documented legacy default because there is no seed in an older file to recover and
+   deriving one from the clock or contents would invent data, and a missing `people` list decodes as
+   empty because a pre-schema-7 world could not have recorded logical people.
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
-4. `Settlements.restore(...)` rebuilds the settlement set, rejecting duplicate identity.
+4. `Settlements.restore(...)` rebuilds settlements and `Persons.restore(...)` rebuilds people,
+   rejecting duplicate identities and missing settlement references.
 5. `WorldHistory.restore(...)` rebuilds history, rejecting facts that are out of chronological order.
-6. The upgraded data is written back on the next save, so an old file is normalised once rather than
-   migrated on every start. A migrated world gains no historical facts it never recorded.
-7. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
+6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
+   loaded entity with an older epoch is stale and discards itself; no entity UUID is restored.
+7. The upgraded data is written back on the next save, so an old file is normalised once rather than
+   migrated on every start. A migrated world gains no people or historical facts it never recorded.
+8. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
    `restored + 1`: no tick is re-run and none is skipped by a restart.
 
 ## Failure policy
@@ -145,7 +154,8 @@ most a hard crash can lose is a few minutes of simulation.
 | Payload fails to decode or validate (bad name, off-world coordinate, negative tick, malformed dimension id) | Same as above. |
 | A negative population | Same as above. A settlement cannot have negative people, so the file is treated as corrupt rather than clamped to a plausible number. |
 | A negative or over-large `subsistence_capacity` | Same as above. The same argument as population: a capacity the player never wrote is not a value to repair, it is a file we do not understand. The valid range is `[0, 500]`. |
-| Duplicate settlement ids | Same as above. Two settlements sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
+| Duplicate settlement or person ids | Same as above. Two objects sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
+| A person references a missing settlement | Same as above. The association is invalid rather than repaired to an arbitrary settlement. |
 | A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
 | A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
 
@@ -179,13 +189,13 @@ migration that has to transform data. **A step always produces the literal versi
 `CURRENT_VERSION`, so that a later version 3 does not retroactively change what v1 upgrades to.
 
 Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population), version 4 → 5
-(subsistence capacity) and version 5 → 6 (seed) are the same shape for the same reason, plus the
-standing rule below.
+(subsistence capacity), version 5 → 6 (seed), and version 6 → 7 (people) are the same shape for the
+same reason, plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
 settlements, no dimension meant the overworld, no history meant nothing recorded, no population or
-capacity meant the founding baseline, no seed meant the documented legacy default — so by the time a
-step runs the payload already has the current shape. The consequence worth stating plainly: a v2
+capacity meant the founding baseline, no seed meant the documented legacy default, and no people list
+meant no people — so by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
 world with settlements and no history migrates to a v3 world with settlements and **no history**,
 even though every founding time is known and a fact could be reconstructed from it. History means
 "this was recorded", not "this can be deduced". A step must also never drop a field it did not
@@ -233,7 +243,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v6, 2 settlement(s), 2 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true)
+City States simulation started at tick 2400 (data schema v7, 2 settlement(s), 1 person(s), 2 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -245,6 +255,7 @@ invented — and, on the next save, come back as a v3 document whose locations c
 checked by hand, which is the argument for doing it by hand. The same applies to the newest links: a
 v4 file with no `subsistence_capacity` must log `Upgraded simulation data from schema v4 to v5`, keep
 its saved populations exactly, take the founding capacity (200) for each settlement, and write that
-capacity back explicitly on the next save; and a v5 file with no `seed` must log
+capacity back explicitly on the next save; a v5 file with no `seed` must log
 `Upgraded simulation data from schema v5 to v6`, take the documented legacy default, and write that
-seed back explicitly so the next build reads a value rather than a default.
+seed back explicitly; and a v6 file with no `people` list must upgrade to v7 with an empty list,
+never manufacturing a person.

@@ -1,9 +1,13 @@
 package com.citystates.simulation.data;
 
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.person.Person;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * The persisted projection of simulation state.
@@ -29,10 +33,11 @@ import java.util.Objects;
  * @param tick the simulation clock at the time it was written
  * @param seed the world's random seed
  * @param settlements every settlement in the world
+ * @param people every logical person in the world
  * @param history every recorded historical fact, oldest first
  */
 public record SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
-        List<HistoricalFact> history) {
+        List<Person> people, List<HistoricalFact> history) {
 
     /**
      * The seed given to a world that has never had one: a brand new world, and every world
@@ -60,30 +65,50 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>4</b> — adds settlement population.
      *   <li><b>5</b> — adds settlement subsistence capacity.
      *   <li><b>6</b> — adds the world seed.
+     *   <li><b>7</b> — adds logical people and their projection-fencing state.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 6;
+    public static final int CURRENT_VERSION = 7;
 
     public SimulationData {
         if (tick < 0L) {
             throw new IllegalArgumentException("tick must not be negative but was " + tick);
         }
         Objects.requireNonNull(settlements, "settlements");
+        Objects.requireNonNull(people, "people");
         Objects.requireNonNull(history, "history");
         // Defensive copies: reject null elements and make the data immune to later mutation of the
         // caller's lists, which matters because save data is handed to the game's own writer.
         settlements = List.copyOf(settlements);
+        people = List.copyOf(people);
         history = List.copyOf(history);
+
+        Set<SettlementId> settlementIds = new HashSet<>();
+        for (Settlement settlement : settlements) {
+            settlementIds.add(settlement.id());
+        }
+        for (Person person : people) {
+            if (!settlementIds.contains(person.settlementId())) {
+                throw new IllegalArgumentException("person " + person.id().value()
+                        + " references missing settlement " + person.settlementId().value());
+            }
+        }
+    }
+
+    /** Compatibility constructor for pre-person simulation fixtures; it creates no people. */
+    public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
+            List<HistoricalFact> history) {
+        this(dataVersion, tick, seed, settlements, List.of(), history);
     }
 
     /** Data for a world that has never been simulated. */
     public static SimulationData fresh() {
-        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of());
+        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of());
     }
 
     /** The same data at a different tick, preserving the schema version, seed and everything else. */
     public SimulationData withTick(long newTick) {
-        return new SimulationData(dataVersion, newTick, seed, settlements, history);
+        return new SimulationData(dataVersion, newTick, seed, settlements, people, history);
     }
 
     /** Whether this data is already written in the schema this build produces. */

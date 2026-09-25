@@ -18,8 +18,11 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.List;
 import net.minecraft.nbt.CompoundTag;
@@ -64,6 +67,22 @@ class SimulationDataCodecTest {
     }
 
     @Test
+    void roundTripsLogicalPeopleAndProjectionFencingThroughNbt() {
+        SimulationData data = dataWithPeople();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(1, decoded.people().size());
+        Person person = decoded.people().get(0);
+        assertEquals(PersonId.of(1L), person.id());
+        assertEquals("Lucia", person.name());
+        assertEquals(SettlementId.of(1L), person.settlementId());
+        assertEquals(4L, person.projectionEpoch());
+        assertTrue(person.projectionActive());
+    }
+
+    @Test
     void roundTripsFoundingHistoryThroughNbt() {
         SimulationData data = dataWithHistory();
 
@@ -85,6 +104,7 @@ class SimulationDataCodecTest {
 
         assertTrue(encoded.contains(PersistedFields.DATA_VERSION));
         assertTrue(encoded.contains(PersistedFields.TICK));
+        assertTrue(encoded.contains(PersistedFields.PEOPLE));
         assertTrue(encoded.contains(PersistedFields.HISTORY));
 
         ListTag settlements = encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow();
@@ -132,8 +152,10 @@ class SimulationDataCodecTest {
         CompoundTag encoded = encode(SimulationData.fresh());
 
         assertTrue(encoded.contains(PersistedFields.SETTLEMENTS));
+        assertTrue(encoded.contains(PersistedFields.PEOPLE));
         assertTrue(encoded.contains(PersistedFields.HISTORY));
         assertTrue(encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow().isEmpty());
+        assertTrue(encoded.getList(PersistedFields.PEOPLE).orElseThrow().isEmpty());
         assertTrue(encoded.getList(PersistedFields.HISTORY).orElseThrow().isEmpty());
         assertEquals(SimulationData.fresh(), decode(encoded));
     }
@@ -279,6 +301,22 @@ class SimulationDataCodecTest {
 
         assertEquals(SEED, decoded.seed());
         assertEquals(SEED, decode(encode(decoded)).seed());
+    }
+
+    @Test
+    void decodesAVersionSixDocumentWithoutPeopleUsingAnEmptyList() {
+        CompoundTag writtenByVersionSix = encode(dataWithTwoSettlements());
+        writtenByVersionSix.putInt(PersistedFields.DATA_VERSION, 6);
+        writtenByVersionSix.remove(PersistedFields.PEOPLE);
+
+        SimulationData decoded = decode(writtenByVersionSix);
+        assertEquals(6, decoded.dataVersion());
+        assertTrue(decoded.people().isEmpty());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+        assertTrue(migrated.isCurrent());
+        assertTrue(migrated.people().isEmpty());
+        assertEquals(2, migrated.settlements().size());
     }
 
     /**
@@ -546,6 +584,14 @@ class SimulationDataCodecTest {
     }
 
     /** Built through the simulation, so the history under test is history the model actually produced. */
+    private static SimulationData dataWithPeople() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Person person = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 4L, true);
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(), List.of(person), List.of());
+    }
+
     private static SimulationData dataWithHistory() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();

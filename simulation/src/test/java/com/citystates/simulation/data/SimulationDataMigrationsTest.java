@@ -50,9 +50,9 @@ class SimulationDataMigrationsTest {
     }
 
     /**
-     * A v3 world becomes a v5 world with everything it already had. The 3→4 and 4→5 steps stamp the
-     * version and nothing else — the population and capacity baselines are applied while the
-     * document is decoded, not manufactured here, and no history is back-filled.
+     * A v3 world becomes a v7 world with everything it already had. The 3→4, 4→5, 5→6 and 6→7
+     * steps stamp the version and nothing else — the population and capacity baselines are applied
+     * while the document is decoded, not manufactured here, and no history is back-filled.
      */
     @Test
     void migratesVersionThreeStampingTheVersionAndAddingNothing() {
@@ -62,15 +62,14 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionThree);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(6, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
     }
 
     /**
-     * The newest chain link: a v4 world becomes a v5 world with its population intact. The step
-     * stamps the version and nothing else — the capacity baseline is applied while the document is
+     * A v4 world becomes a v7 world with its population and capacity intact. The later steps
+     * stamp the version and nothing else — the capacity baseline is applied while the document is
      * decoded, not manufactured here, and no history is back-filled.
      */
     @Test
@@ -81,16 +80,31 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionFour);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(6, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
         assertEquals(137L, migrated.settlements().get(0).population());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent historical facts");
     }
 
+    @Test
+    void migratesVersionSixAddingNoPeopleThatNeverExisted() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        SimulationData versionSix = new SimulationData(
+                6, 4800L, 4242L, settlements, List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(7, migrated.dataVersion());
+        assertEquals(4242L, migrated.seed());
+        assertEquals(settlements, migrated.settlements());
+        assertTrue(migrated.people().isEmpty(), "migration must not invent people");
+    }
+
     /**
-     * The newest chain link: a v5 world becomes a v6 world with its settlements and capacities
-     * intact, and takes the one documented legacy seed.
+     * The v5-to-v6 link: a v5 world keeps its settlements and capacities intact and takes the one
+     * documented legacy seed; the following v6-to-v7 step then carries those people-free worlds
+     * forward without manufacturing people.
      *
      * <p>The seed policy is the interesting part. A v5 file predates randomness, so there is nothing
      * in it to recover a seed from, and inventing one per world from its clock or contents would be
@@ -107,7 +121,6 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionFive);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(6, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(settlements, migrated.settlements());
         assertEquals(SimulationData.DEFAULT_SEED, migrated.seed());
@@ -229,6 +242,7 @@ class SimulationDataMigrationsTest {
         assertTrue(fresh.isCurrent());
         assertEquals(0L, fresh.tick());
         assertTrue(fresh.settlements().isEmpty());
+        assertTrue(fresh.people().isEmpty());
         assertTrue(fresh.history().isEmpty());
     }
 

@@ -20,9 +20,10 @@ import java.util.Objects;
  * A field that is absent from an older schema is given its <i>historical</i> meaning while the
  * document is decoded — an absent settlement list meant no settlements, an absent dimension meant the
  * overworld, an absent history meant nothing had been recorded, an absent population or capacity
- * meant the settlement was never modelled demographically and takes the founding baseline, and an
- * absent seed meant the world predates randomness and takes {@link SimulationData#DEFAULT_SEED} — so
- * by the time a step runs, the payload already has the current shape. Steps therefore <b>stamp the
+ * meant the settlement was never modelled demographically and takes the founding baseline, an
+ * absent seed meant the world predates randomness and takes {@link SimulationData#DEFAULT_SEED},
+ * and an absent people list meant the world predates logical people and takes an empty list — so by
+ * the time a step runs, the payload already has the current shape. Steps therefore <b>stamp the
  * version and carry the data forward unchanged</b>. Two rules follow, and they are the whole policy:
  *
  * <ol>
@@ -59,15 +60,16 @@ public final class SimulationDataMigrations {
      * Registered steps, keyed by the version they upgrade <i>from</i>.
      *
      * <p>A step must always produce the literal version it is responsible for, never
-     * {@link SimulationData#CURRENT_VERSION}: the day a seventh version exists, the step below must
-     * still turn v1 into v2, not into v7.
+     * {@link SimulationData#CURRENT_VERSION}: when a later version is added, the step below must
+     * still turn v1 into v2, not into the new current version.
      */
     private static final Map<Integer, Step> STEPS = Map.of(
             1, data -> stampAs(2, data),
             2, data -> stampAs(3, data),
             3, data -> stampAs(4, data),
             4, data -> stampAs(5, data),
-            5, data -> stampAs(6, data));
+            5, data -> stampAs(6, data),
+            6, data -> stampAs(7, data));
 
     private SimulationDataMigrations() {
     }
@@ -79,7 +81,8 @@ public final class SimulationDataMigrations {
 
     /** Records that the document is now written in {@code version}, changing nothing else. */
     private static SimulationData stampAs(int version, SimulationData data) {
-        return new SimulationData(version, data.tick(), data.seed(), data.settlements(), data.history());
+        return new SimulationData(
+                version, data.tick(), data.seed(), data.settlements(), data.people(), data.history());
     }
 
     /**

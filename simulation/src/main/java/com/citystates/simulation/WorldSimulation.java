@@ -2,7 +2,11 @@ package com.citystates.simulation;
 
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -55,6 +59,11 @@ public final class WorldSimulation {
         return context.settlements();
     }
 
+    /** The world's people. Owned by the context and never advanced merely because they exist. */
+    public Persons persons() {
+        return context.persons();
+    }
+
     /** The world's history. Owned by the context; this is a convenience accessor for the glue. */
     public WorldHistory history() {
         return context.history();
@@ -91,6 +100,38 @@ public final class WorldSimulation {
         Settlement settlement = context.settlements().create(name, context.time(), location);
         context.history().record(new SettlementFounded(settlement.foundedAt(), settlement));
         return settlement;
+    }
+
+    /** Creates a person associated with an existing settlement. */
+    public Person createPerson(String name, SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        if (!context.settlements().find(settlementId).isPresent()) {
+            throw new IllegalArgumentException("no settlement with id " + settlementId.value());
+        }
+        return context.persons().create(name, settlementId);
+    }
+
+    /**
+     * Starts one new physical projection generation for an existing person.
+     *
+     * <p>The core allocates only the logical fencing token. The adapter may then create an entity;
+     * no entity type, UUID or world position enters the simulation.
+     */
+    public Person materializePerson(PersonId id) {
+        return context.persons().beginMaterialization(id);
+    }
+
+    /** Invalidates the current physical projection generation without removing the logical person. */
+    public Person dematerializePerson(PersonId id) {
+        return context.persons().endMaterialization(id);
+    }
+
+    /**
+     * Invalidates projection generations restored from persistence. V0 never guesses that a
+     * physical entity survived a restart; loaded entities with old metadata are stale by fencing.
+     */
+    public int recoverPersonProjections() {
+        return context.persons().invalidateActiveProjections();
     }
 
     /**
