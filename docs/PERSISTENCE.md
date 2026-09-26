@@ -12,8 +12,9 @@ shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-a
 [adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md),
 [adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md),
 [adr/0016-temporal-identity.md](adr/0016-temporal-identity.md),
-[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md) and
-[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md).
+[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md),
+[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md) and
+[adr/0020-occupation.md](adr/0020-occupation.md).
 
 ## The rules this runbook serves
 
@@ -48,7 +49,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `15`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `16`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -65,6 +66,8 @@ payload is `SimulationData`:
 | `people[].settlement` | long | Existing settlement id the person belongs to. |
 | `people[].location` | string | `at_settlement` or `at_home`. Absent before schema 15; it means `at_settlement` because settlement affiliation is existing canonical truth. |
 | `people[].location_household` | long | Household id for `at_home`; absent for `at_settlement`. The home's building id and anchor are derived through the household record. |
+| `people[].occupation` | string | Closed occupational kind: `unassigned`, `laborer` or `craftsman`. Absent before schema 16, where it means `unassigned`: nothing in an older file says who worked where. |
+| `people[].occupation_workplace` | long | The `BuildingId` the person holds their occupation at. Absent when they have no workplace, and never present for `unassigned`, which cannot hold one. |
 | `people[].life_state` | bool | Logical life state. Absent before schema 8, where it means alive. |
 | `people[].projection_epoch` | long | Monotonic projection generation, `>= 0`. |
 | `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
@@ -202,6 +205,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 13 | + an optional `birth_tick` on each person | the temporal-identity build |
 | 14 | + `person_born` as a third `history[].type`, carrying the newborn snapshot | the birth-transaction build |
 | 15 | + each person's closed semantic location (`at_settlement` or `at_home` via household id) | the semantic-person-location build |
+| 16 | + each person's occupation kind and optional workplace `BuildingId` | the occupation build |
 
 ## When it is written
 
@@ -241,7 +245,11 @@ most a hard crash can lose is a few minutes of simulation.
    older people become `at_settlement` from their persisted settlement affiliation only; even if the
    file has a household home, migration does not claim the person was at home
 
-   ([ADR-0019](adr/0019-semantic-person-location.md)).
+   ([ADR-0019](adr/0019-semantic-person-location.md)). A missing `occupation` on a schema 15 or older
+   person is `unassigned` with no `occupation_workplace`, and that is the only reading: a household
+   home, a finished building or a populated settlement is not evidence that anybody worked anywhere,
+   so no workplace and no employment history is manufactured
+   ([ADR-0020](adr/0020-occupation.md)).
 
    A building with no `construction_work` is **finished constructing**, and a missing
    `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
@@ -389,8 +397,9 @@ create, even if the old schema looks like it could not have contained it. See
 [adr/0012-logical-construction.md](adr/0012-logical-construction.md),
 [adr/0014-households.md](adr/0014-households.md),
 [adr/0015-kinship.md](adr/0015-kinship.md),
-[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md) and
-[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md).
+[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md),
+[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md) and
+[adr/0020-occupation.md](adr/0020-occupation.md).
 
 **Renaming or restructuring a field.** Bump the version and migrate. The field names in
 `PersistedFields` are contract, not implementation detail.
@@ -429,7 +438,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 528843 (data schema v15, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 528843 (data schema v16, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real

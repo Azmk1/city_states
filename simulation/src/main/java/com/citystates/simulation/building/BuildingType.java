@@ -8,7 +8,8 @@ package com.citystates.simulation.building;
  * can be projected into them in bounded, resumable, conservative work. Procedural architecture,
  * variants, upgrades and city generation are all absent, and a second constant here would be a
  * second shape whose rules nobody has earned yet. The name is persisted, so renaming one is a
- * schema change.
+ * schema change. The two use properties are where residence and occupation ask that question, and
+ * both currently answer yes for the same reason: it is the only structure there is.
  */
 public enum BuildingType {
 
@@ -18,17 +19,22 @@ public enum BuildingType {
      * projection lifecycle, not architecture, and a structure small enough to read in full is one
      * whose reconciliation can be checked by hand.
      *
-     * <p>It is also, in V0, the only structure a household can be given as a home, because it is the
-     * only structure that exists.
+     * <p>It is also, in V0, the only structure a household can be given as a home and the only
+     * structure a person can be given as a workplace, because it is the only structure that exists.
+     * Both yeses are placeholders for distinctions nobody has earned: what a hall is for is not yet
+     * something the model claims to know, and a person's workplace may be the same building as their
+     * home until a second type says otherwise.
      */
-    HALL("hall", true);
+    HALL("hall", true, true);
 
     private final String persistedId;
     private final boolean mayServeAsHome;
+    private final boolean mayServeAsWorkplace;
 
-    BuildingType(String persistedId, boolean mayServeAsHome) {
+    BuildingType(String persistedId, boolean mayServeAsHome, boolean mayServeAsWorkplace) {
         this.persistedId = persistedId;
         this.mayServeAsHome = mayServeAsHome;
+        this.mayServeAsWorkplace = mayServeAsWorkplace;
     }
 
     /**
@@ -45,6 +51,19 @@ public enum BuildingType {
      */
     public boolean mayServeAsHome() {
         return mayServeAsHome;
+    }
+
+    /**
+     * Whether a person may hold an occupation at a building of this kind.
+     *
+     * <p>Named for the same reason {@link #mayServeAsHome()} is named: building use is a question
+     * every kind has to answer, and answering it in one property per question means the first type
+     * that is not a workplace has exactly one place to say so. In V0 the only type says yes for
+     * every role, which is a documented limitation rather than a claim that a hall is where people
+     * work — see {@code docs/adr/0020-occupation.md}.
+     */
+    public boolean mayServeAsWorkplace() {
+        return mayServeAsWorkplace;
     }
 
     /** The name written to and read from the save file. Stable; see {@code docs/PERSISTENCE.md}. */

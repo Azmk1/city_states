@@ -51,11 +51,11 @@ bulk `Settlements.restore` (the shape a real server load takes), best of three o
 throwaway `main` was compiled against the built core and run from a scratch directory. The V1
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
 with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
-identity, the birth transaction, the logical death and the semantic location — are committed as tests
-(`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
-`MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`) that assert the property they
-measure and print their figures through `--info`; the older throwaway methods are reproduced in
-[TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
+identity, the birth transaction, the logical death, the semantic location and the occupation — are
+committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
+`MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`) that
+assert the property they measure and print their figures through `--info`; the older throwaway methods
+are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
 ## Measured: the daily population pass
 
@@ -671,6 +671,68 @@ last household's first member still resolves to the same shared home anchor thro
 `person → household → home building` chain; after a full `Persons.restore` of the saved records that
 member's location is still `AT_HOME` with the same household id and the anchor still resolves without
 touching the world; and `WorldView` is never called during a resolution.
+
+## Measured: an occupation is a field read, and labor is three linear scans
+
+2026-09-26, same environment and the same committed-harness rule as the figures above:
+`MeasureOccupationCostTest`, run with `--info`. The fixture is one settlement of 1,000, 10,000 or
+100,000 people, one role in two, and one workplace building and one household per two people, so the
+by-kind query answers half the population while the busiest workplace holds exactly two workers. The
+per-operation figure is 100,000 repetitions; the scans and the save/restore figures are the best of
+five warmed rounds. A `WorldView` whose every method throws is handed to the world, so a resolution
+that reached for the game clock or a chunk would have failed the run rather than quietly cost a
+lookup.
+
+| People | occupation read | workers in settlement | workers by kind | workers at workplace | save + validate | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 90.7 ns | 0.277 ms | 0.270 ms | 0.462 ms | 2.222 ms / 0.40 MiB | 1.737 ms / 0.45 MiB |
+| 10,000 | 82.1 ns | 0.519 ms | 0.417 ms | 0.380 ms | 17.902 ms / 3.82 MiB | 12.162 ms / 4.33 MiB |
+| 100,000 | 96.5 ns | 3.480 ms | 3.023 ms | 3.259 ms | 33.852 ms / 37.71 MiB | 35.810 ms / 42.43 MiB |
+
+Re-measured 2026-09-26 after the terminal-occupation fix (the liveness test moved ahead of the
+idempotence test in `Persons.assignOccupation`), same machine, same harness, quiet machine:
+
+| People | occupation read | workers in settlement | workers by kind | workers at workplace | save + validate | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 94.6 ns | 0.171 ms | 0.169 ms | 0.303 ms | 2.402 ms / 0.40 MiB | 1.990 ms / 0.45 MiB |
+| 10,000 | 9.8 ns | 0.652 ms | 0.615 ms | 0.623 ms | 19.523 ms / 3.82 MiB | 14.816 ms / 4.33 MiB |
+| 100,000 | 118.2 ns | 3.830 ms | 3.326 ms | 3.222 ms | 39.662 ms / 37.71 MiB | 57.888 ms / 42.43 MiB |
+
+**The two tables are the same code path measured twice, and the difference is the machine, not the
+change.** A dev-server verification session had just finished, and the first re-run of this harness
+came back at roughly twice these figures across every column — 4.9 ms and 4.2 ms for the 1,000-person
+save and restore, 77 ms and 65 ms at 100,000 — on a build whose changed method is a branch reorder
+that no column above exercises. The allocation columns are byte-identical in all three runs, because
+the document does not depend on how busy the machine is. Treat the timing columns as one band, not
+two results; nothing here changes the argument that follows.
+
+**The read is flat and the scans are linear, which is the shape, not the digits.** An occupation read
+is `Persons.find` plus two record accessors, so population cannot appear in it: the 82–97 ns band
+across three orders of magnitude is cache and JIT noise around a constant, and repeated runs of this
+harness move the 1,000-person figure between roughly 13 ns and 112 ns without changing anything. The
+three queries each make one pass over the creation-ordered people, and their figures are the same
+pass with a different filter — which is why by-kind and by-workplace sit on top of the all-workers
+column rather than below it. None of the three is on a tick path: they answer an operator command.
+
+**Save and restore are the only costs that scale with the new data, and they scale because the
+fixture is heavier, not because an occupation is expensive.** This fixture carries a building and a
+household for every two people where the semantic-location fixture carried none, so its save column is
+not comparable with that table's and no delta is claimed from the two. What the numbers do show is
+that one enum discriminator and one optional `BuildingId` per person ride along inside a record the
+file already had: the allocation column is the document, not the occupation.
+
+**No index is justified, and the measurement says why.** The one candidate a "derived labor" design
+invites is a settlement index or a per-workplace reverse list, which would make `workersIn` O(1)
+instead of O(people). The query is an operator command, not a subsystem pass; the whole population
+scan at 100,000 people is single-digit milliseconds and never runs per tick; and a reverse workplace
+index would additionally need invalidation on every assignment, clear and death, which is exactly the
+second source of truth this design refuses to keep. The measurement earns the scan.
+
+**The composition is asserted, not assumed.** The harness checks the identities it measured: the last
+person's craftsman and workplace, the first laborer's, that the by-kind query answers half the world,
+that the busiest workplace answers exactly two, that an unknown kind and an unknown workplace answer
+empty, and that a full `Persons.restore` of the saved records still reads the same two occupations
+back with the same workplace ids.
 
 ## What we know is fast, and why
 

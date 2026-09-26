@@ -34,6 +34,8 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -149,6 +151,103 @@ class SimulationDataCodecTest {
         CompoundTag rewritten = person(encode(migrated), 0);
         assertEquals(PersonLocation.AT_SETTLEMENT,
                 rewritten.getString(PersistedFields.PERSON_LOCATION).orElseThrow());
+    }
+
+    /**
+     * Occupations and their workplaces round trip, and the fields are written exactly when they mean
+     * something: a kind always, a workplace only for a role that has one.
+     */
+    @Test
+    void roundTripsOccupationsAndWorkplacesThroughNbt() {
+        SimulationData data = dataWithHouseholds();
+        Person lucia = data.people().get(0);
+        Person marco = data.people().get(1);
+        List<Person> people = List.of(
+                withOccupation(lucia, Occupation.laborer(BuildingId.of(1L))),
+                withOccupation(marco, Occupation.craftsman()));
+        SimulationData employed = new SimulationData(SimulationData.CURRENT_VERSION, data.tick(),
+                data.seed(), data.settlements(), people, data.buildings(), data.households(), data.history());
+
+        CompoundTag encoded = encode(employed);
+        CompoundTag atBuilding = person(encoded, 0);
+        assertEquals(OccupationKind.LABORER.persistedId(),
+                atBuilding.getString(PersistedFields.PERSON_OCCUPATION).orElseThrow());
+        assertEquals(1L, atBuilding.getLong(PersistedFields.PERSON_OCCUPATION_WORKPLACE).orElseThrow());
+        CompoundTag noBuilding = person(encoded, 1);
+        assertEquals(OccupationKind.CRAFTSMAN.persistedId(),
+                noBuilding.getString(PersistedFields.PERSON_OCCUPATION).orElseThrow());
+        assertFalse(noBuilding.contains(PersistedFields.PERSON_OCCUPATION_WORKPLACE),
+                "a role without a workplace must not write an empty one");
+
+        SimulationData decoded = decode(encoded);
+        assertEquals(employed, decoded);
+        assertEquals(Occupation.laborer(BuildingId.of(1L)), decoded.people().get(0).occupation());
+        assertEquals(Occupation.craftsman(), decoded.people().get(1).occupation());
+    }
+
+    /**
+     * A schema 15 file has no occupation at all, and the only honest reading is that nobody works:
+     * not the person in a household with a home, not the person in a settlement with a finished
+     * building. Nothing is fabricated, including no workplace and no history.
+     */
+    @Test
+    void schemaFifteenPeopleDefaultToUnassignedWithoutInferringAWorkplace() {
+        CompoundTag writtenByVersionFifteen = encode(dataWithHouseholds());
+        writtenByVersionFifteen.putInt(PersistedFields.DATA_VERSION, 15);
+        for (Tag tag : writtenByVersionFifteen.getList(PersistedFields.PEOPLE).orElseThrow()) {
+            CompoundTag person = (CompoundTag) tag;
+            person.remove(PersistedFields.PERSON_OCCUPATION);
+            person.remove(PersistedFields.PERSON_OCCUPATION_WORKPLACE);
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionFifteen));
+
+        assertEquals(16, migrated.dataVersion());
+        assertTrue(migrated.people().stream().allMatch(person ->
+                person.occupation().equals(Occupation.unassigned())));
+        assertTrue(migrated.people().stream().allMatch(person -> person.occupation().workplace().isEmpty()),
+                "a household home is not evidence of employment");
+        assertEquals(2, migrated.households().get(0).members().size(), "households are preserved");
+        assertEquals(1, migrated.households().get(0).home().orElseThrow().value());
+        CompoundTag rewritten = person(encode(migrated), 0);
+        assertEquals(OccupationKind.UNASSIGNED.persistedId(),
+                rewritten.getString(PersistedFields.PERSON_OCCUPATION).orElseThrow());
+    }
+
+    /** The codec is a translation table, so an impossible occupation is refused rather than fixed. */
+    @Test
+    void rejectsUnknownOrStructurallyContradictoryOccupationEncoding() {
+        CompoundTag unknown = encode(dataWithHouseholds());
+        person(unknown, 0).putString(PersistedFields.PERSON_OCCUPATION, "serf");
+        assertUndecodable(unknown, "an unsupported future occupation kind");
+
+        CompoundTag unassignedWithWorkplace = encode(dataWithHouseholds());
+        person(unassignedWithWorkplace, 0)
+                .putString(PersistedFields.PERSON_OCCUPATION, OccupationKind.UNASSIGNED.persistedId());
+        person(unassignedWithWorkplace, 0).putLong(PersistedFields.PERSON_OCCUPATION_WORKPLACE, 1L);
+        assertUndecodable(unassignedWithWorkplace, "an unassigned person cannot hold a workplace");
+    }
+
+    /** A workplace is a reference like any other, so the document refuses one it cannot resolve. */
+    @Test
+    void rejectsMissingAndCrossSettlementWorkplaceReferences() {
+        CompoundTag missing = encode(dataWithHouseholds());
+        person(missing, 0).putString(PersistedFields.PERSON_OCCUPATION,
+                OccupationKind.LABORER.persistedId());
+        person(missing, 0).putLong(PersistedFields.PERSON_OCCUPATION_WORKPLACE, 99L);
+        assertUndecodable(missing, "a workplace that does not exist");
+
+        CompoundTag foreign = encode(dataWithHouseholds());
+        person(foreign, 0).putString(PersistedFields.PERSON_OCCUPATION,
+                OccupationKind.LABORER.persistedId());
+        person(foreign, 0).putLong(PersistedFields.PERSON_OCCUPATION_WORKPLACE, 2L);
+        assertUndecodable(foreign, "a workplace in another settlement");
+    }
+
+    private static Person withOccupation(Person person, Occupation occupation) {
+        return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
+                person.projectionEpoch(), person.projectionActive(), person.parents(),
+                person.canonicalSpouse(), person.birthAt(), person.location(), occupation);
     }
 
     @Test

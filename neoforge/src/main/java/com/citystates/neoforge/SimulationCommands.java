@@ -15,6 +15,8 @@ import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -30,6 +32,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -105,6 +108,9 @@ public final class SimulationCommands {
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectSettlement)))
+                .then(Commands.literal("labor")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::inspectLabor)))
                 .then(personCommands())
                 .then(buildingCommands())
                 .then(householdCommands())
@@ -154,6 +160,18 @@ public final class SimulationCommands {
                 .then(Commands.literal("die")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::diePerson)))
+                .then(Commands.literal("occupation")
+                        .then(Commands.literal("assign")
+                                .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("kind", StringArgumentType.word())
+                                                .suggests(SimulationCommands::suggestOccupationKinds)
+                                                .executes(SimulationCommands::assignOccupation)
+                                                .then(Commands.argument("workplace",
+                                                                LongArgumentType.longArg(1L))
+                                                        .executes(SimulationCommands::assignOccupation)))))
+                        .then(Commands.literal("clear")
+                                .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::clearOccupation))))
                 .then(Commands.literal("materialize")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .then(Commands.argument("position", BlockPosArgument.blockPos())
@@ -168,6 +186,23 @@ public final class SimulationCommands {
         builder.suggest(OVERWORLD);
         builder.suggest("minecraft:the_nether");
         builder.suggest("minecraft:the_end");
+        return builder.buildFuture();
+    }
+
+    /**
+     * Suggests the assigned occupation kinds only.
+     *
+     * <p>{@code unassigned} is deliberately absent: it is a state a person is cleared into, not a
+     * job to hand out, and offering it as a kind would invite an operator to write the long way
+     * round the command that clears.
+     */
+    private static CompletableFuture<Suggestions> suggestOccupationKinds(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        for (OccupationKind kind : OccupationKind.values()) {
+            if (kind.allowsWorkplace()) {
+                builder.suggest(kind.persistedId());
+            }
+        }
         return builder.buildFuture();
     }
 
@@ -252,6 +287,21 @@ public final class SimulationCommands {
             return noSimulation(source);
         }
         return reply(source, listLines(simulation));
+    }
+
+    private static int inspectLabor(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        SettlementId id = SettlementId.of(LongArgumentType.getLong(context, "id"));
+        List<String> lines = laborLines(simulation, id);
+        if (lines == null) {
+            source.sendFailure(Component.literal("No settlement with id " + id.value() + "."));
+            return 0;
+        }
+        return reply(source, lines);
     }
 
     private static int inspectSettlement(CommandContext<CommandSourceStack> context) {
@@ -465,6 +515,125 @@ public final class SimulationCommands {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * The two commands that set and clear one person's occupation.
+     *
+     * <p>Both call the domain operation, which is where a workplace is checked against the world:
+     * the building must exist, be in the person's settlement and be a kind that may be worked in. A
+     * refused assignment reports the model's own reason and changes nothing. The kind is a word with
+     * suggestions rather than a literal, so an unknown one is answered with the whole vocabulary
+     * instead of Brigadier's "invalid argument"; the {@code unassigned} case is refused here for the
+     * same reason it is not suggested, since clearing is what that state is for.
+     */
+    private static int assignOccupation(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "id"));
+        OccupationKind kind = occupationKind(StringArgumentType.getString(context, "kind"));
+        if (kind == null) {
+            source.sendFailure(Component.literal("unknown occupation kind "
+                    + StringArgumentType.getString(context, "kind") + "; expected one of "
+                    + assignedKinds() + ", or use `person occupation clear <id>` for no occupation"));
+            return 0;
+        }
+        try {
+            BuildingId workplace = workplace(context).orElse(null);
+            Person person = simulation.assignOccupation(personId,
+                    new Occupation(kind, java.util.Optional.ofNullable(workplace)));
+            activeSave(source);
+            return reply(source, assignedOccupationLines(person));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int clearOccupation(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "id"));
+        try {
+            Person person = simulation.clearOccupation(personId);
+            activeSave(source);
+            return reply(source, clearedOccupationLines(person));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static OccupationKind occupationKind(String persistedId) {
+        for (OccupationKind kind : OccupationKind.values()) {
+            if (kind.persistedId().equals(persistedId)) {
+                return kind;
+            }
+        }
+        return null;
+    }
+
+    private static String assignedKinds() {
+        return java.util.Arrays.stream(OccupationKind.values())
+                .filter(OccupationKind::allowsWorkplace)
+                .map(OccupationKind::persistedId)
+                .collect(java.util.stream.Collectors.joining(", "));
+    }
+
+    /**
+     * The optional workplace argument, if the operator typed one.
+     *
+     * <p>This Brigadier version has no map of present arguments to ask, so absence is detected the
+     * way the API exposes it: reading an argument the parse never supplied throws. The alternative —
+     * making the workplace required — would be a worse command, because a role with no workplace is a
+     * legitimate state the model can hold and an operator must be able to assign.
+     */
+    private static Optional<BuildingId> workplace(CommandContext<CommandSourceStack> context) {
+        try {
+            return Optional.of(BuildingId.of(LongArgumentType.getLong(context, "workplace")));
+        } catch (IllegalArgumentException notSupplied) {
+            return Optional.empty();
+        }
+    }
+
+    /** The lines {@code /citystates person occupation assign} replies with. */
+    static List<String> assignedOccupationLines(Person person) {
+        return List.of(
+                "Person " + person.id().value() + " is now a "
+                        + person.occupation().kind().persistedId() + ".",
+                "  occupation: " + personOccupationLine(person.occupation()),
+                "  workplace: " + (person.occupation().workplace().isPresent()
+                        ? "building " + person.occupation().workplace().orElseThrow().value()
+                        : "none, which is allowed: the role is the person's, the building is not"
+                                + " required to exist in the world"),
+                "Nothing physical changed. No entity was created, moved or looked at, and the"
+                        + " person's settlement, household, family and location are exactly as they"
+                        + " were.");
+    }
+
+    /** The lines {@code /citystates person occupation clear} replies with. */
+    static List<String> clearedOccupationLines(Person person) {
+        return List.of(
+                "Person " + person.id().value() + " has no occupation.",
+                "  occupation: " + personOccupationLine(person.occupation()),
+                "A person with no occupation is still one of the settlement's people; they are"
+                        + " simply not counted as available labor.");
+    }
+
+    private static String personOccupationLine(Occupation occupation) {
+        return switch (occupation.kind()) {
+            case OccupationKind.UNASSIGNED -> "unassigned";
+            case OccupationKind.LABORER, OccupationKind.CRAFTSMAN -> occupation.kind().persistedId() + (
+                    occupation.workplace().isPresent()
+                            ? " (workplace: building " + occupation.workplace().orElseThrow().value() + ")"
+                            : " (no workplace)");
+        };
     }
 
     /** The lines {@code /citystates person place settlement} replies with. */
@@ -828,6 +997,52 @@ public final class SimulationCommands {
         return lines;
     }
 
+    /**
+     * The lines {@code /citystates labor <id>} prints, or {@code null} for an unknown settlement.
+     *
+     * <p>Every number here is derived from the people on demand — the kind lines partition the
+     * worker list, and the workplace lines are the workplace query itself — so the summary cannot
+     * report a total the model does not hold. Dead people are excluded and the line says so,
+     * because a settlement whose late members are still counted is a settlement whose labor means
+     * something other than what an operator reads.
+     */
+    static List<String> laborLines(WorldSimulation simulation, SettlementId id) {
+        return simulation.settlements().find(id).map(settlement -> {
+            List<String> lines = new ArrayList<>();
+            List<Person> workers = simulation.workersIn(id);
+            lines.add("Labor in settlement " + settlement.id().value() + " (" + settlement.name() + ")");
+            lines.add("  living workers: " + workers.size());
+            for (OccupationKind kind : OccupationKind.values()) {
+                if (kind.allowsWorkplace()) {
+                    lines.add("  " + kind.persistedId() + ": "
+                            + simulation.workersOfKind(id, kind).size());
+                }
+            }
+            List<BuildingId> workplaces = new ArrayList<>();
+            for (Person worker : workers) {
+                worker.occupation().workplace().ifPresent(workplaces::add);
+            }
+            lines.add("  with a workplace: " + workplaces.size() + " of " + workers.size());
+            for (BuildingId workplace : distinctInOrder(workplaces)) {
+                lines.add("    building " + workplace.value() + ": "
+                        + simulation.workersAtWorkplace(workplace).size() + " worker(s)");
+            }
+            lines.add("  dead people are not labor; their last occupation is kept on the person.");
+            return lines;
+        }).orElse(null);
+    }
+
+    /** Distinct values in first-seen order, because enumeration order is carried, never derived. */
+    private static List<BuildingId> distinctInOrder(List<BuildingId> ids) {
+        List<BuildingId> distinct = new ArrayList<>();
+        for (BuildingId id : ids) {
+            if (!distinct.contains(id)) {
+                distinct.add(id);
+            }
+        }
+        return distinct;
+    }
+
     /** The lines {@code /citystates person info <id>} prints, or {@code null} for an unknown id. */
     static List<String> personInfoLines(WorldSimulation simulation, PersonId id) {
         return simulation.persons().find(id).map(person -> {
@@ -860,6 +1075,7 @@ public final class SimulationCommands {
                     "  name: " + person.name(),
                     "  settlement: " + person.settlementId().value(),
                     "  semantic location: " + personLocationLine(person.location()),
+                    "  occupation: " + personOccupationLine(person.occupation()),
                     "  household: " + household,
                     "  parents: " + (parents.isEmpty() ? "none" : parents),
                     "  children: " + (children.isEmpty() ? "none" : children),

@@ -37,6 +37,12 @@ Each of these has at least one test that fails if the property is broken.
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
 | A person's semantic location is explicit: home requires membership and a valid home chain; old saves default only to settlement; physical readiness never changes it | `SemanticLocationTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
 | An at-home location resolves by identity to the home's logical anchor; unfinished, conflicted, unloaded or obstructed physical placement leaves it unchanged | `SemanticLocationTest`, `PersonInterestTest`, `PersonLocationGameTest` |
+| A person holds at most one occupation of a closed kind vocabulary, and it is stored on the person with no settlement id, no coordinate and no entity UUID | `OccupationTest`, `SimulationDataCodecTest` |
+| A workplace is a logical `BuildingId` that must exist, be workplace-capable and share the person's settlement; a home may serve as a workplace in V0, and there is no projection to contradict | `OccupationTest`, `SimulationDataCodecTest`, `SimulationCommandsTest` |
+| A dead person cannot be given, re-roled or cleared an occupation whatever the requested value, death retains the last occupation as history, and the person is excluded from every labor query | `OccupationTest`, `SimulationCommandsTest` |
+| Assigning or clearing an occupation changes nothing else on the person — not household, kinship, semantic location or any building — and the operation is idempotent and deterministic | `OccupationTest` |
+| Settlement labor, workers by kind and workers at a workplace are all derived from the creation-ordered living people, never stored, and the kinds partition them exactly | `OccupationTest`, `SimulationDataRoundTripTest` |
+| A schema 15 file loads with every person unassigned and no workplace, gains no employment history, and keeps every birth, death, kinship, household, location, building and history record exactly | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
 | An abstract person does not block simulation progression | `PersonLifecycleTest` |
 | Only the current active projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
 | Actual projection death changes only the exact current person; stale, inactive and duplicate notifications are harmless | `PersonLifecycleTest`, `PersonDeathGameTest` |
@@ -126,6 +132,7 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | Invariant | Why it is not testable yet |
 | --- | --- |
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
+| Labor availability is matched by demand, and work is bounded, resumable and server-authoritative | V0 derives only what exists today: an occupation label and the people who hold it. There is no labor demand, no production, no schedule and no physical work attached to a job, so the invariant has nothing to fail against yet. |
 | A logical transaction commits at most once beyond the founding/birth/death operations | Those three domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | **Now partly enforced for buildings**: an unexpected block is preserved and recorded rather than overwritten, and no operation can remove a block at all, because a blueprint cell may only name a placeable kind. Still unenforced for any future physical domain. |
@@ -154,6 +161,13 @@ The properties currently pinned:
   member of a household with a same-settlement home building; a household member without that state
   remains `AT_SETTLEMENT`; and neither an unloaded chunk nor a projection state changes the saved
   location;
+- **an occupation is one field on the person and nothing else**: assigning or clearing it leaves
+  kinship, household, semantic location and every building untouched, a dead person can be neither
+  assigned, re-roled nor cleared whatever the value requested, a workplace must exist, be a
+  workplace-capable building and share the person's settlement, and clearing is idempotent;
+- **labor is derived, never stored**: a settlement's workers, its workers by kind and a building's
+  workers are all scans of the creation-ordered people, the dead are excluded, and a person
+  assigned in one world is assigned in the other after a save/reload;
 - **a purely logical death reaches the same terminal state with nothing physical anywhere**: the
   world fixture throws if asked about game time or chunks, and an abstract person still becomes dead
   with exactly one fact at the current tick, keeps their birth time, kinship, household membership
@@ -427,6 +441,10 @@ What it pins:
   schema 14 people default to `at_settlement` without inferring residence, while unknown variants,
   dangling/non-member/homeless/cross-settlement chains and contradictory optional references are
   rejected;
+- schema 16 writes `occupation` and, only when there is one, `occupation_workplace`; a schema 15
+  document with neither field loads every person `unassigned` with no workplace, while an unknown
+  kind, a workplace on an `unassigned` person, a dangling workplace and a workplace in another
+  settlement are all rejected rather than repaired;
 
 ## What the command tests cover, and what they cannot
 
@@ -451,7 +469,9 @@ The command surface is tested in the glue, without a server, in three groups:
   household the person joined, the newborn's settlement lists the birth in its history, and the other
   settlement's history does not. A placement is reported the same way: the reply names the new
   semantic location and says what it does not contain, so a reply that quoted a coordinate would
-  fail the test. A logical death is reported the same way, which is the point: the
+  fail the test. An occupation is reported the same way: the reply names the role and says that
+  nothing physical changed, and `labor <settlement-id>` prints derived counts that say the dead are
+  not counted. A logical death is reported the same way, which is the point: the
   person reads `life: dead` with no projection, the settlement gains the same `person N died at
   tick T` line an entity death would write, and running the operation again leaves both outputs
   exactly as they were. These are static functions over a `WorldSimulation`, which is why they need
@@ -1355,6 +1375,31 @@ that was already there. No restore-without-locations baseline was measured, so n
 for the field. The harness asserts what it measured: the home chain still resolves to the same
 building anchor after a full abstract restore from the saved records, the restored member's location
 is still `AT_HOME` with the same household id, and no resolution touched the world.
+
+### One occupation: a field read, three linear scans
+
+Measured 2026-09-26 with the committed `MeasureOccupationCostTest` (run with `--info`), at 1,000,
+10,000 and 100,000 people in one settlement, one role in two and one workplace building and one
+household per two people. The per-operation figure is 100,000 repetitions, the scans and
+save/restore are the best of five warmed rounds, and the `WorldView` handed to the world throws from
+both methods so a resolution that consulted the game clock or a chunk would have failed the run.
+
+| People | occupation read | workers in settlement | workers by kind | workers at workplace | save + validate | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 90.7 ns | 0.277 ms | 0.270 ms | 0.462 ms | 2.222 ms / 0.40 MiB | 1.737 ms / 0.45 MiB |
+| 10,000 | 82.1 ns | 0.519 ms | 0.417 ms | 0.380 ms | 17.902 ms / 3.82 MiB | 12.162 ms / 4.33 MiB |
+| 100,000 | 96.5 ns | 3.480 ms | 3.023 ms | 3.259 ms | 33.852 ms / 37.71 MiB | 35.810 ms / 42.43 MiB |
+
+The read is flat because it is one map lookup and two record accessors; repeated runs move the
+1,000-person figure between roughly 13 ns and 112 ns without changing the shape, which is why the
+band and not the digit is the claim. The three queries are one pass over the creation-ordered people
+each, so they differ only in their filter and sit on top of each other. They answer an operator
+command, never a tick, so the single-digit-millisecond whole-population scan at 100,000 people is not a
+bottleneck and no settlement index or per-workplace reverse list is justified — the latter would
+additionally need invalidation on every assignment, clear and death, which is the second source of
+truth this design refuses to keep. The save column is not comparable with the semantic-location table
+above, because this fixture carries a building and a household per two people and that one carried
+none; no delta is claimed between them.
 
 ## What is not tested yet
 

@@ -17,6 +17,8 @@ import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -172,6 +174,25 @@ final class SimulationDataCodec {
                                     .forGetter(PersonLocation::householdReference))
                     .apply(instance, (kind, household) ->
                             PersonLocation.fromPersisted(kind, household)));
+
+    /**
+     * Occupation added in schema 16. An older person is unassigned, which is the only reading a file
+     * without these fields honestly supports: nothing about a person's existence, household, home or
+     * settlement says they worked anywhere. The workplace is written only for a kind that allows
+     * one, and {@link Occupation#fromPersisted} rejects any other combination rather than
+     * normalising it away.
+     */
+    private static final MapCodec<Occupation> OCCUPATION_CODEC =
+            RecordCodecBuilder.<Occupation>mapCodec(instance -> instance.group(
+                            Codec.STRING.optionalFieldOf(PersistedFields.PERSON_OCCUPATION)
+                                    .xmap(kind -> kind.orElse(OccupationKind.UNASSIGNED.persistedId()),
+                                            Optional::of)
+                                    .forGetter(occupation -> occupation.kind().persistedId()),
+                            Codec.LONG.optionalFieldOf(PersistedFields.PERSON_OCCUPATION_WORKPLACE)
+                                    .xmap(workplace -> workplace.map(BuildingId::of),
+                                            workplace -> workplace.map(BuildingId::value))
+                                    .forGetter(Occupation::workplace))
+                    .apply(instance, (kind, workplace) -> Occupation.fromPersisted(kind, workplace)));
 
     private static MapCodec<List<PersonId>> personParentsCodec() {
         return PARENTS_CODEC.xmap(ids -> ids, ids -> ids);
@@ -360,10 +381,12 @@ final class SimulationDataCodec {
                     personParentsCodec().forGetter(Person::parents),
                     SPOUSE_CODEC.forGetter(Person::canonicalSpouse),
                     BIRTH_TIME_CODEC.forGetter(Person::birthAt),
-                    PERSON_LOCATION_CODEC.forGetter(Person::location))
-            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt, location) ->
+                    PERSON_LOCATION_CODEC.forGetter(Person::location),
+                    OCCUPATION_CODEC.forGetter(Person::occupation))
+            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt, location,
+                    occupation) ->
                     new Person(PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
-                            parents, spouse, birthAt, location)));
+                            parents, spouse, birthAt, location, occupation)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

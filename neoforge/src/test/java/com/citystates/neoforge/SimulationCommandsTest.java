@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
@@ -26,6 +27,7 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -105,6 +107,7 @@ class SimulationCommandsTest {
         assertNotNull(root.getChild("list"));
         assertNotNull(root.getChild("info"));
         assertNotNull(root.getChild("found"));
+        assertNotNull(root.getChild("labor"));
         var person = root.getChild("person");
         assertNotNull(person);
         assertNotNull(person.getChild("create"));
@@ -116,6 +119,7 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("birth"));
         assertNotNull(person.getChild("die"));
         assertNotNull(person.getChild("place"));
+        assertNotNull(person.getChild("occupation"));
         var building = root.getChild("building");
         assertNotNull(building);
         assertNotNull(building.getChild("create"));
@@ -127,8 +131,8 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("member"));
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
-        assertEquals(7, root.getChildren().size());
-        assertEquals(9, person.getChildren().size());
+        assertEquals(8, root.getChildren().size());
+        assertEquals(10, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -740,6 +744,121 @@ class SimulationCommandsTest {
         // The anchor the chain would resolve to is the building's, and it is not part of the reply's
         // claim about state: the location line mentions the household and nothing else.
         assertFalse(homeReply.contains("building 1 is"), homeReply);
+    }
+
+    /** The occupation command lines an operator types have to parse, with and without a workplace. */
+    @Test
+    void theOccupationCommandsParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates person occupation assign 1 laborer",
+                "citystates person occupation assign 1 laborer 2",
+                "citystates person occupation assign 1 craftsman 3",
+                "citystates person occupation clear 1",
+                "citystates labor 1")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+
+        var occupation = SimulationCommands.root().build().getChild("person").getChild("occupation");
+        assertNotNull(occupation.getChild("assign").getChild("id").getChild("kind")
+                .getChild("workplace"), "the optional workplace argument follows the kind");
+        assertNotNull(occupation.getChild("clear").getChild("id"));
+    }
+
+    /**
+     * The reply to an assignment names the role and says that nothing physical happened.
+     *
+     * <p>An occupation has no representation anyone can see, so the reply is the only place a
+     * placeholder becomes observable; it is therefore asserted, not assumed.
+     */
+    @Test
+    void assigningAnOccupationRepliesWithTheRoleAndSaysNothingPhysicalChanged() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        simulation.assignOccupation(lucia.id(), Occupation.laborer(building.id()));
+
+        String reply = String.join("\n", SimulationCommands.assignedOccupationLines(
+                simulation.persons().find(lucia.id()).orElseThrow()));
+        assertTrue(reply.contains("Person 1 is now a laborer"), reply);
+        assertTrue(reply.contains("occupation: laborer (workplace: building 1)"), reply);
+
+        simulation.clearOccupation(lucia.id());
+        String cleared = String.join("\n", SimulationCommands.clearedOccupationLines(
+                simulation.persons().find(lucia.id()).orElseThrow()));
+        assertTrue(cleared.contains("Person 1 has no occupation"), cleared);
+        assertTrue(cleared.contains("occupation: unassigned"), cleared);
+    }
+
+    /**
+     * The occupation commands have no opinion of their own about the dead, because the core has
+     * none to give them.
+     *
+     * <p>This is the contract the handlers rely on, pinned where it can be pinned without a server.
+     * A dev-server run issued {@code person occupation clear} on a person who had died without
+     * working and was told "has no occupation", because the reply is built from whatever the core
+     * returned. The core is therefore where the refusal has to live, and it is unconditional: a
+     * corpse cannot be given a role, cannot have theirs replaced and cannot have it cleared. Reading
+     * is still allowed — {@code person info} must show what somebody died with.
+     */
+    @Test
+    void theOccupationCommandsRefuseADeadPersonBecauseTheCoreRefusesThem() {
+        WorldSimulation simulation = grownWorld();
+        var worker = simulation.createPerson("Worker", SettlementId.of(1L));
+        var neverWorked = simulation.createPerson("Widow", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        simulation.assignOccupation(worker.id(), Occupation.laborer(building.id()));
+        simulation.recordLogicalDeath(worker.id());
+        simulation.recordLogicalDeath(neverWorked.id());
+
+        assertThrows(IllegalStateException.class, () -> simulation.clearOccupation(neverWorked.id()),
+                "clearing a dead person who never worked is refused, not reported as a no-op");
+        assertThrows(IllegalStateException.class, () -> simulation.clearOccupation(worker.id()),
+                "and so is clearing a dead person's last occupation");
+        assertThrows(IllegalStateException.class,
+                () -> simulation.assignOccupation(worker.id(), Occupation.craftsman(building.id())),
+                "a dead person's occupation cannot be replaced either");
+
+        String info = String.join("\n", SimulationCommands.personInfoLines(simulation, worker.id()));
+        assertTrue(info.contains("life: dead"), info);
+        assertTrue(info.contains("occupation: laborer (workplace: building 1)"), info);
+        String summary = String.join("\n", SimulationCommands.laborLines(simulation, SettlementId.of(1L)));
+        assertTrue(summary.contains("living workers: 0"), summary);
+    }
+
+    /**
+     * The settlement labor summary is derived, and says the thing an operator has to know: the dead
+     * are not counted even though their record keeps the occupation.
+     */
+    @Test
+    void theLaborSummaryCountsLivingPeopleAndSaysSo() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        var giulia = simulation.createPerson("Giulia", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        simulation.assignOccupation(lucia.id(), Occupation.laborer(building.id()));
+        simulation.assignOccupation(marco.id(), Occupation.craftsman(building.id()));
+        simulation.assignOccupation(giulia.id(), Occupation.laborer());
+        simulation.recordLogicalDeath(marco.id());
+
+        String summary = String.join("\n", SimulationCommands.laborLines(simulation, SettlementId.of(1L)));
+
+        assertTrue(summary.contains("Labor in settlement 1"), summary);
+        assertTrue(summary.contains("living workers: 2"), summary);
+        assertTrue(summary.contains("laborer: 2"), summary);
+        assertTrue(summary.contains("craftsman: 0"), summary);
+        assertTrue(summary.contains("with a workplace: 1 of 2"), summary);
+        assertTrue(summary.contains("building 1: 1 worker(s)"), summary);
+        assertTrue(summary.contains("dead people are not labor"), summary);
+        assertNull(SimulationCommands.laborLines(simulation, SettlementId.of(404L)));
     }
 
     /**

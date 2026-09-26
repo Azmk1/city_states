@@ -13,6 +13,7 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.PersonId;
@@ -297,7 +298,7 @@ class SimulationDataMigrationsTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionFourteen);
 
-        assertEquals(15, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(versionFourteen.tick(), migrated.tick());
         assertEquals(versionFourteen.seed(), migrated.seed());
         assertEquals(versionFourteen.settlements(), migrated.settlements());
@@ -312,6 +313,38 @@ class SimulationDataMigrationsTest {
         assertEquals(first.parents(), migrated.people().get(0).parents());
         assertEquals(first.canonicalSpouse(), migrated.people().get(0).canonicalSpouse());
         assertEquals(first.birthAt(), migrated.people().get(0).birthAt());
+        // Schema 16 adds occupation, and a v14 file cannot say who worked where. This household has
+        // a home, which is exactly the kind of evidence that must not be read as employment.
+        assertTrue(migrated.people().stream().allMatch(person ->
+                person.occupation().equals(Occupation.unassigned())), "nobody is given a job by a migration");
+        assertTrue(migrated.people().stream().allMatch(person ->
+                person.occupation().workplace().isEmpty()), "no workplace is invented");
+    }
+
+    /**
+     * Schema 15 to 16: the step exists, it stamps, and it changes nothing else.
+     *
+     * <p>Separate from the v14 case above because that one is about two defaultings at once. Here the
+     * person already carries a semantic location, and the only question is what an occupation column
+     * that did not exist can honestly become: the answer is unassigned, with no workplace and no
+     * history.
+     */
+    @Test
+    void migratesVersionFifteenLeavingEveryOccupationUnassigned() {
+        Person person = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 1L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(400L)));
+        SimulationData versionFifteen = new SimulationData(15, 4800L, 4242L,
+                List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L)),
+                List.of(person), List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionFifteen);
+
+        assertEquals(16, migrated.dataVersion());
+        assertEquals(Occupation.unassigned(), migrated.people().get(0).occupation());
+        assertEquals(PersonLocation.atSettlement(), migrated.people().get(0).location());
+        assertEquals(4800L, migrated.tick());
+        assertEquals(4242L, migrated.seed());
+        assertTrue(migrated.history().isEmpty(), "migrating must not invent employment history");
     }
 
     @Test

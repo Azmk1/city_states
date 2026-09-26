@@ -90,9 +90,11 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>14</b> — adds the {@code person_born} historical fact type.
      *   <li><b>15</b> — adds each person's semantic location, defaulting legacy people to their
      *       already-persisted settlement association.
+     *   <li><b>16</b> — adds each person's occupation, defaulting legacy people to unassigned. No
+     *       workplace is inferred for anybody, from a household home, a building or anything else.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 15;
+    public static final int CURRENT_VERSION = 16;
 
     public SimulationData {
         if (tick < 0L) {
@@ -159,6 +161,7 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             householdsById.put(household.id(), household);
         }
         checkPersonLocations(people, personOwners, householdsById, memberOf, buildingOwners);
+        checkOccupations(people, personOwners, buildingOwners);
         checkHistory(history, peopleById);
     }
 
@@ -207,6 +210,37 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             }
             throw new IllegalArgumentException("person " + person.id().value()
                     + " has unknown semantic location " + person.location());
+        }
+    }
+
+    /**
+     * Rejects an occupation whose workplace is not justified by the same document.
+     *
+     * <p>A workplace must be a building this world holds and must belong to the worker's own
+     * settlement, so no loaded file can make somebody work in another settlement or in a building
+     * that does not exist. Whether the building's <i>type</i> may be worked in is deliberately not
+     * re-litigated here, for the same reason a household's home type is not: a save file is not the
+     * place to re-argue a question a later build may answer differently, and a world written by
+     * this build can only contain combinations this build would have produced. An unassigned person
+     * needs no check at all, because {@code Occupation} cannot hold a workplace without a kind that
+     * allows one.
+     */
+    private static void checkOccupations(List<Person> people,
+            Map<PersonId, SettlementId> personOwners, Map<BuildingId, SettlementId> buildingOwners) {
+        for (Person person : people) {
+            BuildingId workplace = person.occupation().workplace().orElse(null);
+            if (workplace == null) {
+                continue;
+            }
+            SettlementId workplaceSettlement = buildingOwners.get(workplace);
+            if (workplaceSettlement == null) {
+                throw new IllegalArgumentException("person " + person.id().value()
+                        + " works at missing building " + workplace.value());
+            }
+            if (!workplaceSettlement.equals(personOwners.get(person.id()))) {
+                throw new IllegalArgumentException("person " + person.id().value() + " works at building "
+                        + workplace.value() + " in another settlement");
+            }
         }
     }
 

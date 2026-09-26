@@ -18,6 +18,8 @@ import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -71,7 +73,7 @@ class SimulationDataRoundTripTest {
                 WorldPosition.overworld(16, 16));
         Person atHome = new Person(PersonId.of(1L), "Lucia", settlementId, true, 0L, false,
                 List.of(), java.util.Optional.empty(), java.util.Optional.empty(),
-                PersonLocation.atHome(HouseholdId.of(1L)));
+                PersonLocation.atHome(HouseholdId.of(1L)), Occupation.UNASSIGNED);
         Person atSettlement = new Person(PersonId.of(2L), "Marco", settlementId, true, 0L, false);
         Building home = new Building(BuildingId.of(1L), BuildingType.HALL, settlementId,
                 WorldPosition.overworld(96, 112), 64,
@@ -99,6 +101,64 @@ class SimulationDataRoundTripTest {
         assertFalse(atHome.projectionActive(), "the saved person remains fully abstract");
         assertEquals(saved, new SimulationData(loaded.dataVersion(), loaded.tick(), loaded.seed(),
                 loaded.settlements(), persons.all(), buildings.all(), households.all(), loaded.history()));
+    }
+
+    /**
+     * Occupations survive an abstract save and reload, and a settlement's labor is countable again
+     * from the people alone once it has.
+     *
+     * <p>The round trip is the whole point: an occupation is canonical state, so it has to come back
+     * exactly as written — the kind, the workplace and the absence of both — and the derived labor
+     * answer has to be re-derivable from the restored records rather than from anything stored
+     * alongside them.
+     */
+    @Test
+    void occupationsSurviveAnAbstractSaveReloadAndRemainCountable() {
+        SettlementId settlementId = SettlementId.of(1L);
+        Settlement settlement = new Settlement(settlementId, "Aquileia", SimulationTime.ZERO,
+                WorldPosition.overworld(16, 16));
+        Building workplace = new Building(BuildingId.of(1L), BuildingType.HALL, settlementId,
+                WorldPosition.overworld(96, 112), 64,
+                new Construction(Construction.DEFAULT_REQUIRED_WORK, Construction.DEFAULT_REQUIRED_WORK),
+                BuildingProjection.notStarted());
+        Person laborer = new Person(PersonId.of(1L), "Lucia", settlementId, true, 0L, false,
+                List.of(), java.util.Optional.empty(), java.util.Optional.empty(),
+                PersonLocation.atSettlement(), Occupation.laborer(BuildingId.of(1L)));
+        Person craftsman = new Person(PersonId.of(2L), "Marco", settlementId, true, 0L, false,
+                List.of(), java.util.Optional.empty(), java.util.Optional.empty(),
+                PersonLocation.atSettlement(), Occupation.craftsman(BuildingId.of(1L)));
+        Person idle = new Person(PersonId.of(3L), "Giulia", settlementId, true, 0L, false,
+                List.of(), java.util.Optional.empty(), java.util.Optional.empty(),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
+                List.of(settlement), List.of(laborer, craftsman, idle), List.of(workplace), List.of(),
+                List.of());
+
+        SimulationData loaded = SimulationDataMigrations.migrate(saved);
+        Persons people = Persons.restore(loaded.people());
+        WorldSimulation reloaded = new WorldSimulation(new SimulationContext(SimulationTime.of(loaded.tick()),
+                NO_WORLD, Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history()),
+                new SimulationRandom(loaded.seed()), people, Buildings.restore(loaded.buildings()),
+                Households.restore(loaded.households())), List.of());
+
+        assertEquals(Occupation.laborer(BuildingId.of(1L)), reloaded.occupationOf(laborer.id()).orElseThrow());
+        assertEquals(Occupation.craftsman(BuildingId.of(1L)),
+                reloaded.occupationOf(craftsman.id()).orElseThrow());
+        assertEquals(Occupation.unassigned(), reloaded.occupationOf(idle.id()).orElseThrow());
+        assertEquals(List.of(laborer.id(), craftsman.id()), idsOf(reloaded.workersIn(settlementId)),
+                "a person with no occupation is not labor, and the order is creation order");
+        assertEquals(List.of(craftsman.id()), idsOf(reloaded.workersOfKind(settlementId,
+                OccupationKind.CRAFTSMAN)));
+        assertEquals(List.of(laborer.id(), craftsman.id()),
+                idsOf(reloaded.workersAtWorkplace(BuildingId.of(1L))));
+        assertEquals(List.of(), reloaded.workersAtWorkplace(BuildingId.of(2L)).stream().map(Person::id).toList());
+        assertEquals(saved, new SimulationData(loaded.dataVersion(), loaded.tick(), loaded.seed(),
+                loaded.settlements(), people.all(), loaded.buildings(), loaded.households(),
+                loaded.history()));
+    }
+
+    private static List<PersonId> idsOf(List<Person> people) {
+        return people.stream().map(Person::id).toList();
     }
 
     @Test

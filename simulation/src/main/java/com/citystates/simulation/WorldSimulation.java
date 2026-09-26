@@ -13,6 +13,8 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -388,6 +390,104 @@ public final class WorldSimulation {
             return Optional.of(building.anchor());
         }
         throw new IllegalStateException("unknown person location " + person.location());
+    }
+
+    /**
+     * The occupation one person holds, if that person exists.
+     *
+     * <p>A person with no occupation answers {@link Occupation#unassigned()}, not nothing, because
+     * that is a state the model records rather than a gap in it.
+     */
+    public Optional<Occupation> occupationOf(PersonId personId) {
+        return context.persons().occupationOf(Objects.requireNonNull(personId, "personId"));
+    }
+
+    /**
+     * The one operation that gives, replaces or takes away a person's occupation.
+     *
+     * <p>It validates the references and nothing else. A workplace, when the occupation has one,
+     * must be a building this world holds, must belong to the person's own settlement, and must be a
+     * kind of building that may be worked in — the last is the one check that is a placeholder
+     * today, because the only building type answers yes. Assignment changes the person's record and
+     * nothing else: no household, no parent or spouse link, no semantic location, no building's
+     * construction or projection.
+     *
+     * <p>No entity is involved and none is required. A person nobody has ever materialized, in a
+     * settlement whose chunks have never loaded, takes a job exactly as a materialized one does.
+     *
+     * @throws IllegalArgumentException if the person does not exist, or the workplace is missing, is
+     *     in another settlement, or is not a kind of building that may be worked in
+     * @throws IllegalStateException if the person is dead, whose last occupation is retained —
+     *     whether the request would give them a job, replace the one they had, or take even an
+     *     existing {@code unassigned} away
+     */
+    public Person assignOccupation(PersonId personId, Occupation occupation) {
+        Objects.requireNonNull(personId, "personId");
+        Objects.requireNonNull(occupation, "occupation");
+        Person person = requirePerson(personId);
+        BuildingId workplace = occupation.workplace().orElse(null);
+        if (workplace != null) {
+            Building building = context.buildings().find(workplace).orElseThrow(() ->
+                    new IllegalArgumentException("no building with id " + workplace.value()
+                            + " to work at"));
+            if (!person.settlementId().equals(building.settlementId())) {
+                throw new IllegalArgumentException("person " + personId.value() + " belongs to settlement "
+                        + person.settlementId().value() + " but building " + workplace.value()
+                        + " belongs to settlement " + building.settlementId().value());
+            }
+            if (!building.type().mayServeAsWorkplace()) {
+                throw new IllegalArgumentException("building " + workplace.value() + " is a "
+                        + building.type() + " and cannot be a workplace");
+            }
+        }
+        return context.persons().assignOccupation(personId, occupation);
+    }
+
+    /**
+     * Takes a person's occupation away, leaving them unassigned.
+     *
+     * <p>Exactly {@link #assignOccupation} with {@link Occupation#unassigned()}, and named because
+     * "assign nobody" is not a thing an operator should have to spell. It is idempotent for a
+     * living person, and it is refused for a dead person for the same reason it is refused to give
+     * them a job: a corpse keeps the occupation it died with, so even clearing an already
+     * unassigned one is refused rather than reported as a no-op.
+     */
+    public Person clearOccupation(PersonId personId) {
+        return assignOccupation(Objects.requireNonNull(personId, "personId"), Occupation.unassigned());
+    }
+
+    /**
+     * The living workers of one settlement, in creation order.
+     *
+     * <p>Derived from the people themselves, so a settlement's labor is whatever its living people
+     * currently hold, and the two cannot disagree. Dead people keep their occupation on the record
+     * and are absent from this answer. An unknown settlement answers an empty list: this is a
+     * question about the world, not an operation on it.
+     */
+    public List<Person> workersIn(SettlementId settlementId) {
+        return context.persons().workersIn(Objects.requireNonNull(settlementId, "settlementId"));
+    }
+
+    /**
+     * The living workers of one settlement holding one kind of occupation, in creation order.
+     *
+     * <p>{@link OccupationKind#UNASSIGNED} answers empty: not having a role is the absence of labor,
+     * not a kind of it.
+     */
+    public List<Person> workersOfKind(SettlementId settlementId, OccupationKind kind) {
+        return context.persons().workersOfKind(Objects.requireNonNull(settlementId, "settlementId"),
+                Objects.requireNonNull(kind, "kind"));
+    }
+
+    /**
+     * The living workers holding their occupation at one building, in creation order.
+     *
+     * <p>No settlement argument: a workplace belongs to one settlement, and the assignment rules
+     * keep a worker and their workplace in the same one, so this cannot answer with anybody from
+     * elsewhere.
+     */
+    public List<Person> workersAtWorkplace(BuildingId workplace) {
+        return context.persons().workersAtWorkplace(Objects.requireNonNull(workplace, "workplace"));
     }
 
     /**

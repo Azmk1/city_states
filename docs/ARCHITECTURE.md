@@ -32,8 +32,8 @@ has an argument attached.
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     └── ConstructionSubsystem      every in-game hour
                 ├── Settlements / Settlement         state, never ticked
-                ├── Persons / Person                 state, never ticked; location, kinship,
-                │                                     optional known birth (age is derived)
+                ├── Persons / Person                 state, never ticked; location, occupation,
+                │                                     kinship, optional known birth (age is derived)
                 ├── Buildings / Building             state, never ticked
                 │     └── Construction / projection  two progress records, in that order
                 ├── Households / Household           state, never ticked; members + optional home
@@ -111,7 +111,8 @@ read them but not write them: every mutation goes through a domain operation on
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
 [ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
 [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
-[ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md)).
+[ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md),
+[ADR-0020](adr/0020-occupation.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -204,7 +205,11 @@ current epoch; an old epoch, inactive projection or duplicate notification is a 
 invalidates restored projection epochs before any loaded entity is accepted. V1 player coordinates
 remain an observation for fidelity only, not a person-location writeback. A person's persisted
 location is the closed logical choice `AT_SETTLEMENT` or `AT_HOME(householdId)`, and an entity's
-physical position never rewrites it ([ADR-0019](adr/0019-semantic-person-location.md)).
+physical position never rewrites it ([ADR-0019](adr/0019-semantic-person-location.md)). A person's
+occupation is the one place where the model is told what somebody *is* rather than where they are or
+who they are related to: a closed role kind plus an optional logical `BuildingId` workplace, held on
+the person record, with every labor answer derived from the people rather than stored beside them
+([ADR-0020](adr/0020-occupation.md)).
 
 The broader intended protections are:
 
@@ -316,13 +321,17 @@ Not "planned" — absent, with an argument recorded:
   age field and no age category. A person has one closed semantic location, settlement or household
   home, but that does not imply movement or travel. A birth exists as one deliberately invoked transaction — create the
   identity, record both parents, join a household, append one fact — and not as a growth rule, so
-  there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance, job,
-  inventory, personality, dialogue, AI, migration or health simulation behind any of it, and nothing
-  creates a person on a cadence. A death is the same shape: one deliberately invoked operation that
+  there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance,
+  wage, shift, skill, promotion, hiring, production, inventory, personality, dialogue, AI, migration
+  or health simulation behind any of it, and nothing
+  creates a person on a cadence. An occupation is a label on a person — a role kind and an optional
+  workplace building — from which a settlement's labor is counted; it schedules nobody, moves nobody,
+  produces nothing and pays nobody ([ADR-0020](adr/0020-occupation.md)). A death is the same shape: one deliberately invoked operation that
   commits the terminal record and one fact, with no lifespan, mortality cadence, cause of death or
   any of the effects a death might eventually have ([ADR-0015](adr/0015-kinship.md),
   [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
-  [ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md)). No
+  [ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md),
+  [ADR-0020](adr/0020-occupation.md)). No
   resources, food, economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

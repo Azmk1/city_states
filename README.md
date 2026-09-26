@@ -36,8 +36,8 @@ nothing at all, not even consuming the identity it would have used. A person can
 purely logical reason: the same terminal dead record and the same `PersonDied` fact an entity's
 death commits, with no entity, chunk or player involved at all, and a repeated request appends
 nothing. There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
-job or economy simulation, no population growth that runs by itself, no lifespan, mortality cadence
-or cause of death, and no calendar, era or age category.
+hiring, wage or economy simulation, no population growth that runs by itself, no lifespan,
+mortality cadence or cause of death, and no calendar, era or age category.
 
 ## Target platform
 
@@ -57,8 +57,8 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
-  .../person/       Person, PersonId, PersonLocation, Persons; projection lifecycle, semantic
-                    location, kinship, birth time, death
+  .../person/       Person, PersonId, PersonLocation, Occupation, OccupationKind, Persons;
+                    projection lifecycle, semantic location, occupation, kinship, birth time, death
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
@@ -73,7 +73,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
               0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
-              0018 logical death, 0019 semantic person location)
+              0018 logical death, 0019 semantic person location, 0020 occupation)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -188,6 +188,15 @@ expensive to retrofit later.
     through its home building to the logical anchor. Membership does not imply residence, a schema
     14 or older person migrates without invented whereabouts, and terrain readiness cannot rewrite
     the logical claim. See [docs/adr/0019-semantic-person-location.md](docs/adr/0019-semantic-person-location.md).
+18. **A person holds one occupation, and a settlement's labor is derived from its people.** The role
+    is one of a three-value vocabulary with an optional logical `BuildingId` workplace — never a
+    coordinate, chunk or entity — and assigning one requires the person and the building to exist in
+    the same settlement while touching no household, kinship, location or building state. Dead
+    people keep their last occupation as history, are excluded from labor, and can be neither given
+    a role nor cleared — the refusal does not depend on what is being written — while a schema 15 or
+    older person migrates unassigned, because a home or a finished building is not evidence of
+    employment. No settlement total or workplace head count is stored. See
+    [docs/adr/0020-occupation.md](docs/adr/0020-occupation.md).
 
 ## Build, test, run
 
@@ -211,6 +220,7 @@ level. Not gameplay, and deliberately not a framework.
 /citystates status                      clock, schema, subsystems, counts, random seed, persistence
 /citystates list                        one line per settlement, with population of capacity
 /citystates info <id>                   one settlement, including the history about it
+/citystates labor <settlement-id>       living workers, by occupation kind and by workplace
 /citystates found <name> <x> <z> [dimension]
 /citystates person create <name> <settlement-id>
 /citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
@@ -219,6 +229,8 @@ level. Not gameplay, and deliberately not a framework.
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>
 /citystates person place home <id> <household-id>  the semantic location, which stores no coordinates
+/citystates person occupation assign <id> <laborer|craftsman> [building-id]
+/citystates person occupation clear <id>
 /citystates person die <id>                    a logical death: no entity, chunk or player is involved
 /citystates person materialize <id> <x> <y> <z>
 /citystates person dematerialize <id>
@@ -301,12 +313,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 15` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 16` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v15, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v16, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -325,10 +337,12 @@ neither is deduced from a settlement, a household or the world's start — and s
 no birth facts, so they load with none even for people whose birth time is known: a timestamp is not
 a recorded birth, and no fact is manufactured for a birth nobody recorded. Schema 14 worlds have no
 person location: they load at the already-recorded settlement, never at a home inferred from
-membership. Every field is written back out on the next save:
+membership. Schema 15 worlds have no occupation at all, so every person loads unassigned with no
+workplace — a household home or a finished building is not evidence that anybody worked there, and
+no employment history is invented. Every field is written back out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v15
+Upgraded simulation data from schema v9 to v16
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -336,10 +350,12 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 
 ## Open decisions
 
-- **What location states come after V0?** A person can be `AT_SETTLEMENT` or `AT_HOME` through one
-  household and its home building. Travel, temporary destinations, jobs, schedules, multiple homes
-  and finer-grained places need explicit states and transitions rather than overloading either
-  starting placement ([ADR-0019](docs/adr/0019-semantic-person-location.md)).
+- **What location states and occupations come after V0?** A person can be `AT_SETTLEMENT` or
+  `AT_HOME` through one household and its home building, and can hold one of two roles with an
+  optional workplace. Travel, temporary destinations, `AT_WORK`, schedules, shifts, wages, skills,
+  promotions, hiring, production and multiple homes each need explicit states and transitions rather
+  than overloading either starting placement ([ADR-0019](docs/adr/0019-semantic-person-location.md),
+  [ADR-0020](docs/adr/0020-occupation.md)).
 - **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
   a real answer before anyone else contributes, and it constrains which projects we can copy from
   (see [docs/provenance.md](docs/provenance.md)).

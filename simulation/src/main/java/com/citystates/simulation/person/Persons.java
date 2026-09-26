@@ -1,6 +1,7 @@
 package com.citystates.simulation.person;
 
 import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
@@ -14,7 +15,8 @@ import java.util.Optional;
 import java.util.OptionalLong;
 
 /**
- * The world's people: deterministic creation, lookup, enumeration, projection lifecycle and kinship.
+ * The world's people: deterministic creation, lookup, enumeration, projection lifecycle, kinship and
+ * occupation.
  *
  * <p>This is one concrete collection for one domain object, not a generic repository. People are
  * state, not systems: nothing here ticks. The ordered list is carried explicitly and is never
@@ -28,6 +30,11 @@ import java.util.OptionalLong;
  *
  * <p>Temporal identity is derived the same way: a person's birth time is a stored point on the
  * clock, and their lifetime at any time is a subtraction, so no aging pass exists to run.
+ *
+ * <p>Labor is derived too, and is the same shape: a person stores one occupation, and every answer
+ * about who works where is a scan of the creation-ordered people. No settlement total and no
+ * workplace head count is persisted, so the people stay the only canonical statement of who works
+ * what.
  */
 public final class Persons {
 
@@ -94,7 +101,7 @@ public final class Persons {
     private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt) {
         Objects.requireNonNull(settlementId, "settlementId");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
-                Optional.empty(), birthAt, PersonLocation.atSettlement());
+                Optional.empty(), birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED);
         return commitNew(person);
     }
 
@@ -130,7 +137,8 @@ public final class Persons {
         Objects.requireNonNull(birthAt, "birthAt");
         Objects.requireNonNull(parents, "parents");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, parents,
-                Optional.empty(), Optional.of(birthAt), PersonLocation.atSettlement());
+                Optional.empty(), Optional.of(birthAt), PersonLocation.atSettlement(),
+                Occupation.UNASSIGNED);
         for (PersonId parent : parents) {
             require(parent);
         }
@@ -218,6 +226,118 @@ public final class Persons {
                     + " must be dematerialized before changing semantic location");
         }
         return replace(person.atLocation(location));
+    }
+
+    /**
+     * The occupation of one retained identity, in O(1) like {@link #find}.
+     *
+     * <p>Every person has one, and a person with none answers {@link Occupation#unassigned()} rather
+     * than nothing: the absence of a role is a state the model records, not a missing value.
+     */
+    public Optional<Occupation> occupationOf(PersonId id) {
+        Objects.requireNonNull(id, "id");
+        return find(id).map(Person::occupation);
+    }
+
+    /**
+     * Assigns, replaces or clears one person's occupation, and touches nothing else.
+     *
+     * <p>Deliberately not fenced on the projection, unlike {@link #locate}. An occupation has no
+     * physical representation for an entity to contradict: a villager standing somewhere is the same
+     * laborer whether or not anybody can see them, so there is no state to keep consistent and no
+     * reason to refuse a job because a person happens to be materialized.
+     *
+     * <p>A dead person's occupation is history and is retained with the rest of their terminal
+     * record, exactly as their last semantic location is: the model does not invent unemployment on
+     * death, and it does not let an operator rewrite what somebody was. A repeated request for the
+     * occupation a living person already holds is idempotent and changes nothing.
+     *
+     * <p>Death is terminal for an occupation, and the refusal is unconditional: a dead person may
+     * not be given one, may not have theirs replaced, and may not have it cleared — not even to
+     * {@link Occupation#unassigned()}, which is what a dead person who never worked already holds.
+     * That is why the liveness test comes before the idempotence test. An unconditional check after
+     * an early return would make {@code clear} report success for exactly the person whose record
+     * must never be rewritten, and would make whether the operation was permitted depend on the
+     * value it was being asked to write: the same clear would be accepted for a dead laborer and
+     * refused for a dead person with no job, which is not a distinction anybody asked for. Death
+     * changes the record once, in {@link #markDead(PersonId)}, and leaves the occupation field
+     * alone; refusing afterwards is what keeps that final value the one the person died with. The
+     * two orderings differ on purpose: {@link #locate} tests idempotence first and therefore still
+     * accepts a no-op placement for a dead person, which is a defect in that path and not a precedent
+     * to copy.
+     *
+     * @throws IllegalStateException if the person is dead, whatever occupation is requested
+     */
+    public Person assignOccupation(PersonId id, Occupation occupation) {
+        Objects.requireNonNull(occupation, "occupation");
+        Person person = require(id);
+        if (!person.alive()) {
+            throw new IllegalStateException("a dead person's last occupation is retained");
+        }
+        if (person.occupation().equals(occupation)) {
+            return person;
+        }
+        return replace(person.withOccupation(occupation));
+    }
+
+    /**
+     * The living people of one settlement who hold an occupation, in creation order.
+     *
+     * <p>Derived by scanning the creation-ordered people, which is the only enumeration order this
+     * model carries. Nothing about labor is stored twice: there is no settlement labor total and no
+     * per-workplace head count anywhere in the save file, so a labor answer cannot disagree with the
+     * people it is derived from. A settlement with no workers answers an empty list rather than
+     * failing, because this is a question, not an operation.
+     *
+     * <p>Dead people are excluded even though their occupation is retained on the record. A dead
+     * person is not available labor, and a count that included the deceased would be a count of the
+     * past.
+     */
+    public List<Person> workersIn(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        return workersMatching(worker -> worker.settlementId().equals(settlementId));
+    }
+
+    /**
+     * The living workers of one settlement holding one kind of occupation, in creation order.
+     *
+     * <p>{@link OccupationKind#UNASSIGNED} answers empty: not having a job is the absence of labor,
+     * not a kind of it. The kinds partition {@link #workersIn}, so counting by kind and counting all
+     * of them cannot disagree.
+     */
+    public List<Person> workersOfKind(SettlementId settlementId, OccupationKind kind) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        Objects.requireNonNull(kind, "kind");
+        if (kind == OccupationKind.UNASSIGNED) {
+            return List.of();
+        }
+        return workersMatching(worker -> worker.settlementId().equals(settlementId)
+                && worker.occupation().kind() == kind);
+    }
+
+    /**
+     * The living workers holding their occupation at one building, in creation order.
+     *
+     * <p>No settlement argument is needed: a workplace is a building, a building belongs to exactly
+     * one settlement, and the assignment rules keep a person's settlement and their workplace's
+     * settlement the same, so scanning everyone cannot return a worker from elsewhere. That is also
+     * why no reverse index is stored — see the measurement in {@code docs/PERFORMANCE.md}.
+     */
+    public List<Person> workersAtWorkplace(BuildingId workplace) {
+        Objects.requireNonNull(workplace, "workplace");
+        return workersMatching(worker -> worker.occupation().workplace()
+                .filter(buildingId -> buildingId.equals(workplace))
+                .isPresent());
+    }
+
+    private List<Person> workersMatching(java.util.function.Predicate<Person> condition) {
+        List<Person> workers = new ArrayList<>();
+        for (Person person : ordered) {
+            if (person.alive() && person.occupation().assigned() && condition.test(person)) {
+                workers.add(person);
+            }
+        }
+        return List.copyOf(workers);
     }
 
     public List<PersonId> ids() {
@@ -415,8 +535,11 @@ public final class Persons {
 
     /**
      * The one terminal transition both death authorities commit. Death is not deletion: the record
-     * keeps its id, name, settlement, kinship, birth time and projection history and only gains
-     * {@code alive = false}. Asking twice changes nothing.
+     * keeps its id, name, settlement, kinship, birth time, projection history and last occupation,
+     * and only gains {@code alive = false}. Asking twice changes nothing. It deliberately does not
+     * clear the occupation: unemployment on death is a policy nobody has asked for, and clearing it
+     * here would silently destroy the one historical fact the record keeps about what the person
+     * was.
      */
     private Optional<Person> die(Person person) {
         return person.alive() ? Optional.of(replace(person.die())) : Optional.empty();

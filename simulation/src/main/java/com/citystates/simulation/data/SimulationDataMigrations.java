@@ -53,7 +53,9 @@ import java.util.Objects;
  * evidence that the system recorded the birth, and history means "this was recorded" — see
  * {@code docs/adr/0017-birth-transaction.md}. Schema 15 adds semantic location; an older person's
  * existing settlement association is enough to say {@code AT_SETTLEMENT}, but neither a household
- * home nor a physical coordinate is inferred.
+ * home nor a physical coordinate is inferred. And schema 16 adds occupation; an older person is
+ * {@code UNASSIGNED}, because neither a household home nor a finished building is evidence that
+ * anybody worked anywhere, so no workplace is invented for a single person.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -97,7 +99,8 @@ public final class SimulationDataMigrations {
             Map.entry(11, data -> stampAs(12, data)),
             Map.entry(12, data -> stampAs(13, data)),
             Map.entry(13, data -> stampAs(14, data)),
-            Map.entry(14, data -> stampAs(15, data)));
+            Map.entry(14, data -> stampAs(15, data)),
+            Map.entry(15, data -> stampAs(16, data)));
 
     private SimulationDataMigrations() {
     }

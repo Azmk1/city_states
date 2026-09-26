@@ -174,8 +174,17 @@ No physical coordinates or loaded-state are part of the person.
   `AT_HOME` references. The operator commands `person place settlement <id>` and
   `person place home <id> <household-id>` call those same operations and add no placement of their
   own; nothing moves a person on a cadence ([ADR-0019](adr/0019-semantic-person-location.md)).
+- A person holds at most one **occupation**: a kind from `UNASSIGNED`, `LABORER`, `CRAFTSMAN`, plus
+  an optional logical `BuildingId` workplace. It is a fact about the person, not a place or a
+  behaviour: no coordinate, chunk, entity or path, no schedule, no wage and no production. One
+  domain operation assigns or clears it, and it changes nothing else — not the household, not
+  kinship, not the location, not a building's construction or projection. Unlike a location it is
+  *not* refused while a projection is active, because an entity carries no job to contradict. Death
+  ends it: the transition into death changes nothing but liveness, so the occupation on the record
+  is the one the person died with, and a dead person can be neither given a role, re-roled, nor
+  cleared — including a clear that would change nothing ([ADR-0020](adr/0020-occupation.md)).
 
-There is deliberately no stored age, job, inventory, schedule, dialogue, AI, health simulation,
+There is deliberately no stored age, wage, inventory, schedule, dialogue, AI, health simulation,
 migration or travel. Kinship is the one family fact that exists — parentage and one spouse, recorded
 and nothing more — and there is no ceremony, divorce, inheritance or social behaviour behind it
 ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
@@ -360,8 +369,9 @@ record Building(
   world's buildings once instead of once per building. `applyBuildingWork` remains the single-
   building form and is the same decision — see [ADR-0013](adr/0013-batched-projection-apply.md).
 
-There is no construction worker, resource, job, housing, upgrade, road, city generation, rotation,
-variant or procedural architecture. The logical half — the construction counter, its cadence and
+There is no construction worker, resource, staffing requirement, housing, upgrade, road, city
+generation, rotation, variant or procedural architecture — a building neither needs an occupant to be
+built nor gains one from being finished. The logical half — the construction counter, its cadence and
 the gate it puts in front of the projection — is in [ADR-0012](adr/0012-logical-construction.md),
 and the physical half — bounded per-cycle work, resumption, the conservative conflict rule and the
 no-force-loading rule — is in [MATERIALIZATION.md](MATERIALIZATION.md) and
@@ -516,8 +526,8 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, jobs, schedules, dialogue, AI or health. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, shifts, wages, promotions, dialogue, AI or health. |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, and an occupation deliberately carries no wage, shift, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the two initial semantic placements are not a travel system. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
@@ -529,9 +539,14 @@ Absent, with the reasoning recorded rather than forgotten:
 Recorded so they stay decisions:
 
 - **What location states and movement rules come next?** V0 supports only the persisted
-  `AT_SETTLEMENT` and `AT_HOME(householdId)` states. Travel, temporary destinations, jobs, schedules,
-  multiple homes and finer-grained places need distinct semantics and transitions rather than
-  overloading these initial placements ([ADR-0019](adr/0019-semantic-person-location.md)).
+  `AT_SETTLEMENT` and `AT_HOME(householdId)` states. Travel, temporary destinations, `AT_WORK`,
+  schedules, shifts, multiple homes and finer-grained places need distinct semantics and transitions
+  rather than overloading these initial placements ([ADR-0019](adr/0019-semantic-person-location.md)).
+- **What does an occupation become?** V0 records one role and an optional workplace, and derives a
+  settlement's labor from its living people; nothing produces, consumes, pays or schedules. Wages,
+  taxes, skills, promotions, hiring, unemployment dynamics, production and a workplace AI are each a
+  separate decision with its own use case, and so is the profession taxonomy that would replace the
+  three-value vocabulary ([ADR-0020](adr/0020-occupation.md)).
 - **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
   population and capacity are their subsystems. Rename, move, merge and destruction have no owner
   and need one explicitly.

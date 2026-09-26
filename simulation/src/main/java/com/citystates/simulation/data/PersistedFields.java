@@ -62,6 +62,23 @@ public final class PersistedFields {
     public static final String PERSON_LOCATION_HOUSEHOLD = "location_household";
 
     /**
+     * Person's occupation kind. Added in schema 16; absent before it, which means unassigned.
+     *
+     * <p>Absence is the honest reading for an older person for the same reason an absent birth tick
+     * is: the file cannot say whether they worked, and a person existing in a settlement with a
+     * finished building is not evidence that they did. Nobody is given a job by an upgrade.
+     */
+    public static final String PERSON_OCCUPATION = "occupation";
+
+    /**
+     * The building a person's occupation is held at; absent when they have no workplace.
+     *
+     * <p>Not written for an unassigned person even by a future build: the value type refuses that
+     * combination, so the field's absence is not merely the default.
+     */
+    public static final String PERSON_OCCUPATION_WORKPLACE = "occupation_workplace";
+
+    /**
      * The simulation tick a person was born at; absent when the birth time is unknown.
      *
      * <p>Absence is not a default and cannot be filled in later. Every person that predates schema

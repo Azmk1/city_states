@@ -337,6 +337,22 @@ be used at its logical anchor even before its blocks are projected, but surface 
 from an already-loaded, entity-ticking chunk. Unloaded or obstructed placement defers the projection
 without changing canonical person location.
 
+## Occupations have no projection at all
+
+A person holds at most one occupation — a role kind plus an optional logical `BuildingId` — and that
+is the entire physical story for this slice: none. There is no villager variant for a laborer, no
+work animation, no workplace signage, no path, and nothing for a chunk to be loaded or unloaded
+about. The workplace is a building id, so a person can hold an occupation at a building that has no
+blocks, is still constructing, or sits in a chunk nobody has ever loaded, and the record is identical
+in all three cases. A settlement's labor is derived from its living people, so the world cannot show
+it either — `/citystates labor <settlement-id>` is the one place it can be read
+([ADR-0020](adr/0020-occupation.md)).
+
+That is a deliberate boundary rather than a missing piece. An occupation is logical state about what
+somebody *is*; the moment a role is given something to *do* — a destination, a shift, an output — the
+first honest question becomes where that person is, which is a location question, and the V0 location
+model does not have an `AT_WORK` answer yet.
+
 Two properties from earlier decisions still constrain future expansion:
 
 - **Height cannot be defaulted.** A pre-height save file does not contain terrain height at an
