@@ -1233,7 +1233,8 @@ class SimulationCommandsTest {
                         + " differently:\n" + summary);
         assertTrue(summary.contains("next pass: produces 2, spends 3 of the 22 available, leaves 19"),
                 summary);
-        assertTrue(summary.contains("there is no hunger, no health effect and no effect on"),
+        assertTrue(summary.contains("a shortfall does nothing yet: no hunger, no health effect and"
+                + " no effect on population"),
                 "the summary must say the shortfall does nothing yet, or an operator will read a"
                         + " zero store as a consequence:\n" + summary);
     }
@@ -1260,7 +1261,70 @@ class SimulationCommandsTest {
         assertTrue(summary.contains("short 3 unit(s) per pass"), summary);
         assertTrue(summary.contains("next pass: produces 0, spends 2 of the 2 available, leaves 0,"
                 + " and is short by 3"), summary);
-        assertTrue(summary.contains("a settlement short of food spends what it has"), summary);
+        assertTrue(summary.contains("shared between the settlement's households in proportion to"),
+                summary);
+        assertTrue(summary.contains("household 1: 2 of 5 (40%), short 3"),
+                "the household is named with what it received and what it went without, so the"
+                        + " settlement's total is not the whole story:\n" + summary);
+    }
+
+    /**
+     * A household's own view of the day: what it will ask for, what it will get, and what it will go
+     * without — and the fact that going without currently means nothing.
+     */
+    @Test
+    void theHouseholdViewNamesItsShareAndSaysItDoesNothingYet() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        for (int index = 0; index < 5; index++) {
+            simulation.addHouseholdMember(household.id(),
+                    simulation.createPerson("M" + index, id).id());
+        }
+        simulation.creditResource(id, ResourceKind.FOOD, 2L);
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+
+        assertTrue(info.contains("daily food (if the day ended now, from settlement "
+                + id.value() + ")"), info);
+        assertTrue(info.contains("demand: 5 unit(s), one per living member"), info);
+        assertTrue(info.contains("allocated: 2 unit(s)"), info);
+        assertTrue(info.contains("shortfall: 3 unit(s), 40% of what it asked for"), info);
+        assertTrue(info.contains("has no effect yet: no hunger, no health, no change to population"),
+                "an operator reading a shortfall needs to be told in the same breath that nothing"
+                        + " happens because of it:\n" + info);
+    }
+
+    /**
+     * A settlement with plenty of food still prints its per-household breakdown, because "every
+     * household was made whole" is the answer to "is my settlement in trouble" and an operator
+     * should not have to infer it from a total.
+     */
+    @Test
+    void theResourceSummaryNamesTheHouseholdsThatAreFulfilled() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var first = simulation.createHousehold(id);
+        for (int index = 0; index < 3; index++) {
+            simulation.addHouseholdMember(first.id(),
+                    simulation.createPerson("A" + index, id).id());
+        }
+        var second = simulation.createHousehold(id);
+        for (int index = 0; index < 2; index++) {
+            simulation.addHouseholdMember(second.id(),
+                    simulation.createPerson("B" + index, id).id());
+        }
+        simulation.creditResource(id, ResourceKind.FOOD, 100L);
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("2 household(s), 5 unit(s) demanded, 5 available to give"),
+                summary);
+        assertTrue(summary.contains("household " + first.id().value() + ": 3 of 3 (100%)"),
+                summary);
+        assertTrue(summary.contains("household " + second.id().value() + ": 2 of 2 (100%)"),
+                "and no 'short' suffix, which is what a made-whole household looks like:\n" + summary);
     }
 
     /**

@@ -163,6 +163,42 @@ shortfall        = settlementDemand - consumed
   the naive loop.
   See [ADR-0024](adr/0024-household-consumption.md).
 
+#### How a shortage is divided
+
+Once `consumable = min(totalDemand, available)` is known, the settlement's food is shared between its
+households **in proportion to how many living members each has**:
+
+```
+base_i      = floor(demand_i * consumable / totalDemand)
+remaining   = consumable - sum of base_i
+```
+
+and `remaining` single units go to the households with the largest
+`demand_i * consumable mod totalDemand`, **ties broken on ascending `HouseholdId`**.
+
+- **The units are accounted for exactly.** `sum(allocated) == consumable` — the food either went to
+  households or stayed in the store — and every share satisfies `0 <= allocated <= demand`, so
+  `sum(shortfall) == totalDemand - consumable`. The result record checks both in its own constructor,
+  because an allocation one unit out would otherwise produce food that disagrees with itself.
+- **Iteration order cannot decide who eats.** The households are sorted by id before the answer is
+  assembled, and the ranking is a total order because it breaks its ties on id. The result is a
+  function of the *set* of demands, so two worlds holding the same households in a different order
+  get an equal allocation.
+- **Arithmetic is exact or the allocation is refused.** No floating point, no saturation. The product
+  `demand_i * consumable` is exact while `totalDemand <= floor(sqrt(Long.MAX_VALUE))`, and past that
+  the allocation refuses rather than reaching for a different algorithm — a rule that changed its
+  arithmetic at a threshold would give a different answer on a different JVM.
+- **Nobody is prioritised.** No ration policy, no eligibility, no social order, and no household owns
+  what it was given. Proportionality is a statement about *who absorbs a shortage*, not about who
+  deserves food: under V0 every living person wants exactly one unit, so the rate is flat and the
+  question is only who goes without.
+- **A household with nobody in it is still listed**, owing nothing and receiving nothing. A zero
+  demand has a zero remainder, so it cannot take a leftover unit either.
+- **It is a value, not state.** `HouseholdFoodAllocation` is derived from canonical records, stores no
+  total that can be derived from its own contents, and is not persisted. The query recomputes rather
+  than remembering, because there is nothing to cache and nothing that can go stale.
+  See [ADR-0025](adr/0025-household-food-allocation.md).
+
 ## Settlement
 
 An immutable, self-validating record:
@@ -690,7 +726,7 @@ Absent, with the reasoning recorded rather than forgotten:
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |
 | Hunger, starvation, nutrition, health, mortality from shortage | Consumption exists and a shortfall is computed, so a settlement can end a day at zero food — and then nothing happens. There is no shortage counter, no hunger state, no health effect and no effect on population, birth or death, and no history fact records that a settlement was short. The gap is the *consequence* of running out, not the accounting of it, and it is a modelling decision about people ([ADR-0024](adr/0024-household-consumption.md)). |
-| Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement, so there is no per-person rate, no ration and no way to say who went short. Each of those needs a policy about people the model has not been given ([ADR-0024](adr/0024-household-consumption.md)). |
+| Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement. A shortage is now *divided* in proportion to household size, so the model can say **which** households went without and by how much — but it still cannot say who inside a household ate, because the split is not modelled. No ration, no priority, no eligibility test and no social order exist: proportionality is the one rule that needed no judgement about who to favour, and choosing a different one is a decision about what the model optimises ([ADR-0025](adr/0025-household-food-allocation.md)). |
 | Household formation | A living person in no household demands no food at all, so a settlement's demand is a lower bound on what its people need. The gap is reported in `/citystates resource info` rather than hidden, and deciding who gets a household and when is its own decision ([ADR-0024](adr/0024-household-consumption.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |

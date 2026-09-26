@@ -962,6 +962,79 @@ remain the record for their own workload. The useful comparison is between the t
 their batch: production went 476x and consumption 421x, which is what two callers of the same
 mechanism earning the same shape looks like.
 
+## Measured: the daily allocation, and the largest-remainder ranking the brief asked about
+
+`MeasureHouseholdFoodAllocationCostTest`, run with `--info` on 2026-09-26. The fixture is 1,000, 10,000
+or 100,000 settlements, each holding two households of **two living people**, so 2,000 to 200,000
+households and 4,000 to 400,000 people. Records are restored rather than created through the API, and
+both the household and the person records are **shuffled** before restore, so their ids do not
+follow the iteration order and a result that leaked order into the answer could not pass by accident.
+The demand walk is measured *with* the per-member `Persons.find` liveness lookup, so this is
+comparable with the consumption section above rather than flattering it.
+
+**The store is deliberately scarce** — three units against a demand of four per settlement — because
+measuring the abundant case would skip the ranking entirely and hide the cost that actually happens
+in a famine. Each phase is timed on its own against a world that is not mutated between rounds, and
+the batch gets a settlements-only world of its own, because the batch spends the world's food and the
+other two phases must not be affected by that.
+
+| Settlements | households | derive demand | allocate | batch | **total** | consumed | batch allocates | ns/household |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 0.197 ms | 0.454 ms | 9.013 ms | **9.664 ms** | 3,000 | 0.78 MiB | 226 ns |
+| 10,000 | 20,000 | 6.857 ms | 5.926 ms | 33.343 ms | **46.126 ms** | 30,000 | 7.28 MiB | 296 ns |
+| 100,000 | 200,000 | 91.853 ms | 73.531 ms | 86.328 ms | **251.712 ms** | 300,000 | 63.43 MiB | 367 ns |
+
+The allocation is linear in the world's households: 0.45 ms, 5.9 ms, 73.5 ms — 13x then 12x for 10x.
+The `consumed` column is `3 x settlements`, so every settlement consumed exactly its whole store and
+none of it was lost or invented, which the harness asserts rather than assuming.
+
+**`derive demand` is much higher here than in the section above, and the reason is the fixture, not
+the code.** That section restored its person records in creation order; this one deliberately shuffles
+them, so `Persons.find` walks a hash index with scattered buckets and loses the cache locality the
+ordered fixture had. Both figures stand: the ordered one is the realistic shape, and this one is the
+pessimistic one. Neither is a bug and neither replaces the other.
+
+**The batch is the dominant phase, as it has been for both callers before this one** — and at
+100,000 settlements the whole pass is 252 ms with 63 MiB allocated, which is the same
+against-the-garbage-collector story the harvest and the meal both reported. The allocation's own
+73.5 ms is 30% of the pass.
+
+### The ranking: measured, and then not optimized
+
+The brief asks whether the largest-remainder ranking's `O(H log H)` matters at scale, and asks for it
+to be measured before optimizing. The useful experiment holds the **world's total** at 200,000
+households and varies the households **per settlement** from 2 to 128, because the ranking is
+settlement-local and never sorts across settlements — so the per-settlement size is the only axis it
+can possibly be sensitive to. Every settlement is short by one unit, so no settlement's remainders
+are all zero and the ranking genuinely runs.
+
+| households/settlement | settlements | total households | allocate with ranking | ns/household |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 100,000 | 200,000 | 66.824 ms | 334 ns |
+| 8 | 25,000 | 200,000 | 38.809 ms | 194 ns |
+| 32 | 6,250 | 200,000 | 39.777 ms | 198 ns |
+| 128 | 1,562 | 199,936 | 46.855 ms | 234 ns |
+
+**A factor of 1.2, not a factor of 64.** Growing the per-settlement household count 64x moves the
+per-household cost from 194 ns to 234 ns. The sort's logarithmic factor is visible and it is not
+worth a data structure. The 2-household row is the *most* expensive per household, which is the
+opposite of a sort problem and is simply the per-settlement fixed cost of building the lists and
+records amortized over only two households.
+
+**Nothing was optimized as a result, and that is the finding.** No ration index, no cache, no partial
+selection, no counting sort, and no global sort. The one thing that *is* structural — the ranking is
+per settlement rather than over the world — is already true of the implementation, and a world of
+many small settlements, which is the only shape the model can currently produce since it has no
+household-formation policy, cannot be hurt by it. The shape that would hurt is one settlement with a
+very large number of households, and that needs a household-formation policy before it can exist.
+
+**An uncontested settlement skips the ranking entirely.** With a store that covers the demand, every
+remainder is zero, `remaining` is zero, and the sort is never reached — 6.0 ms for 10,000 settlements
+against 17.0 ms one unit short. The abundant case is not paying for an ordering it does not need.
+That is a structural claim about the algorithm, and the harness asserts the *correctness* half of it
+(every household fulfilled, nothing short) rather than asserting a timing threshold, which is what
+[TESTING.md](TESTING.md) says a committed harness should and should not do.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

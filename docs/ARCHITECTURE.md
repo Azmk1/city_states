@@ -36,7 +36,10 @@ has an argument attached.
                 │     ├── FoodProductionSubsystem    every in-game day: min(labor, capacity),
                 │     │                              ordered *before* consumption
                 │     └── HouseholdConsumptionSubsystem  every in-game day: one unit per living
-                │                                     household member, affordable debit only
+                │                                     household member, affordable debit only,
+                │                                     divided between households in proportion
+                │     └── HouseholdFoodAllocation      the result of that division: a value, never
+                │                                     persisted, no state of its own
                 ├── Settlements / Settlement         state, never ticked; population, capacity,
                 │                                     and a resource ledger of whole units
                 │     └── ResourceLedger / ResourceKind  the two things a settlement holds, counted
@@ -351,7 +354,13 @@ Not "planned" — absent, with an argument recorded:
   minimum of a labor term and a capacity term and credits the result, and its one consumer is a
   **demand accounting system and nothing else**: once per logical day, on the same boundary and
   guaranteed after production, every living member of every household claims one abstract unit and
-  the settlement's pooled ledger pays what it can afford. No fields, crops, soil,
+  the settlement's pooled ledger pays what it can afford. A shortage is then **divided between the
+  settlement's households in proportion to how many living members each has**, by a stated
+  largest-remainder rule whose ties break on `HouseholdId` — so the units either went to households
+  or they stayed in the store, and the division is reproducible from canonical state rather than
+  remembered. No household ends up owning a share: the allocation is a value with no state behind it
+  and nothing persisted, so a settlement's food is never divided twice from a stored ration. No
+  fields, crops, soil,
   seasons, weather, tools or livestock produce it, no farm block is projected, no household owns a
   share or a pantry, no worker has a productivity rate, and no chest, item stack, container,
   coordinate or inventory is behind it or in front of it. A shortage is resolved by spending what
@@ -366,6 +375,14 @@ Not "planned" — absent, with an argument recorded:
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally
   maintained objects rather than grow a collection-returning method on `WorldView`.
+- **No ration index, ration cache or per-settlement household index.** Two derived structures have
+  been measured and declined so far, which is the cheapest possible outcome. The largest-remainder
+  ranking in the food allocation is settlement-local, and growing a settlement from 2 to 128
+  households at a constant world size moved the per-household cost by 1.2x rather than 64x — a data
+  structure would have bought nothing. A per-settlement household index is the same story: one linear
+  walk answers the same question in tens of milliseconds once a day. Both stand until a measurement
+  says otherwise, and a per-settlement *largest remainder* is where a household-formation policy
+  would eventually create the world shape that could need one.
 - **No replay journal, no event sourcing.** Determinism comes from statelessness, not from
   re-simulating inputs. History is a record, not a log to rebuild from
   ([ADR-0006](adr/0006-world-history.md)).

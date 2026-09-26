@@ -8,7 +8,7 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.resource.ResourceKind;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -62,8 +62,7 @@ import java.util.Objects;
  * <p><b>The ledger is pooled at the settlement, not owned by households.</b> There is deliberately
  * no household food inventory, no household pantry and no private share. A household derives a
  * demand; the settlement's single ledger pays for it. So the settlement's food is shared by
- * definition, and nothing in this pass distinguishes one household's portion from another's, allocates
- * a ration, or reports who went short.
+ * definition, and no household ends up owning what it was given.
  *
  * <p><b>Scarcity is ordinary world state, not an error.</b> For each settlement:
  *
@@ -80,19 +79,36 @@ import java.util.Objects;
  * hunger crash the simulation. A zero store is not a zero-order pass either; it is a pass that
  * consumed nothing and is short by its whole demand.
  *
+ * <p><b>A shortage is divided between households, proportionally.</b> The settlement total above is
+ * not just a number: it is divided, and
+ * {@link HouseholdFoodAllocation#allocate} is the whole of how. Every household is given
+ * {@code floor(demand * consumable / totalDemand)}, and the leftover single units go to the largest
+ * remainders, ties broken on {@link com.citystates.simulation.household.HouseholdId}. So the units go
+ * to households in proportion to how many living people each has, no household is credited more
+ * than it asked for, and the allocations sum to exactly the number debited.
+ *
+ * <p>That is the <i>only</i> distinction this pass makes, and the proportional policy is a statement
+ * about who absorbs a shortage — not about who deserves food. There is no household that is
+ * prioritised, no ration policy, no eligibility test and no social ordering. Proportionality is
+ * chosen precisely because it is the one rule that needs no judgement about who to favour: a
+ * settlement whose people are not all in households is simply short by more, which is true and
+ * visible rather than hidden behind a queue. See
+ * {@code docs/adr/0025-household-food-allocation.md}.
+ *
  * <p><b>What a shortfall does: nothing yet.</b> It is computed, reported and tested, and then
  * dropped. There is no starvation counter, no hunger state, no health effect, no mortality and no
- * accumulated food debt — none of those is persisted and none is modelled. A settlement that ends the
- * day at zero food is in a genuinely different position from one that did not, and this slice
- * deliberately leaves what follows from that unwritten, because a consequence of hunger is a
- * modelling decision about people, not a detail of an accounting system. See
+ * accumulated food debt — none of those is persisted and none is modelled. A household that receives
+ * less than it asked for is now a <i>named, per-household</i> fact for the length of one pass, and
+ * the slice still deliberately leaves what follows from that unwritten, because a consequence of
+ * hunger is a modelling decision about people, not a detail of an accounting system. See
  * {@code docs/adr/0024-household-consumption.md}.
  *
- * <p>One O(membership) pass derives every settlement's demand, and the affordable debits are applied
- * in a single {@link Settlements#applyResourceChanges} commit. The world is never consulted: the
- * member liveness this needs is already on the person records, so a settlement whose every chunk is
- * unloaded and whose people are all abstract eats exactly as it should. No history fact is recorded,
- * because ordinary daily eating is a state change and not an event worth remembering.
+ * <p>One O(membership) pass derives every settlement's household demands, each settlement's demands
+ * are allocated, and the affordable debits are applied in a single
+ * {@link Settlements#applyResourceChanges} commit. The world is never consulted: the member liveness
+ * this needs is already on the person records, so a settlement whose every chunk is unloaded and
+ * whose people are all abstract eats exactly as it should. No history fact is recorded, because
+ * ordinary daily eating is a state change and not an event worth remembering.
  */
 public final class HouseholdConsumptionSubsystem implements Subsystem {
 
@@ -137,34 +153,44 @@ public final class HouseholdConsumptionSubsystem implements Subsystem {
         Objects.requireNonNull(context, "context");
         Settlements settlements = context.settlements();
 
-        Map<SettlementId, Long> demandBySettlement = demandBySettlement(context);
+        Map<SettlementId, List<HouseholdFoodAllocation.Demand>> demandsBySettlement =
+                demandsBySettlement(context);
 
-        // Compute every affordable debit before asking for any of them, so a settlement short of
-        // food requests only what it holds and the pass cannot fail for want of stock.
+        // Allocate before asking for anything, so a settlement short of food requests only what it
+        // holds and the pass cannot fail for want of stock. The debit is the allocation's
+        // consumable, which is the same min(totalDemand, stored) this pass debited before
+        // allocation existed — the units that left the store are unchanged, and only the question of
+        // who they went to is richer.
         List<Settlements.ResourceChange> spending = new ArrayList<>();
         for (Settlement settlement : settlements.all()) {
-            long demand = demandBySettlement.getOrDefault(settlement.id(), 0L);
-            if (demand <= 0L) {
+            List<HouseholdFoodAllocation.Demand> demands = demandsBySettlement.get(settlement.id());
+            if (demands == null || demands.isEmpty()) {
                 continue;
             }
             long available = settlement.resources().quantity(ResourceKind.FOOD);
-            long consumed = Math.min(demand, available);
-            if (consumed > 0L) {
+            HouseholdFoodAllocation allocation = HouseholdFoodAllocation.allocate(settlement.id(),
+                    available, demands);
+            if (allocation.consumable() > 0L) {
                 spending.add(Settlements.ResourceChange.debit(settlement.id(), ResourceKind.FOOD,
-                        consumed));
+                        allocation.consumable()));
             }
         }
         settlements.applyResourceChanges(spending);
     }
 
     /**
-     * The daily food demand of every settlement that has households, in one pass.
+     * Each settlement's households and what each of them demands, in one pass over the world.
      *
      * <p>Linear in the total membership, and deliberately not the other shape. The obvious
      * alternative — for each settlement, find its households and count their members — is quadratic
      * in a way that is easy to write by accident, because nothing on the settlement record points at
-     * its households. Walking the households once instead is linear and needs no index, and the
-     * measurement is in {@code docs/PERFORMANCE.md}.
+     * its households. Walking the households once and bucketing them by settlement is linear and
+     * needs no index, and the measurement is in {@code docs/PERFORMANCE.md}.
+     *
+     * <p><b>A household with no living members is still listed, with a demand of zero.</b> That is
+     * what makes "owed nothing and received nothing" an observable outcome rather than an absence,
+     * and it costs one map entry. Zero-demand households cannot win a leftover unit either, because
+     * a zero demand has a zero remainder.
      *
      * <p>Each member costs one map lookup for their current liveness. A member id the world no
      * longer holds is treated as not living, which is the honest reading of a person absent from the
@@ -172,15 +198,45 @@ public final class HouseholdConsumptionSubsystem implements Subsystem {
      * not. The saved document refuses such a household at load, so the case cannot survive a
      * restart.
      */
-    private static Map<SettlementId, Long> demandBySettlement(SimulationContext context) {
-        Map<SettlementId, Long> demand = new HashMap<>();
+    private static Map<SettlementId, List<HouseholdFoodAllocation.Demand>> demandsBySettlement(
+            SimulationContext context) {
+        Map<SettlementId, List<HouseholdFoodAllocation.Demand>> demands = new LinkedHashMap<>();
         for (Household household : context.households().all()) {
-            long living = livingMembers(context, household);
-            if (living > 0L) {
-                demand.merge(household.settlementId(), living, Long::sum);
+            demands.computeIfAbsent(household.settlementId(), key -> new ArrayList<>())
+                    .add(new HouseholdFoodAllocation.Demand(household.id(),
+                            livingMembers(context, household)));
+        }
+        return demands;
+    }
+
+    /**
+     * One settlement's daily food allocation against its store as it stands now.
+     *
+     * <p>The same pure function the boundary calls, asked as a question. It is a diagnostic and a
+     * test surface, and deliberately a <i>recomputation</i> rather than a remembered result: an
+     * allocation is a function of the households, the people and the ledger, so there is nothing to
+     * remember and nothing that could go stale. After a boundary has run, the store has already been
+     * debited, so this answers "what would the next pass do from here" — which is what an operator
+     * asking about a settlement wants, and what the command says it is.
+     *
+     * <p>It allocates nothing and debits nothing. The single daily pass is the only thing that
+     * spends food.
+     */
+    public static HouseholdFoodAllocation allocationOf(SimulationContext context,
+            SettlementId settlementId) {
+        Objects.requireNonNull(context, "context");
+        Objects.requireNonNull(settlementId, "settlementId");
+        List<HouseholdFoodAllocation.Demand> demands = new ArrayList<>();
+        for (Household household : context.households().all()) {
+            if (household.settlementId().equals(settlementId)) {
+                demands.add(new HouseholdFoodAllocation.Demand(household.id(),
+                        livingMembers(context, household)));
             }
         }
-        return demand;
+        long available = context.settlements().resourcesOf(settlementId)
+                .map(resources -> resources.quantity(ResourceKind.FOOD))
+                .orElse(0L);
+        return HouseholdFoodAllocation.allocate(settlementId, available, demands);
     }
 
     /**

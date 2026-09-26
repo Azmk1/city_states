@@ -14,6 +14,7 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
+import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
@@ -1229,13 +1230,18 @@ public final class SimulationCommands {
                     + householdsOf(simulation, id) + " household(s)); people in no household demand"
                     + " nothing, so this is a lower bound on what is eaten");
             lines.add("  next pass: " + nextPassWords(produced, demand, stored));
+            lines.addAll(allocationLines(simulation, id));
             lines.add("  these are logical units counted by the model. There is no item, chest or"
                     + " container behind them, and no chunk needs to be loaded to read or change"
                     + " them, to grow them or to eat them.");
-            lines.add("  a settlement short of food spends what it has and is short by the rest."
-                    + " That shortfall does nothing yet: there is no hunger, no health effect and no"
-                    + " effect on population, and nothing is recorded as a fact. Subsistence capacity"
-                    + " bounds what can be grown and still has nothing to do with eating.");
+            lines.add("  a shortage is shared between the settlement's households in proportion to"
+                    + " how many living members each has, which is a rule about who absorbs a"
+                    + " shortage and not a judgement about who deserves food. A settlement short of"
+                    + " food spends what it has, and every household is named above with what it"
+                    + " received and what it went without. Subsistence capacity bounds what can be"
+                    + " grown and still has nothing to do with eating.");
+            lines.add("  a shortfall does nothing yet: no hunger, no health effect and no effect on"
+                    + " population, and nothing is recorded as a fact.");
             return List.copyOf(lines);
         }).orElse(null);
     }
@@ -1518,8 +1524,80 @@ public final class SimulationCommands {
                                     .orElse("missing")
                             + ")")
                     .orElse("none"));
+            lines.addAll(householdFoodLines(simulation, household.settlementId(), id));
             return List.copyOf(lines);
         }).orElse(null);
+    }
+
+    /**
+     * This household's share of its settlement's daily food allocation.
+     *
+     * <p>The figures are the core's own
+     * {@link com.citystates.simulation.settlement.HouseholdFoodAllocation}, recomputed rather than
+     * remembered, so what an operator reads here is exactly what the next day boundary will divide.
+     * The fulfillment percentage is formatted from the ratio and is not stored anywhere.
+     *
+     * <p>The last line is the one that matters most: a household that is short is named as short,
+     * and it is said that this currently means nothing at all. An operator looking at a percentage
+     * and finding no consequence recorded for it deserves to be told so in the same breath.
+     */
+    private static List<String> householdFoodLines(WorldSimulation simulation, SettlementId settlementId,
+            HouseholdId householdId) {
+        HouseholdFoodAllocation allocation = simulation.foodAllocationOf(settlementId);
+        HouseholdFoodAllocation.HouseholdShare share = allocation.shareOf(householdId).orElse(null);
+        if (share == null) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("  daily food (if the day ended now, from settlement " + settlementId.value() + ")");
+        lines.add("    demand: " + share.demand() + " unit(s), one per living member");
+        lines.add("    allocated: " + share.allocated() + " unit(s)");
+        lines.add("    shortfall: " + share.shortfall() + " unit(s), "
+                + percent(share.fulfillmentRatio()) + " of what it asked for");
+        lines.add("    a shortfall is computed and reported but has no effect yet: no hunger, no"
+                + " health, no change to population, and no fact recorded. It is the one number here"
+                + " that does not do anything.");
+        return lines;
+    }
+
+    /**
+     * The per-household breakdown of a settlement's daily food allocation, for
+     * {@code /citystates resource info}.
+     *
+     * <p>Listed whenever the settlement has households, including when nobody is short, because
+     * "every household was made whole" is the answer to "is my settlement in trouble" and an
+     * operator should not have to infer it from a total.
+     */
+    private static List<String> allocationLines(WorldSimulation simulation, SettlementId id) {
+        HouseholdFoodAllocation allocation = simulation.foodAllocationOf(id);
+        if (allocation.households().isEmpty()) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("  allocation of that food, in proportion to each household's living members ("
+                + allocation.households().size() + " household(s), " + allocation.totalDemand()
+                + " unit(s) demanded, " + allocation.consumable() + " available to give):");
+        for (HouseholdFoodAllocation.HouseholdShare share : allocation.households()) {
+            lines.add("    household " + share.householdId().value() + ": "
+                    + share.allocated() + " of " + share.demand() + " ("
+                    + percent(share.fulfillmentRatio()) + ")"
+                    + (share.fullyFulfilled() ? "" : ", short " + share.shortfall()));
+        }
+        return lines;
+    }
+
+    /**
+     * A ratio as a whole-number percentage, or as a fraction for something smaller than one part in
+     * a hundred so that a household receiving one unit of two hundred does not print as "0%".
+     *
+     * <p>Formatting only. The model holds no percentage, and nothing is persisted.
+     */
+    private static String percent(double ratio) {
+        long hundredths = Math.round(ratio * 100.0d);
+        if (hundredths < 1L && ratio > 0.0d) {
+            return String.format("%.4f%%", ratio * 100.0d);
+        }
+        return hundredths + "%";
     }
 
     /**

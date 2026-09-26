@@ -23,6 +23,7 @@ import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
+import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -233,6 +234,29 @@ public final class WorldSimulation {
      */
     public long livingHouseholdMembersOf(SettlementId settlementId) {
         return HouseholdConsumptionSubsystem.livingMemberCountOf(context,
+                Objects.requireNonNull(settlementId, "settlementId"));
+    }
+
+    /**
+     * How one settlement's food would be divided between its households on the next daily boundary.
+     *
+     * <p>A question, not an operation: nothing is allocated, nothing is debited and no state is
+     * remembered. It answers "if the day ended right now, who would get what", which is what an
+     * operator asking why a settlement is short needs, and what a test needs to assert the policy
+     * without waiting for a tick.
+     *
+     * <p>It is a recomputation rather than a remembered result on purpose. An allocation is a pure
+     * function of the households, the people and the ledger, so there is nothing to cache and nothing
+     * that could go stale. <b>After a boundary has run the store is already debited</b>, so this
+     * reports what the <i>next</i> pass would do from the current position — which is the useful
+     * reading, and the one the command states.
+     *
+     * <p>An unknown settlement answers an empty allocation rather than throwing, for the reason
+     * {@link #dailyFoodDemandOf} gives: a report about a stale id must not crash, while every
+     * operation that would change the world refuses one.
+     */
+    public HouseholdFoodAllocation foodAllocationOf(SettlementId settlementId) {
+        return HouseholdConsumptionSubsystem.allocationOf(context,
                 Objects.requireNonNull(settlementId, "settlementId"));
     }
 

@@ -72,6 +72,15 @@ Each of these has at least one test that fails if the property is broken.
 | The demand query and the pass that spends it cannot disagree; the subsystem declares its identity, daily cadence and its position immediately after production | `HouseholdConsumptionTest` |
 | Consumption consults no `WorldView` at all, records no history fact, and two identical worlds eat identically | `HouseholdConsumptionTest` |
 | A save/reload preserves the remainder exactly, neither replays a consumed day mid-day nor needs any marker to avoid it, and the boundary it next reaches consumes one more day | `HouseholdConsumptionTest` |
+| A store that covers the demand gives every household all of it, an empty store gives everybody nothing, one household is trivially all-or-nothing, and a household with nobody in it is listed owing and receiving zero | `HouseholdFoodAllocationTest` |
+| A shortage is shared in proportion to demand, and a household with more living members is never given strictly less than one with fewer | `HouseholdFoodAllocationTest` |
+| `sum(allocated) == consumable` and `sum(shortfall) == totalDemand - consumable` for every shape of shortage, with `0 <= allocated <= demand` per household, checked in 500 randomized shapes | `HouseholdFoodAllocationTest` |
+| The leftover units go to the largest remainders, and a tie is broken on `HouseholdId` — not on which household was listed first, last, or visited by a hash table | `HouseholdFoodAllocationTest` |
+| The order the demands arrive in cannot change the answer, through shuffled lists and through `HashMap` iteration: 200 randomized settlements each compared as whole records, not just totals | `HouseholdFoodAllocationTest` |
+| The result is ordered by `HouseholdId` whatever the input, so two equal allocations are equal records | `HouseholdFoodAllocationTest` |
+| The proportional product is exact at `floor(sqrt(Long.MAX_VALUE))`, a demand that cannot be summed refuses rather than wraps, a total past the exact-arithmetic bound **refuses rather than rounding or switching algorithms**, and a negative demand, a repeated household or a result that does not balance are all refused | `HouseholdFoodAllocationTest` |
+| The allocation reaches no person: nobody is created, killed, moved or re-occupied, no household gains or loses a member, no history fact is recorded, and population is unaffected | `HouseholdConsumptionTest` |
+| Two worlds whose households were created in a different order divide the same store the same way and end the day with the same remainder | `HouseholdConsumptionTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
 | Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
@@ -1138,6 +1147,47 @@ which is the point of a derived demand. Six subsystems are now registered and th
   again nor replayed — there is no marker in the file, because there is no accumulated state that
   could need one.
 
+**An eleventh dedicated-server pass on 2026-09-26 covered the allocation slice**, on a copy of the
+development world at schema 18, which again needed no migration: an allocation is a value, so there
+is nothing to save. Three settlements were built by hand with arithmetic worked out in advance, and
+the store was left deliberately too small for the demand.
+
+- **A settlement whose harvest arrives in time is made whole; one whose harvest does not arrive in
+  time is not.** *Plenty* was given two households of four and two living members — a demand of 6 —
+  was credited **4** food and given **one laborer**, so the day boundary brings 2 more. The
+  diagnostic predicted `produces 2, spends 6 of the 6 available, leaves 0`. It ended on `food: 0`.
+  That zero is the whole point: only 4 were in the store, so **the harvest had to be credited before
+  the meal was divided** for all 6 units to be spent. With the order reversed the settlement would
+  have spent 4 and left 2 behind.
+- **A tie is broken on the household id, in front of an operator.** *Squeeze* was given two
+  households of **three and three**, a demand of 6, and was credited 5 food with no laborers at all.
+  Both households asked for 3 of 6 and the floors are 2 each, so the single leftover unit goes to a
+  **three-way-free exact tie** between two households with identical remainders. The command printed
+
+  ```
+    household 3: 3 of 3 (100%)
+    household 7: 2 of 3 (67%), short 1
+  ```
+
+  before the boundary, naming the lower id as the one made whole, and `household info 3` showed the
+  same household as `allocated: 3 unit(s), shortfall: 0 unit(s), 100% of what it asked for`. The
+  settlement spent 5 and ended on `food: 0`, having produced nothing — the division of five, not the
+  sum of five, is what the model holds.
+- **A settlement with no food at all is not a failure and is not silent.** *Empty* had three
+  households of four living members each, a demand of 12, no food and no laborers. The command named
+  all three as `0 of 4 (0%), short 4`, and the boundary left it at `food: 0` with no error anywhere
+  in the log and no ledger holding a negative quantity.
+- **Nothing was recorded and nothing else moved.** The world went from 9 facts to 12 across the
+  session: one founding fact each for *Plenty*, *Squeeze* and *Empty*. The harvest and the division
+  passes added **zero**, people stayed at 58 and households at 27 members, and the three sessions
+  ended with no error, exception or severe line.
+- **Save, restart, and the same day.** After `save-all flush` and a clean stop the restart logged no
+  upgrade, read all three settlements back on `food: 0` still mid-day 23, and reported the same 12
+  facts and the same 27 members. A restart inside a day whose allocation had already been divided
+  neither re-divided it nor charged the day twice.
+
+The temporary world copy and the `server.properties` backup were both removed afterwards.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -1727,6 +1777,54 @@ allocation puts the pass against the collector rather than into arithmetic; the 
 21.8 ms `aggregate` column. The pass went from unusable to comfortably sub-second, which is the whole
 result, and it is the same conclusion the harvest reached with the same mechanism.
 
+### A daily allocation: a linear walk, a settlement-local sort, and no index
+
+Measured 2026-09-26 with the committed `MeasureHouseholdFoodAllocationCostTest` (run with `--info`),
+at 1,000, 10,000 and 100,000 settlements of two households of two **living** people — 2,000 to 200,000
+households and 4,000 to 400,000 people. The store is deliberately **scarce** (3 against a demand of 4
+per settlement) so the largest-remainder ranking genuinely runs; the abundant case skips it entirely.
+The household and person records are shuffled before restore, so their ids do not follow the
+iteration order and an order-dependent result could not pass by accident.
+
+| Settlements | households | derive demand | allocate | batch | total | consumed | ns/household |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 0.197 ms | 0.454 ms | 9.013 ms | 9.664 ms | 3,000 | 226 ns |
+| 10,000 | 20,000 | 6.857 ms | 5.926 ms | 33.343 ms | 46.126 ms | 30,000 | 296 ns |
+| 100,000 | 200,000 | 91.853 ms | 73.531 ms | 86.328 ms | 251.712 ms | 300,000 | 367 ns |
+
+`consumed` is `3 x settlements`, asserted rather than assumed, so every settlement spent exactly its
+whole store and no food was lost or invented. The allocation is linear in the world's households —
+13x then 12x for 10x — and the batch remains the dominant phase, as it was for the harvest and the
+meal before it.
+
+**`derive demand` is higher here than in the consumption section, and the fixture is why.** That
+harness restored its person records in creation order; this one deliberately shuffles them, so
+`Persons.find` walks a hash index with scattered buckets and loses the locality the ordered fixture
+had. Both figures stand — one realistic, one pessimistic — and neither replaces the other.
+
+**The ranking question the brief asks, answered by measurement rather than assumption.** The
+interesting axis is households *per settlement*, not households in the world, because the ranking is
+settlement-local. Holding the world at 200,000 households and growing a settlement from 2 to 128
+households:
+
+| households/settlement | settlements | allocate with ranking | ns/household |
+| ---: | ---: | ---: | ---: |
+| 2 | 100,000 | 66.824 ms | 334 ns |
+| 8 | 25,000 | 38.809 ms | 194 ns |
+| 32 | 6,250 | 39.777 ms | 198 ns |
+| 128 | 1,562 | 46.855 ms | 234 ns |
+
+A factor of **1.2, not 64**. The logarithmic factor is visible and it is not worth a data structure,
+so **no ration index, cache, partial selection or counting sort was added** — that is the finding,
+and the brief asked for it to be measured before optimizing. The 2-household row being the *most*
+expensive per household is the opposite of a sort problem: it is the per-settlement fixed cost
+amortized over two households.
+
+The harness asserts the correctness half of the "uncontested settlements skip the sort" claim (every
+household fulfilled, nothing short) and **does not assert a timing comparison**. A threshold on
+wall-clock time turns a slow machine into a red build and stops meaning anything, which is the gap
+this file already records.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1775,13 +1873,22 @@ tested" from "not testable yet"; this section is the former.
   rules that would call it on their own do not exist yet
   ([ADR-0017](adr/0017-birth-transaction.md));
 - no test for *what a shortage does*, because nothing does. A settlement can now end a day at zero
-  food, and there is no shortage counter, no hunger state, no health effect and no effect on
-  population, birth or death to test. The accounting is tested — the affordable debit, the refusal to
-  go negative, the exact remainder, the diagnostic's naming of a shortfall — and what follows from
+  food, and the model can say **which households** went without and by how much — and then there is
+  no shortage counter, no hunger state, no health effect and no effect on
+  population, birth or death to test. The accounting is tested at both levels — the affordable debit,
+  the refusal to go negative, the exact remainder, the proportional division, its tie-break and its
+  determinism, and the diagnostic naming each household's share — and what follows from
   the remainder is a modelling decision about people that has not been made
-  ([ADR-0024](adr/0024-household-consumption.md));
+  ([ADR-0024](adr/0024-household-consumption.md),
+  [ADR-0025](adr/0025-household-food-allocation.md));
 - no test for *who gets a household*, because nothing creates one except an operator. A living person
   in no household demands no food at all, so a settlement's demand is a lower bound; the exclusion
   and the command's admission of it are tested, and household formation is not decided
-  ([ADR-0024](adr/0024-household-consumption.md)).
+  ([ADR-0024](adr/0024-household-consumption.md)). It is also the one open question about the
+  allocation: a world with one enormous household would pay for the per-settlement ranking, and the
+  model cannot currently produce such a world;
+- no test for *which household wins a tie*, as a separate case, because there is nothing to win: the
+  tie-break is on `HouseholdId` and is asserted through the allocations it produces rather than
+  through the ranking itself, which is a private detail of one method
+  ([ADR-0025](adr/0025-household-food-allocation.md));
 

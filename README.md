@@ -55,10 +55,12 @@ the settlement's pooled ledger pays as much of that as it can afford. Membership
 the whole rule, so occupation and location change nothing; a dead member stops eating but stays a
 member; a living person in no household demands nothing, so a settlement's demand is a lower bound
 and that gap is named rather than hidden. Insufficient food is not an error — the affordable amount
-is worked out first, so the ledger never goes negative and an empty store simply eats nothing. And
-**FOOD can now be produced, stored and eaten, but running out still has no consequence**: population
-growth does not depend on it, and a settlement with a million food and one with none still grow
-alike.
+is worked out first, so the ledger never goes negative and an empty store simply eats nothing. And a
+shortage is now **shared**: each household is given a share in proportion to how many living members
+it has, with the leftover single units decided by a stated rule rather than by anything about the
+world's memory layout, and `sum(given) == consumed` exactly. **FOOD can now be produced, stored,
+eaten and fairly divided, but running out still has no consequence**: population growth does not
+depend on it, and a settlement with a million food and one with none still grow alike.
 There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
 hiring, wage or economy simulation, no starvation, hunger, nutrition, spoilage, market,
 trade or transport, no household pantry or rationing, no population growth that runs by itself, no
@@ -278,6 +280,23 @@ expensive to retrofit later.
     every debit in a single batch, measured at 15.4 ms and 73 MiB for 10,000 settlements against
     6.5 s and 10.6 GiB for the naive loop. See
     [docs/adr/0024-household-consumption.md](docs/adr/0024-household-consumption.md).
+23. **A settlement's shortage is shared between its households in proportion to their members, and
+    the share is a number rather than an idea.** Each household receives
+    `floor(demand × consumable / totalDemand)`, and the leftover single units go to the largest
+    remainders with ties broken on `HouseholdId`. So `sum(allocated) == consumable` exactly: the units
+    either went to households or they stayed in the store, and the record checks that in its own
+    constructor, because an implementation one unit out would put food in a save file that disagrees
+    with itself. **Nothing is prioritised** — no ration policy, no eligibility, no social order, and
+    no household ends up owning what it was given: proportionality is a statement about *who absorbs
+    a shortage*, not about who deserves food. The arithmetic is exact in `long` or the allocation is
+    **refused**; there is no floating point, no saturation and no second algorithm behind a threshold.
+    The order the households are walked in cannot reach the answer: the result is a function of the
+    *set* of demands, which a randomized test asserts as record equality. The result is a value, not
+    state — nothing is persisted, so a settlement's food need not be divided again from a stored
+    ration. The ranking is settlement-local and was measured before it was left alone: 1.2x per
+    household going from 2 to 128 households per settlement at constant world size, so no index, cache
+    or partial selection was added. See
+    [docs/adr/0025-household-food-allocation.md](docs/adr/0025-household-food-allocation.md).
 
 ## Build, test, run
 
@@ -330,8 +349,9 @@ level. Not gameplay, and deliberately not a framework.
 /citystates resource debit <settlement-id> <kind> <amount>
 # `resource info` also reports the whole daily balance: living laborers and
 # subsistence capacity (with whichever production bound is binding), living
-# household members, daily demand, stored food, and whether the next boundary
-# leaves a surplus or a shortfall.
+# household members, daily demand, stored food, whether the next boundary
+# leaves a surplus or a shortfall, and a per-household breakdown of how that
+# food would be divided. `household info` shows one household's own share.
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a

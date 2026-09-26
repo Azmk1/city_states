@@ -3,6 +3,7 @@ package com.citystates.simulation.settlement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
@@ -23,6 +24,8 @@ import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -318,6 +321,166 @@ class HouseholdConsumptionTest {
     }
 
     // ----------------------------------------------------------------------------------------
+    // The per-household allocation the pass divides by
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void aScarcityIsDividedBetweenHouseholdsInProportionToTheirMembers() {
+        // The whole of the policy, on a world: a household of six and one of two, three units
+        // between them against a total demand of eight. The floors are two and nothing, and the one
+        // leftover unit goes to the household of two, whose fraction of what it asked for is the
+        // larger — the size of the household is not a queue.
+        WorldSimulation world = world(1);
+        household(world, 1, 6);
+        household(world, 1, 2);
+        stock(world, 3);
+        long big = world.households().ids().get(0).value();
+        long small = world.households().ids().get(1).value();
+
+        HouseholdFoodAllocation before = world.foodAllocationOf(SettlementId.of(1L));
+        assertEquals(2L, before.allocatedTo(HouseholdId.of(big)));
+        assertEquals(1L, before.allocatedTo(HouseholdId.of(small)));
+        assertEquals(5L, before.totalShortfall(),
+                "five of the eight units owed are missing, and both households show it");
+
+        tickOneDay(world);
+
+        assertEquals(0L, world.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD),
+                "all three units were spent, and none of them was left behind or overspent");
+    }
+
+    @Test
+    void theAllocationIsANamedPerHouseholdFactAndTheQueryAndThePassAgree() {
+        // The query an operator reads and the pass that spends must be the same arithmetic, or the
+        // diagnostic predicts a number the model then produces differently.
+        WorldSimulation world = world(2);
+        household(world, 1, 5);
+        household(world, 1, 3);
+        household(world, 2, 4);
+        stock(world, 6, 4);
+
+        HouseholdFoodAllocation first = world.foodAllocationOf(SettlementId.of(1L));
+        HouseholdFoodAllocation second = world.foodAllocationOf(SettlementId.of(2L));
+        assertEquals(4L, first.allocatedTo(world.households().ids().get(0)));
+        assertEquals(2L, first.allocatedTo(world.households().ids().get(1)),
+                "four of six to the household of five and two of six to the household of three");
+        assertEquals(4L, second.allocatedTo(world.households().ids().get(2)),
+                "the second settlement's store covers its own single household in full");
+        assertEquals(2, first.shortfalls().size());
+        assertEquals(0, second.shortfalls().size());
+
+        tickOneDay(world);
+
+        assertEquals(6L - 6L, world.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD));
+        assertEquals(4L - 4L, world.resourceQuantity(SettlementId.of(2L), ResourceKind.FOOD),
+                "each settlement spent exactly its own consumable, so the two never interacted");
+    }
+
+    @Test
+    void aHouseholdWithNoLivingMembersIsShortWithoutReceivingAnything() {
+        // A dead household is a household. It is named in the allocation, it takes no share, and it
+        // takes nothing from the household that has people in it.
+        WorldSimulation world = world(1);
+        household(world, 1, 4);
+        world.recordLogicalDeath(PersonId.of(1L));
+        world.recordLogicalDeath(PersonId.of(2L));
+        world.recordLogicalDeath(PersonId.of(3L));
+        world.recordLogicalDeath(PersonId.of(4L));
+        household(world, 1, 0);
+        stock(world, 10);
+
+        HouseholdFoodAllocation allocation = world.foodAllocationOf(SettlementId.of(1L));
+
+        assertEquals(2, allocation.households().size(),
+                "the emptied household is still listed, which is different from it not existing");
+        assertEquals(0L, allocation.totalDemand(), "so the settlement owes nothing at all");
+        assertEquals(0L, allocation.consumable());
+        assertEquals(10L - 0L, world.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD),
+                "and a full store is left completely alone when nobody is owed anything");
+    }
+
+    @Test
+    void twoWorldsThatDifferOnlyInTheOrderTheirHouseholdsWereCreatedAllocateIdentically() {
+        // Insertion order is a fact about how the world was built, not about who eats. Two worlds
+        // with the same households, the same members and the same store must reach the same numbers
+        // however the households arrived.
+        WorldSimulation first = world(1);
+        household(first, 1, 7);
+        household(first, 1, 1);
+        household(first, 1, 4);
+        stock(first, 6);
+
+        WorldSimulation second = world(1);
+        household(second, 1, 4);
+        household(second, 1, 7);
+        household(second, 1, 1);
+        stock(second, 6);
+
+        // The households hold different ids in the two worlds, so the allocations are compared as
+        // demand-to-allocation ratios rather than as records: what must match is who got what share
+        // of the shortage, not which id it happened to be.
+        assertEquals(shares(first), shares(second),
+                "a household of seven, one and four over six units divides the same way in both");
+
+        tickOneDay(first);
+        tickOneDay(second);
+        assertEquals(first.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD),
+                second.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD));
+    }
+
+    @Test
+    void aShortageReachesNoHouseholdInASettlementThatIsNotShort() {
+        // Two settlements, one fed and one not. The fed one's households are named with a full
+        // allocation and no shortfall, so "nobody here is short" is a statement the model can make.
+        WorldSimulation world = world(2);
+        household(world, 1, 5);
+        household(world, 2, 5);
+        stock(world, 1, 10);
+
+        HouseholdFoodAllocation shortOne = world.foodAllocationOf(SettlementId.of(1L));
+        HouseholdFoodAllocation full = world.foodAllocationOf(SettlementId.of(2L));
+
+        assertEquals(1L, shortOne.consumable());
+        assertEquals(4L, shortOne.totalShortfall());
+        assertEquals(1, shortOne.shortfalls().size());
+        assertEquals(5L, full.consumable(),
+                "a store of ten against a demand of five consumes the demand and no more");
+        assertEquals(0L, full.totalShortfall());
+        assertTrue(full.shortfalls().isEmpty());
+
+        tickOneDay(world);
+        assertEquals(0L, world.resourceQuantity(SettlementId.of(1L), ResourceKind.FOOD),
+                "the short one spent its single unit and is at zero");
+        assertEquals(5L, world.resourceQuantity(SettlementId.of(2L), ResourceKind.FOOD),
+                "and the fed one spent exactly its household's demand, leaving the rest");
+    }
+
+    @Test
+    void anAllocationLeavesThePeopleItCameFromAlone() {
+        // This slice adds no consequence, so the allocation must be inert with respect to every
+        // other system: no person, no household, no building, no population, no history fact.
+        WorldSimulation world = world(1);
+        household(world, 1, 6);
+        household(world, 1, 2);
+        stock(world, 3);
+
+        List<Person> peopleBefore = world.persons().all();
+        List<Household> householdsBefore = world.households().all();
+        long factsBefore = world.history().size();
+
+        tickOneDay(world);
+
+        assertEquals(peopleBefore, world.persons().all(),
+                "nobody is created, killed, moved or re-occupied by a day of eating");
+        assertEquals(householdsBefore, world.households().all(),
+                "and no household gains, loses or reorders a member");
+        assertEquals(factsBefore, world.history().size(),
+                "an allocation, however uneven, is not an event worth remembering");
+        assertTrue(world.settlements().find(SettlementId.of(1L)).orElseThrow().population() > 0L,
+                "and a settlement that ate is not thereby a settlement whose population changed");
+    }
+
+    // ----------------------------------------------------------------------------------------
     // The batch this pass applies
     // ----------------------------------------------------------------------------------------
 
@@ -530,8 +693,7 @@ class HouseholdConsumptionTest {
     }
 
     /** The first {@code count} people of the settlement made into productive workers. */
-    private static void laborers(WorldSimulation world, int count) {
-        for (int index = 1; index <= count; index++) {
+    private static void laborers(WorldSimulation world, int count) {        for (int index = 1; index <= count; index++) {
             world.assignOccupation(PersonId.of((long) index), Occupation.laborer());
         }
     }
@@ -571,6 +733,26 @@ class HouseholdConsumptionTest {
         for (int tick = 0; tick < DAY; tick++) {
             world.tick();
         }
+    }
+
+    /**
+     * Each household's allocation as a {@code demand:allocated} pair, in the order the households
+     * were created.
+     *
+     * <p>Used to compare two worlds whose households hold different ids: what must be identical is
+     * which households got which share, not which id it was.
+     */
+    private static List<String> shares(WorldSimulation world) {
+        HouseholdFoodAllocation allocation =
+                world.foodAllocationOf(SettlementId.of(1L));
+        List<String> pairs = new ArrayList<>();
+        for (int index = 0; index < world.households().all().size(); index++) {
+            HouseholdFoodAllocation.HouseholdShare share =
+                    allocation.shareOf(world.households().ids().get(index)).orElseThrow();
+            pairs.add(share.demand() + ":" + share.allocated());
+        }
+        pairs.sort(Comparator.naturalOrder());
+        return pairs;
     }
 
     /** A subsystem claiming the slot before production, so the ordering check can fail on purpose. */
