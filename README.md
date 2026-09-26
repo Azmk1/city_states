@@ -298,6 +298,22 @@ expensive to retrofit later.
     or partial selection was added. See
     [docs/adr/0025-household-food-allocation.md](docs/adr/0025-household-food-allocation.md).
 
+A household now **remembers** what it was given. The daily pass hands it the allocation it already
+computed for it — one calculation, so the number debited and the number remembered cannot disagree —
+and the household keeps two integers: the demand and allocation of its most recent completed day, and
+how many consecutive days it has been short. `shortfall` and the `FULL`/`PARTIAL`/`NONE` reading are
+*derived*, never stored, because each is recomputable from the pair. A partial day and a
+zero-allocation day both extend the streak, and the stored pair is what keeps their severity
+distinguishable; a household with no living members is not starving, so a zero-demand day **clears**
+the streak. A household from an older save file is **unobserved** rather than fed, because yesterday's
+demand cannot be recovered from today's store and nothing is inferred in its place.
+
+**Nothing follows from that record.** No rule reads it: a household at `NONE` for a hundred
+consecutive days is alive, employed and counted. The accounting is complete and the consequence is
+deliberately unwritten, because what a shortage does to a person is a modelling decision that has to
+earn its own decision record. See
+[docs/adr/0026-household-food-security.md](docs/adr/0026-household-food-security.md).
+
 ## Build, test, run
 
 ```bash
@@ -423,12 +439,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 18` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 19` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v18, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 5 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v19, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 6 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -454,10 +470,13 @@ exactly where they were: a job and a home together are the state after a morning
 file recorded, and the routine will put an eligible worker at work on the next boundary by itself.
 Schema 17 worlds have no resource ledger at all, so they load with every settlement holding
 nothing: a population, a capacity, a building or an occupation is not a count of anything anybody
-held, and no stockpile is reconstructed from one. Every field is written back out on the next save:
+held, and no stockpile is reconstructed from one. Schema 18 worlds have no household food-security
+record, so every household loads as **unobserved** — yesterday's demand and allocation cannot be
+recovered from today's store, and nothing is inferred in their place. Every field is written back
+out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v18
+Upgraded simulation data from schema v9 to v19
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and

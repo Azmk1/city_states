@@ -199,6 +199,43 @@ and `remaining` single units go to the households with the largest
   than remembering, because there is nothing to cache and nothing that can go stale.
   See [ADR-0025](adr/0025-household-food-allocation.md).
 
+### A household remembers what it was given
+
+The daily pass hands each household the result it already computed for that household — no second
+allocation, so the number debited and the number remembered cannot disagree — and the household
+records it as persistent state:
+
+```
+lastDay                  the most recent completed day: what it asked for, and what it received
+consecutiveShortageDays  consecutive days on which it received less than it asked for
+```
+
+Both are whole units. `shortfall` and the `FULL` / `PARTIAL` / `NONE` reading are **derived**, never
+stored, because each is recomputable from the pair and a stored copy is a second thing that can
+disagree. The rule is:
+
+```
+demand > 0 and allocated < demand   ->  streak + 1
+demand > 0 and allocated == demand  ->  streak = 0
+demand == 0                         ->  streak = 0
+```
+
+A `PARTIAL` day and a `NONE` day both extend the streak; their severity stays readable from the
+stored pair, which is what the streak deliberately does not compress. A household with no living
+members is **not** starving, so a zero-demand day clears the streak rather than extending it — the
+rule most likely to be "fixed" by accident.
+
+A household loaded from a save file written before this state existed is **unobserved** until its
+first daily pass, and nothing is inferred from the current store: twenty food today is not evidence
+about yesterday. Zero is never used as a stand-in for absence, because zero is a real observation —
+it is what a household with no living members records.
+
+**Nothing follows from this record.** It is a memory of food-security *experience*, kept so the
+decision about what a shortage means can be made against a number rather than a guess. No rule reads
+it: a household at `NONE` for a hundred consecutive days is alive, employed and counted, which is
+unrealistic and deliberate. The accounting is complete; the consequence is the next decision
+([ADR-0026](adr/0026-household-food-security.md)).
+
 ## Settlement
 
 An immutable, self-validating record:
@@ -727,6 +764,7 @@ Absent, with the reasoning recorded rather than forgotten:
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |
 | Hunger, starvation, nutrition, health, mortality from shortage | Consumption exists and a shortfall is computed, so a settlement can end a day at zero food — and then nothing happens. There is no shortage counter, no hunger state, no health effect and no effect on population, birth or death, and no history fact records that a settlement was short. The gap is the *consequence* of running out, not the accounting of it, and it is a modelling decision about people ([ADR-0024](adr/0024-household-consumption.md)). |
 | Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement. A shortage is now *divided* in proportion to household size, so the model can say **which** households went without and by how much — but it still cannot say who inside a household ate, because the split is not modelled. No ration, no priority, no eligibility test and no social order exist: proportionality is the one rule that needed no judgement about who to favour, and choosing a different one is a decision about what the model optimises ([ADR-0025](adr/0025-household-food-allocation.md)). |
+| Starvation, hunger, health, mortality, illness, fertility, migration pressure, cumulative deficit, per-person hunger | A household now **remembers** its last daily allocation and how long it has been short ([ADR-0026](adr/0026-household-food-security.md)), which is what the next decision needs in order to be made against a number. But nothing reads that record: a household can sit at `NONE` for a hundred consecutive days and every one of them is alive, employed and counted. The accounting is complete and the consequence is deliberately unwritten, because what a shortage does to a person is a modelling decision that has to earn its own decision record. |
 | Household formation | A living person in no household demands no food at all, so a settlement's demand is a lower bound on what its people need. The gap is reported in `/citystates resource info` rather than hidden, and deciding who gets a household and when is its own decision ([ADR-0024](adr/0024-household-consumption.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |

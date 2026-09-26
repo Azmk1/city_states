@@ -1,6 +1,7 @@
 package com.citystates.simulation.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -409,7 +410,9 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(18, migrated.dataVersion(), "schema 18 is this one, named so the step is findable");
+        assertEquals(19, migrated.dataVersion(),
+                "migrating from 17 runs the empty-ledger step and then the food-security step, so the"
+                        + " file lands on the current schema rather than on the one this test names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -420,6 +423,49 @@ class SimulationDataMigrationsTest {
         assertEquals(List.of(household), migrated.households());
         assertEquals(1, migrated.history().size(),
                 "migrating adds no resource fact, and loses the founding fact it was given");
+    }
+
+    @Test
+    void migratesVersionEighteenLeavingEveryHouseholdUnobserved() {
+        // The invariant: a household that predates food-security memory has none, and the migration
+        // invents nothing to fill the gap. Yesterday's demand and yesterday's allocation are not
+        // derivable from the current ledger, from the settlement's food, or from anything else a
+        // file can say — and a streak of zero is a true statement rather than a convenient one.
+        //
+        // The fixture is chosen so that inferring would be easy: a stocked settlement whose food
+        // would "explain" a partial day, and a household with enough members to have had a demand.
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        Person adult = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.unassigned());
+        Person child = new Person(PersonId.of(2L), "Vibia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.unassigned());
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L), PersonId.of(2L)), Optional.of(BuildingId.of(1L)));
+        Settlement stocked = new Settlement(SettlementId.of(1L), "Aquileia",
+                SimulationTime.of(1200L), WorldPosition.overworld(0, 0), 2L, 200L,
+                ResourceLedger.of(ResourceKind.FOOD, 900L));
+        SimulationData versionEighteen = new SimulationData(18, 48_000L, 4242L, List.of(stocked),
+                List.of(adult, child), List.of(hall), List.of(household),
+                List.of(new SettlementFounded(SimulationTime.of(1200L), stocked)));
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(19, migrated.dataVersion(), "schema 19 is this one, named so the step is findable");
+        assertEquals(household, migrated.households().get(0),
+                "a schema 18 household is a schema 19 household that has never had a daily"
+                        + " allocation, and nothing is written on its behalf");
+        assertFalse(migrated.households().get(0).foodSecurity().observed(),
+                "in particular no demand and no allocation are manufactured for yesterday");
+        assertEquals(0L, migrated.households().get(0).foodSecurity().consecutiveShortageDays(),
+                "and a household that has never been short has a streak of zero, which is true");
+        assertEquals(900L, migrated.settlements().get(0).resources().quantity(ResourceKind.FOOD),
+                "a stocked settlement stays stocked; its food does not backfill a past demand");
+        assertEquals(List.of(adult, child), migrated.people());
     }
 
     @Test

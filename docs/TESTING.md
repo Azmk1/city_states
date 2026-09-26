@@ -80,6 +80,23 @@ Each of these has at least one test that fails if the property is broken.
 | The result is ordered by `HouseholdId` whatever the input, so two equal allocations are equal records | `HouseholdFoodAllocationTest` |
 | The proportional product is exact at `floor(sqrt(Long.MAX_VALUE))`, a demand that cannot be summed refuses rather than wraps, a total past the exact-arithmetic bound **refuses rather than rounding or switching algorithms**, and a negative demand, a repeated household or a result that does not balance are all refused | `HouseholdFoodAllocationTest` |
 | The allocation reaches no person: nobody is created, killed, moved or re-occupied, no household gains or loses a member, no history fact is recorded, and population is unaffected | `HouseholdConsumptionTest` |
+| A household's last demand, last allocation and consecutive shortage days are persistent state, written by the daily pass and absent until its first boundary | `HouseholdFoodSecurityTest` |
+| A household is **unobserved** rather than fed when it has no daily allocation, and a reload never invents one | `HouseholdFoodSecurityTest` |
+| The four first-day shapes each record exactly: full and streak 0, partial with the exact pair and streak 1, zero-allocation with streak 1, and zero-demand with 0/0 and streak **0** — a household wanting nothing is not going without | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
+| The streak increments exactly once per boundary, and `PARTIAL` followed by `NONE` and `NONE` followed by `PARTIAL` continue the *same* streak, so severity lives in the pair and not in the count | `HouseholdFoodSecurityTest` |
+| Any fully supplied demanded day resets the streak to zero, and a zero-demand day clears a streak the household was carrying | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
+| The recorded allocations sum to **exactly** what the ledger was debited, and two households under one shortage each hold the exact share the allocation gave them — the record cannot be a second opinion | `HouseholdFoodSecurityTest` |
+| Two households under one shortage record different shares, and the tie-break on ascending `HouseholdId` is visible in which one got the leftover unit | `HouseholdFoodSecurityTest` |
+| One boundary advances each household's streak at most once, an ordinary tick records nothing, and a day of eating records no history fact | `HouseholdFoodSecurityTest` |
+| A death reduces *future* demand and leaves the member on the list forever without rewriting yesterday's record; a new member affects the next pass only; occupation and location change nothing | `HouseholdFoodSecurityTest` |
+| Save and reload preserves the pair and the streak exactly, a mid-day restart does not advance it, and the day before the restart is not consumed again | `HouseholdFoodSecurityTest` |
+| Two identical worlds, and two worlds whose households were created in the opposite order, reach the same experience; and a fed household and a starving one are identical everywhere outside the record | `HouseholdFoodSecurityTest` |
+| A household at `NONE` for a hundred consecutive days is still alive, employed and counted, with unchanged population and no fact recorded — the deliberate absence of a consequence | `HouseholdFoodSecurityTest` |
+| The batch leaves every household untouched when any one result is refused, refuses an unknown household and a household named twice, equals the same results applied one at a time, keeps creation order and untouched identity, and an empty batch is a no-op | `HouseholdFoodSecurityTest` |
+| Every impossible persisted state is refused rather than repaired: half an observation, an allocation above the demand, a negative demand, a negative streak, a streak with no day to end it on, and a streak ending on a fully supplied day | `FoodSecurityTest`, `SimulationDataCodecTest` |
+| A known food-security record round-trips exactly, including a wholly supplied day whose streak of zero must not be dropped; a household with no observation writes no food fields at all | `SimulationDataCodecTest` |
+| A schema 18 file loads as unobserved rather than as a fed day, and the migration 18 → 19 invents no demand, no allocation and no streak even for a stocked settlement that would "explain" one | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
+| The streak increment refuses to overflow rather than wrapping, and a fulfilled day after an enormous streak resets without overflowing | `FoodSecurityTest` |
 | Two worlds whose households were created in a different order divide the same store the same way and end the day with the same remainder | `HouseholdConsumptionTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
@@ -1188,6 +1205,52 @@ the store was left deliberately too small for the demand.
 
 The temporary world copy and the `server.properties` backup were both removed afterwards.
 
+**A twelfth dedicated-server pass on 2026-09-26 covered the food-security slice**, on a copy of the
+development world. This is the first pass that needed a real migration: the world loaded as
+`data schema v19`, having been written at 18, and the startup line reported 6 subsystems and 8
+households. Settlement 2 (*FarAnchor*, at 5000/5000, roughly 78 chunks from spawn and with no player
+in it) was given two households with real membership — persons 35–38 in household 8, and 39–40 in
+household 2 — so a demand of **6** against a store controlled by hand. The six empty households the
+operator created alongside them stayed listed, which is the "a household wanting nothing is still a
+household" case visible in the diagnostic.
+
+- **A household that has never lived through a day says so, rather than reading as fed.** Before any
+  boundary, `household info 8` printed
+  `food security: no daily observation yet (a household has no food history until its first day
+  boundary)`, and the settlement view printed `recorded food security: no household here has
+  completed a daily allocation yet`. An earlier draft of that settlement line printed "0 currently
+  short" here, which reads as an all-clear; a test now requires the sentence above instead.
+- **Scarce → scarce → full, and the streak went 1 → 2 → 0.** Three boundaries were watched, each
+  time with the store credited first and the split predicted in advance:
+
+  | boundary | store | predicted | recorded afterwards |
+  | ---: | ---: | --- | --- |
+  | 1 | 3 of 6 | `household 2: 1 of 2`, `household 8: 2 of 4` | `partial - 2 / 4, short 2, streak 1` and `partial - 1 / 2, short 1, streak 1` |
+  | 2 | 1 of 6 | `household 2: 0 of 2`, `household 8: 1 of 4` | `partial - 1 / 4, short 3, streak 2` and `none - 0 / 2, short 2, streak 2` |
+  | 3 | 20 of 6 | both households `100%` | `full - 4 / 4, streak 0` and `full - 2 / 2, streak 0` |
+
+  Boundary 2 is the one worth reading twice: household 2 went from `partial` to **`none`** and its
+  streak went 1 → **2** anyway, because a streak counts days it was allocated less than it asked for
+  and does not care how much less. Household 8's severity moved the other way, from `none` to
+  `partial`, and also went to 2. The severity lives in the stored pair, which is exactly what the
+  streak was built not to compress.
+- **Each recorded allocation was the allocation the ledger paid.** Boundary 1 spent 3 of 3 and left
+  `food: 0`; boundary 3 spent 7 of 20 and left **`food: 13`**, and `timber` was 0 throughout. The
+  recorded pairs summed to what was debited, unit for unit, on a settlement whose every chunk was
+  unloaded.
+- **Save, restart, and no replay.** `save-all flush` and a clean stop, then a restart: the log
+  reported `data schema v19` with no upgrade, 9 facts, 9 members, and `food: 20` still unspent, still
+  mid-day 24, with both streaks still at 2. The day whose allocation had already been recorded was
+  neither recorded again nor advanced.
+- **A hundred shortage days would have done nothing, and the model says so on request.** The
+  diagnostic states in the same breath as the number that the streak "is not days without food and it
+  currently means nothing at all: no hunger, no health, no mortality, no effect on population", and
+  `resource info` prints the same caveat under the per-household list. A streak a hundred days long
+  must not read as a hundred days of damage the model has silently chosen not to simulate.
+
+The temporary world copy and the `server.properties` backup were both removed afterwards, and the
+world's 18-era file was restored.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -1219,6 +1282,14 @@ Worth keeping, because each one argues for a layer that looks like overhead unti
    per member. Nineteen of the twenty-three tests failed, but they failed on quantities rather than on
    structure, and the shape of the failure — every result short by a constant — is what identified it.
    A fixture whose parameter list silently collapses two numbers into one is worth reading twice.
+6. **A heap limit, by the build layer — after four harnesses rather than at the fourth.** The
+   food-security harness is the fourth to build a 200,000-household fixture, and they share one test
+   JVM, so their peaks *add up* rather than overlapping. With the default heap the suite stopped with
+   `OutOfMemoryError: Java heap space` and Gradle reported a dead test executor — not a failing test,
+   and not even a named one. Confirmed by bisecting the tree rather than guessed: the suite passes
+   clean at `c24ea87`, fails with this harness added, and passes with `maxHeapSize` raised. The fix
+   was the test task's heap, not a smaller workload, because a reduced scale would have been a
+   measurement quietly reporting a different question.
 
 The shared lesson: a green test run is evidence about a run, not about the property. When a test
 asserts something structural (an order, an invariant), it should assert it in a way that could not
@@ -1825,6 +1896,44 @@ household fulfilled, nothing short) and **does not assert a timing comparison**.
 wall-clock time turns a slow machine into a red build and stops meaning anything, which is the gap
 this file already records.
 
+### The food-security write, and the household batch it earned (2026-09-26)
+
+`MeasureFoodSecurityCostTest`, same harness shape: two living members per household, two households
+per settlement, a demand of four per settlement against a store of three, so the streak rule takes
+its incrementing branch. Household and person records are shuffled before restore.
+
+| settlements | households | derive demand | build results | streak arithmetic | batched commit | allocation | naive commit | naive allocation | speedup | total |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 2.488 ms | 3.775 ms | 0.843 ms | 20.655 ms | 2.51 MiB | 749.708 ms | 1,063.45 MiB | 36x | 27.761 ms |
+| 10,000 | 20,000 | 6.188 ms | 4.882 ms | 0.925 ms | 60.582 ms | 21.42 MiB | 95,232.483 ms | 102,003.01 MiB | 1571x | 72.577 ms |
+| 100,000 | 200,000 | 90.452 ms | 60.075 ms | 1.443 ms | 666.471 ms | 213.51 MiB | not measured | not measured | not measured | 818.441 ms |
+
+The harness asserts that the result count equals the household count at every scale — a result is
+written for **every** household, fed or not — and a second test drives the fixture and checks that the
+streaks advanced, so the timing above is a timing of real work rather than of a no-op. It asserts
+**no timing threshold**, for the reason above.
+
+**The batch is earned a second time, and harder.** The naive path is the same copy-on-write quadratic
+`Settlements` already pays for, now in a second collection: one full `Households` rebuild — ordered
+list *and* membership index — per household, for every household in the world on every day. At 10,000
+households that is **95.2 s and 99 GiB** against the batch's **60.6 ms and 21.4 MiB**, a factor of
+**1571** and two orders of magnitude of memory rather than one. The 100,000 naive figure is
+extrapolated and labelled, because the naive path does not fit a test run's heap or patience at that
+size; the batched figure at 100,000 **is** measured.
+
+**The streak rule is not a hot path, and the measurement says so.** `streak arithmetic` is 1.4 ms at
+200,000 households, about 7 ns each, and the same figure at 1,000 and 100,000 because it is arithmetic
+on a record with three fields. Recorded so nobody later proposes a smarter streak.
+
+**The four harnesses share one JVM, and the heap was raised rather than the workload shrunk.** This is
+the fourth harness to build a 200,000-household fixture, they all run in the same worker, and with
+the default heap the suite ran out mid-run — reporting a dead test executor rather than a test that
+failed, which is a much harder thing to diagnose. Established by measurement rather than assumed: the
+suite passes clean at the previous checkpoint, fails with this harness and the default heap, and
+passes with `maxHeapSize = '4g'` set on the test task. The harness additionally scopes its read-only
+world so only one fixture of a size is reachable at a time. A larger heap cannot make a wrong
+assertion pass.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1873,14 +1982,16 @@ tested" from "not testable yet"; this section is the former.
   rules that would call it on their own do not exist yet
   ([ADR-0017](adr/0017-birth-transaction.md));
 - no test for *what a shortage does*, because nothing does. A settlement can now end a day at zero
-  food, and the model can say **which households** went without and by how much — and then there is
-  no shortage counter, no hunger state, no health effect and no effect on
-  population, birth or death to test. The accounting is tested at both levels — the affordable debit,
-  the refusal to go negative, the exact remainder, the proportional division, its tie-break and its
-  determinism, and the diagnostic naming each household's share — and what follows from
-  the remainder is a modelling decision about people that has not been made
+  food, the model can say **which households** went without and by how much, and each household can
+  additionally **remember** its last allocation and how long it has been short — and then there is
+  no health effect and no effect on population, birth or death to test. The accounting is tested at
+  every level — the affordable debit, the refusal to go negative, the exact remainder, the
+  proportional division, its tie-break and its determinism, the diagnostic naming each household's
+  share, the recorded pair and streak, its increments and resets, its round trip and its refusals —
+  and what follows from the streak is a modelling decision about people that has not been made
   ([ADR-0024](adr/0024-household-consumption.md),
-  [ADR-0025](adr/0025-household-food-allocation.md));
+  [ADR-0025](adr/0025-household-food-allocation.md),
+  [ADR-0026](adr/0026-household-food-security.md));
 - no test for *who gets a household*, because nothing creates one except an operator. A living person
   in no household demands no food at all, so a settlement's demand is a lower bound; the exclusion
   and the command's admission of it are tested, and household formation is not decided

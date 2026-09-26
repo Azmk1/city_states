@@ -192,6 +192,37 @@ public final class PersistedFields {
      */
     public static final String HOUSEHOLD_HOME = "home";
 
+    /**
+     * What the household asked for on its most recently completed daily food allocation.
+     *
+     * <p>Absent whenever the household has never completed one — a household saved before food
+     * security existed has no truthful observation of any day, and the current ledger cannot reveal
+     * what happened yesterday. So the absence is the encoding, and it is genuinely absent-or-present
+     * data: a household owing nothing is a complete, normal household, and saying so by omitting the
+     * field is honest rather than writing a zero that would claim an observation nobody made.
+     *
+     * <p>Always paired with {@link #HOUSEHOLD_FOOD_ALLOCATED}; a file that has one without the other
+     * is refused.
+     */
+    public static final String HOUSEHOLD_FOOD_DEMAND = "food_demand";
+
+    /**
+     * What the household received on its most recently completed daily food allocation.
+     *
+     * <p>Whole logical units, never more than the demand beside it. Paired with
+     * {@link #HOUSEHOLD_FOOD_DEMAND} and absent with it.
+     */
+    public static final String HOUSEHOLD_FOOD_ALLOCATED = "food_allocated";
+
+    /**
+     * How many consecutive logical days the household's allocation has been below its demand.
+     *
+     * <p>Absent means none — zero is the only meaningful streak for a household that has never been
+     * short, so this one is defaultable, unlike the pair above. The counter is what a later slice
+     * would read; nothing reads it today, and a nonzero value changes nothing about any person.
+     */
+    public static final String HOUSEHOLD_FOOD_SHORTAGE_DAYS = "food_shortage_days";
+
     /** Settlement id. */
     public static final String SETTLEMENT_ID = "id";
 

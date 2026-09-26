@@ -103,7 +103,7 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       {@code docs/adr/0022-resource-ledger.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 18;
+    public static final int CURRENT_VERSION = 19;
 
     public SimulationData {
         if (tick < 0L) {

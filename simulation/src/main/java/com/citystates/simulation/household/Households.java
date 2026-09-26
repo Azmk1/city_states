@@ -6,11 +6,13 @@ import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The world's households: deterministic creation, lookup, enumeration, membership and residence.
@@ -183,6 +185,97 @@ public final class Households {
                     + " already belongs to household " + other.id().value());
         }
         return replace(household.withMember(member));
+    }
+
+    /**
+     * One household's most recent completed daily food allocation, recorded now.
+     *
+     * <p>The single-record path, kept for an operator or a test that cares about one household. It
+     * is per-operation atomic: a refusal changes that household and nothing else.
+     *
+     * <p>The daily pass does <b>not</b> use this — see
+     * {@link #recordDailyFoodResults(List)} and the measurement that decided it.
+     */
+    public Household recordDailyFoodResult(DailyFoodResult result) {
+        Objects.requireNonNull(result, "result");
+        Household household = require(result.householdId());
+        return replace(household.withFoodSecurity(
+                household.foodSecurity().afterDay(result.demand(), result.allocated())));
+    }
+
+    /**
+     * Records the most recent completed daily food allocation of many households at once, rebuilding
+     * every snapshot exactly once.
+     *
+     * <p>This exists because of a measurement, not a hunch. The daily allocation pass writes a result
+     * for <i>every</i> household in the world, and a loop of {@link #recordDailyFoodResult} rebuilds the
+     * whole collection — both the ordered list and the member index — once per household, which is the
+     * copy-on-write quadratic that {@code Settlements} already pays for in resource changes and that
+     * this method removes from a second collection. Numbers in {@code docs/PERFORMANCE.md}.
+     *
+     * <p><b>Whole-event atomic.</b> Every result is validated and every new record is built before
+     * either snapshot is replaced, so a refusal — an unknown household, a negative demand, an
+     * allocation above the demand, a streak that would not fit a {@code long} — leaves <i>every</i>
+     * household exactly as it was rather than the ones earlier in the list having been updated. That
+     * matters here more than in most places, because the caller commits a settlement's food debit and
+     * these records as one daily event, and half a world having eaten yesterday is not a world the
+     * model can describe.
+     *
+     * <p>A household listed twice is refused, since two results for one household would apply the
+     * streak rule twice and invent a shortage day nobody allocated.
+     *
+     * @throws IllegalArgumentException if any result is refused. Nothing is mutated.
+     * @throws ArithmeticException if any streak would not fit a {@code long}. Nothing is mutated.
+     */
+    public void recordDailyFoodResults(List<DailyFoodResult> results) {
+        Objects.requireNonNull(results, "results");
+        if (results.isEmpty()) {
+            return;
+        }
+
+        // Build every new record first, touching no snapshot. A refusal throws out of here with byId,
+        // ordered and the member index all still pointing at the pre-batch state.
+        Set<HouseholdId> named = new HashSet<>();
+        Map<HouseholdId, Household> updated = new LinkedHashMap<>();
+        for (DailyFoodResult result : results) {
+            Objects.requireNonNull(result, "result");
+            if (!named.add(result.householdId())) {
+                throw new IllegalArgumentException("household " + result.householdId().value()
+                        + " has two daily food results in one batch");
+            }
+            Household household = require(result.householdId());
+            updated.put(household.id(), household.withFoodSecurity(
+                    household.foodSecurity().afterDay(result.demand(), result.allocated())));
+        }
+
+        // Every result succeeded, so one rebuild carries them all. The ordered list is walked and only
+        // the named ids are replaced, so untouched households keep their identity and the creation
+        // order is neither rebuilt from the index nor disturbed.
+        Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);
+        updatedById.putAll(updated);
+        List<Household> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Household existing : ordered) {
+            Household replacement = updated.get(existing.id());
+            updatedInOrder.add(replacement == null ? existing : replacement);
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        this.householdOfMember = membershipIndex(updatedInOrder);
+    }
+
+    /**
+     * One household's completed daily food allocation: what it asked for and what it received.
+     *
+     * <p>A record rather than four loose arguments because a batch is a list of these and each one has
+     * to say unambiguously which household it means. It carries the day's <i>result</i>, not a
+     * {@link FoodSecurity}: the streak belongs to the household and is derived here from what the
+     * household already recorded, so no caller can set one.
+     */
+    public record DailyFoodResult(HouseholdId householdId, long demand, long allocated) {
+
+        public DailyFoodResult {
+            Objects.requireNonNull(householdId, "householdId");
+        }
     }
 
     /**

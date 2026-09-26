@@ -4,6 +4,7 @@ import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.resource.ResourceKind;
@@ -103,12 +104,19 @@ import java.util.Objects;
  * hunger is a modelling decision about people, not a detail of an accounting system. See
  * {@code docs/adr/0024-household-consumption.md}.
  *
+ * <p><b>The allocation is also what each household remembers.</b> From the same one result, each
+ * household records its last demand, its last allocation, and how many consecutive days it has been
+ * short — see {@link com.citystates.simulation.household.FoodSecurity}. It is a memory of food-security
+ * <i>experience</i> and nothing more: no rule reads it, so a household short for a hundred days is in
+ * no worse a position than one fed yesterday, and the slice that decides what follows from a shortage
+ * is the one that will have to earn it.
+ *
  * <p>One O(membership) pass derives every settlement's household demands, each settlement's demands
- * are allocated, and the affordable debits are applied in a single
- * {@link Settlements#applyResourceChanges} commit. The world is never consulted: the member liveness
- * this needs is already on the person records, so a settlement whose every chunk is unloaded and
- * whose people are all abstract eats exactly as it should. No history fact is recorded, because
- * ordinary daily eating is a state change and not an event worth remembering.
+ * are allocated, and the two commits — the affordable debits and the households' records — are applied
+ * from that single result. The world is never consulted: the member liveness this needs is already on
+ * the person records, so a settlement whose every chunk is unloaded and whose people are all abstract
+ * eats exactly as it should. No history fact is recorded, because ordinary daily eating is a state
+ * change and not an event worth remembering.
  */
 public final class HouseholdConsumptionSubsystem implements Subsystem {
 
@@ -152,16 +160,17 @@ public final class HouseholdConsumptionSubsystem implements Subsystem {
     public void tick(SimulationContext context) {
         Objects.requireNonNull(context, "context");
         Settlements settlements = context.settlements();
+        Households households = context.households();
 
         Map<SettlementId, List<HouseholdFoodAllocation.Demand>> demandsBySettlement =
                 demandsBySettlement(context);
 
-        // Allocate before asking for anything, so a settlement short of food requests only what it
-        // holds and the pass cannot fail for want of stock. The debit is the allocation's
-        // consumable, which is the same min(totalDemand, stored) this pass debited before
-        // allocation existed — the units that left the store are unchanged, and only the question of
-        // who they went to is richer.
+        // One allocation per settlement, and the two things it decides are both read out of that one
+        // result: the units leaving the store, and the experience each household is about to record.
+        // Nothing recomputes the allocation, so the number debited and the number remembered cannot
+        // come from two different calculations.
         List<Settlements.ResourceChange> spending = new ArrayList<>();
+        List<Households.DailyFoodResult> experienced = new ArrayList<>();
         for (Settlement settlement : settlements.all()) {
             List<HouseholdFoodAllocation.Demand> demands = demandsBySettlement.get(settlement.id());
             if (demands == null || demands.isEmpty()) {
@@ -174,8 +183,25 @@ public final class HouseholdConsumptionSubsystem implements Subsystem {
                 spending.add(Settlements.ResourceChange.debit(settlement.id(), ResourceKind.FOOD,
                         allocation.consumable()));
             }
+            for (HouseholdFoodAllocation.HouseholdShare share : allocation.households()) {
+                experienced.add(new Households.DailyFoodResult(share.householdId(), share.demand(),
+                        share.allocated()));
+            }
         }
+
+        // Both commits are the same daily event, and they are ordered deliberately. The food-security
+        // records are all built — and all validated — by the loop above, before either collection is
+        // touched, so this second commit cannot refuse. That is what makes the pair whole-event
+        // atomic for every failure that can actually occur: the debit either commits with every
+        // household's record behind it, or neither happens. A refusal from the resource batch leaves
+        // the households untouched, because no household commit has run yet.
+        //
+        // The one thing this cannot promise is atomicity across a hard process death between the two
+        // commits. Two collections are one event and there is no transaction framework here; adding
+        // one is not worth it for a window that costs a single day of food-security memory on a
+        // crash, and the next day's result is re-derived from the households regardless.
         settlements.applyResourceChanges(spending);
+        households.recordDailyFoodResults(experienced);
     }
 
     /**

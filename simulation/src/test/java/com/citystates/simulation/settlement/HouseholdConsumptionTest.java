@@ -458,7 +458,12 @@ class HouseholdConsumptionTest {
     @Test
     void anAllocationLeavesThePeopleItCameFromAlone() {
         // This slice adds no consequence, so the allocation must be inert with respect to every
-        // other system: no person, no household, no building, no population, no history fact.
+        // other system: no person, no household membership, no building, no population, no fact.
+        //
+        // The household *record* is deliberately not compared whole, because recording what a
+        // household was given is now part of what the pass does — see
+        // HouseholdFoodSecurityTest. What has to stay inert is membership: no household gains,
+        // loses or reorders a member because of a day of eating.
         WorldSimulation world = world(1);
         household(world, 1, 6);
         household(world, 1, 2);
@@ -472,7 +477,8 @@ class HouseholdConsumptionTest {
 
         assertEquals(peopleBefore, world.persons().all(),
                 "nobody is created, killed, moved or re-occupied by a day of eating");
-        assertEquals(householdsBefore, world.households().all(),
+        assertEquals(householdsBefore.stream().map(Household::members).toList(),
+                world.households().all().stream().map(Household::members).toList(),
                 "and no household gains, loses or reorders a member");
         assertEquals(factsBefore, world.history().size(),
                 "an allocation, however uneven, is not an event worth remembering");

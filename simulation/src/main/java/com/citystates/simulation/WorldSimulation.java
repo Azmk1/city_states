@@ -10,6 +10,7 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
@@ -258,6 +259,22 @@ public final class WorldSimulation {
     public HouseholdFoodAllocation foodAllocationOf(SettlementId settlementId) {
         return HouseholdConsumptionSubsystem.allocationOf(context,
                 Objects.requireNonNull(settlementId, "settlementId"));
+    }
+
+    /**
+     * What one household's most recent daily food allocation was, and how long it has been short.
+     *
+     * <p>A question, not an operation: it reads the household's own record and changes nothing.
+     * Answers {@link FoodSecurity#UNOBSERVED} for a household that has never completed a daily
+     * allocation, which is what a household loaded from a file written before this state existed
+     * gets — an absence of observation, not a zero, because "we do not know" and "we know and it was
+     * nothing" are different facts.
+     */
+    public FoodSecurity foodSecurityOf(HouseholdId householdId) {
+        Objects.requireNonNull(householdId, "householdId");
+        return context.households().find(householdId)
+                .map(Household::foodSecurity)
+                .orElse(FoodSecurity.UNOBSERVED);
     }
 
     /**

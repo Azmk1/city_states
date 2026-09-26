@@ -1035,6 +1035,76 @@ That is a structural claim about the algorithm, and the harness asserts the *cor
 (every household fulfilled, nothing short) rather than asserting a timing threshold, which is what
 [TESTING.md](TESTING.md) says a committed harness should and should not do.
 
+## Measured: the daily food-security write, and the household batch the second caller earned
+
+Recorded 2026-09-26, `MeasureFoodSecurityCostTest`, from the same harness shape as the consumption
+and allocation measurements above. Two living members per household and two households per
+settlement, so each settlement demands four against a store of three: short, which takes the streak
+rule's incrementing branch rather than its resetting one. Household and person records are shuffled
+before they are restored, so no id follows iteration order.
+
+Two settlements per thousand is the realistic small-household shape the brief asked for. Each row is
+the best of five rounds after warm-up.
+
+| settlements | households | derive demand | build results | streak arithmetic | batched commit | allocation | naive commit | naive allocation | speedup | total pass |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 2.488 ms | 3.775 ms | 0.843 ms | 20.655 ms | 2.51 MiB | 749.708 ms | 1,063.45 MiB | 36x | 27.761 ms |
+| 10,000 | 20,000 | 6.188 ms | 4.882 ms | 0.925 ms | 60.582 ms | 21.42 MiB | 95,232.483 ms | 102,003.01 MiB | 1571x | 72.577 ms |
+| 100,000 | 200,000 | 90.452 ms | 60.075 ms | 1.443 ms | 666.471 ms | 213.51 MiB | not measured | not measured | not measured | 818.441 ms |
+
+The `results` count equals the household count at every scale, which the harness asserts: a result is
+written for every household, fed or not, and a second test drives the fixture and checks that the
+streaks really did advance so the timing above is a timing of real work rather than of a no-op.
+
+### The batch is earned a second time, and harder
+
+The naive shape is the same copy-on-write quadratic `Settlements` already pays for in resource
+changes, now in a second collection: a loop of single-record household updates rebuilds the whole
+`Households` snapshot — the ordered list *and* the membership index — once per household, for
+**every** household in the world on **every** day.
+
+At 10,000 households that is **95.2 seconds and 99 GiB** of allocation against the batch's
+**60.6 ms and 21.4 MiB**: a factor of **1571**, and two orders of magnitude of memory rather than
+one. This is the second real caller of that shape, so `Households.recordDailyFoodResults` is
+justified on its own measurements rather than by analogy with the settlement batch.
+
+The 100,000 naive figure is extrapolated and labelled as such rather than measured. It is quadratic,
+so it is on the order of hours and a terabyte there, which does not fit in a test run's heap or its
+patience — the same treatment the harvest and consumption harnesses give the same shape at the same
+size. The batched figure at 100,000 **is** measured, and it is the one that matters.
+
+### Where the cost is, at the largest scale
+
+At 200,000 households the whole pass is 818 ms, and it splits as:
+
+- **666 ms in the commit**, 81%. That is one rebuild of both snapshots, not 200,000.
+- **150 ms deriving demand and building results**, 18%. Linear in membership, as measured in
+  [ADR-0024](adr/0024-household-consumption.md).
+- **1.4 ms of streak arithmetic**, 0.2%. The update rule itself is arithmetic on three fields and is
+  never the thing to optimize.
+
+The commit is also the only part that scales with *both* settlement and household count, so it is the
+part to look at first if this ever becomes a problem. It is not one now: a full world day at
+200,000 households costs less than a second, and the model's other daily passes are the same order.
+
+### The streak rule is not a hot path and the measurement says so
+
+`updateArithmetic` — `afterDay` on every result, with no collection involved at all — is **1.4 ms at
+200,000 households**, or about 7 ns per household. It is the same figure at 1,000 and at 100,000
+because it is arithmetic on a record with three fields. Worth recording so that nobody later
+proposes a smarter streak: there is nothing there to be smarter about.
+
+### The harness's own peak
+
+`restoredWorld` builds 200,000 households and 400,000 people at the largest scale, and this is the
+fourth harness in the module to build a fixture that size. They share one test JVM, so their peaks
+add up rather than overlapping, and with the default heap the worker ran out mid-suite — reporting a
+dead test executor rather than a test that failed, which is a much harder thing to diagnose. The
+test task now sets `maxHeapSize = '4g'`, and the harness additionally scopes its read-only world so
+only one fixture of a size is reachable at a time. Confirmed by measurement rather than assumed: the
+suite passes clean at the previous checkpoint, fails with this harness and the default heap, and
+passes with the heap raised. A larger heap cannot make a wrong assertion pass.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

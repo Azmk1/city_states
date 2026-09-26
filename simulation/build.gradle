@@ -19,6 +19,17 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+
+    // The measurement harnesses deliberately build a hundred thousand settlements — two hundred
+    // thousand households and four hundred thousand people — and every harness in this source set
+    // shares one JVM, so their peak heaps add up rather than overlapping. Without this the worker
+    // runs out of heap part-way through the suite, and the failure it reports is a dead test
+    // executor rather than a test that failed, which is a much harder thing to diagnose.
+    //
+    // Sized for the largest fixture plus its neighbours, not for ordinary tests: nothing that
+    // asserts behaviour allocates anything like this, and raising the heap cannot make a wrong
+    // assertion pass.
+    maxHeapSize = '4g'
 }
 
 // ---------------------------------------------------------------------------

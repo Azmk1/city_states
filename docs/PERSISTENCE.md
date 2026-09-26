@@ -102,6 +102,9 @@ payload is `SimulationData`:
 | `households[].settlement` | long | Existing settlement id the household belongs to. |
 | `households[].members` | list of long | The people in the household, in the order they joined. May be empty. |
 | `households[].home` | long | Building the household lives in. **Absent** when it has no home. |
+| `households[].food_demand` | long | What the household was asked for on its most recent completed daily allocation. **Absent** when it has never had one; added in schema 19, where absence means no daily allocation has happened, not a demand of zero. |
+| `households[].food_allocated` | long | What it received that day. **Always paired** with `food_demand`: one without the other is a corrupt document and is refused, because half an observation is not a smaller truth. |
+| `households[].food_shortage_days` | long | Consecutive days allocated less than demanded. **Always written**, defaulting to zero, because zero *is* the truthful streak for a household that has never been short. A nonzero value alongside a fully supplied most recent day is refused. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
@@ -212,6 +215,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 16 | + each person's occupation kind and optional workplace `BuildingId` | the occupation build |
 | 17 | + `at_work` as a third person location, with no companion reference | the work-routine build |
 | 18 | + `resources` on each settlement, as a list of `{kind, quantity}` | the resource-ledger build |
+| 19 | + `food_demand`, `food_allocated` and `food_shortage_days` on each household | the food-security build |
 
 ## When it is written
 
@@ -228,18 +232,30 @@ and the tick loop does no I/O, and the game decides when it is worth touching th
 full world save every minute would be exactly the cost this project is designed to avoid, and the
 most a hard crash can lose is a few minutes of simulation.
 
-**The autonomous subsystems add no persisted state of their own.** Every one of them is a function of
-what is already on disk plus the tick: population and subsistence capacity are settlement fields, the
-work routine's phase is derived from `tick % TICKS_PER_DAY`, construction is per-building counters,
-food production derives its labor from the people already stored and writes only the `resources`
-list that schema 18 added, and household consumption derives its demand from the stored households
-and member liveness and writes only to that same list. None keeps a timer, a last-run tick, a
-per-worker accumulator, a demand total or a shortfall counter, which is why a restart at any point
-produces exactly the same future behaviour as a world that was never restarted — and why a restart
-mid-day neither replays a consumed day nor needs any marker to avoid it, since there is no
-accumulated state to replay. See [ADR-0023](adr/0023-food-production.md) and
-[ADR-0024](adr/0024-household-consumption.md). Adding any of those would be a schema change, and each
-one would need the version bump, a migration and tests this runbook describes.
+**The autonomous subsystems add almost no persisted state of their own.** Every one of them is a
+function of what is already on disk plus the tick: population and subsistence capacity are
+settlement fields, the work routine's phase is derived from `tick % TICKS_PER_DAY`, construction is
+per-building counters, and food production and household consumption both derive their arithmetic
+from the stored households, the stored people and the `resources` list that schema 18 added. None
+keeps a timer, a last-run tick, a per-worker accumulator, a demand total or a shortfall counter.
+
+The one exception, and the only autonomous subsystem state on disk, is the food-security record
+schema 19 added to `households[]`: the demand and allocation of a household's most recent completed
+daily allocation, and its consecutive shortage days. That is not a timer or an accumulator — it is
+the pass's *result*, held by the household it belongs to rather than recomputed on demand, and it
+exists because a shortage's duration cannot be derived from a current ledger. Nothing is written for
+a household that has not completed a day, so a legacy file loads as genuinely unobserved rather than
+as fed: the migration steps 18 → 19 and manufactures nothing, and a stale-store inference of
+"yesterday's demand" is refused by the constructor rather than guessed at.
+
+Everything else about the previous statement still holds, and is the reason a restart at any point
+produces exactly the same future behaviour as a world that was never restarted: a restart mid-day
+neither replays a consumed day nor needs any marker to avoid it, because there is no accumulated
+state to replay. See [ADR-0023](adr/0023-food-production.md),
+[ADR-0024](adr/0024-household-consumption.md) and
+[ADR-0026](adr/0026-household-food-security.md). Adding a timer, an accumulator or a projected
+balance would be a schema change, and each one would need the version bump, a migration and tests
+this runbook describes.
 
 ## What happens on load
 
@@ -469,7 +485,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 528843 (data schema v18, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 4 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 528843 (data schema v19, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 4 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real

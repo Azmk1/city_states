@@ -31,6 +31,8 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.FoodSecurity;
+import com.citystates.simulation.household.FoodSecurity.DailyAllocation;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
@@ -1788,6 +1790,165 @@ class SimulationDataCodecTest {
     }
 
     /** The household list in a freshly encoded document, so a test can corrupt one field. */
+    // ------------------------------------------------------------------------------------------
+    // Household food security
+    //
+    // The rules below are the ones a hand-edited save file would break, and the reason a corrupt
+    // food-security record is refused rather than repaired: a file claiming a household was short
+    // for four days when it was fully supplied yesterday is a hunger history nobody recorded, and
+    // loading it would put an invented number in front of a subsystem that will one day act on it.
+    // ------------------------------------------------------------------------------------------
+
+    @Test
+    void roundTripsAFoodSecurityRecordExactly() {
+        SimulationData data = dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L));
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        FoodSecurity security = decoded.households().get(0).foodSecurity();
+        assertTrue(security.observed());
+        assertEquals(6L, security.lastDay().orElseThrow().demand());
+        assertEquals(4L, security.lastDay().orElseThrow().allocated());
+        assertEquals(2L, security.shortfall());
+        assertEquals(3L, security.consecutiveShortageDays());
+    }
+
+    @Test
+    void roundTripsAFoodSecurityRecordOfAWhollySuppliedDay() {
+        // The streak of zero is the case a naive encoding would drop, and dropping it would make a
+        // fed household load as one that had never been observed.
+        SimulationData data = dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(4L, 4L)), 0L));
+
+        SimulationData decoded = decode(encode(data));
+
+        FoodSecurity security = decoded.households().get(0).foodSecurity();
+        assertEquals(FoodSecurity.Fulfillment.FULL, security.fulfillment().orElseThrow());
+        assertEquals(0L, security.consecutiveShortageDays());
+    }
+
+    @Test
+    void writesNoFoodFieldsForAHouseholdThatHasNeverHadADailyAllocation() {
+        CompoundTag document = encode(dataWithHouseholds());
+
+        // Genuinely absent data. A household that has never been allocated food has no demand, no
+        // allocation and no history, and writing zeros for any of them would say it wanted nothing
+        // and was given nothing, which is a real observation and not the same fact.
+        assertFalse(household(document, 0).contains(PersistedFields.HOUSEHOLD_FOOD_DEMAND));
+        assertFalse(household(document, 0).contains(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED));
+        assertFalse(household(document, 1).contains(PersistedFields.HOUSEHOLD_FOOD_DEMAND));
+        assertFalse(household(document, 1).contains(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED));
+    }
+
+    @Test
+    void aHouseholdWithNoObservationRoundTripsAsHavingNoObservation() {
+        SimulationData data = dataWithHouseholds();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertFalse(decoded.households().get(0).foodSecurity().observed());
+        assertEquals(0L, decoded.households().get(0).foodSecurity().consecutiveShortageDays());
+    }
+
+    @Test
+    void decodesASchemaEighteenHouseholdAsUnobservedRatherThanAsAFedDay() {
+        // The legacy policy stated as a test: a file with no food fields is a household with no
+        // history, not one that was fully supplied yesterday. Inferring a zero-demand day would be
+        // indistinguishable from a real one and would reset a streak that never happened.
+        CompoundTag document = encode(dataWithHouseholds());
+        household(document, 0).remove(PersistedFields.HOUSEHOLD_FOOD_DEMAND);
+        household(document, 0).remove(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED);
+        household(document, 0).remove(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS);
+
+        SimulationData decoded = decode(document);
+
+        assertFalse(decoded.households().get(0).foodSecurity().observed());
+        assertEquals(Optional.empty(), decoded.households().get(0).foodSecurity().fulfillment());
+    }
+
+    @Test
+    void rejectsAHouseholdStoringHalfOfADailyAllocation() {
+        // Demand and allocation are a pair. One without the other is a corrupt document rather than
+        // a smaller truth, so it is refused instead of being resolved one way or the other.
+        CompoundTag half = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        household(half, 0).remove(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED);
+
+        assertUndecodable(half, "food_demand without food_allocated");
+    }
+
+    @Test
+    void rejectsAnAllocationAboveTheStoredDemand() {
+        CompoundTag greedy = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        household(greedy, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED, 9L);
+
+        assertUndecodable(greedy, "a household allocated 9 against a demand of 6");
+    }
+
+    @Test
+    void rejectsANegativeStoredDemand() {
+        CompoundTag negative = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        household(negative, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_DEMAND, -1L);
+
+        assertUndecodable(negative, "a household with a demand of -1");
+    }
+
+    @Test
+    void rejectsANegativeShortageStreak() {
+        CompoundTag negative = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        household(negative, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS, -1L);
+
+        assertUndecodable(negative, "a household with a shortage streak of -1");
+    }
+
+    @Test
+    void rejectsAStreakEndingOnAFullySuppliedDay() {
+        // The contradiction worth naming: a streak counts *consecutive* shortage days, so a streak
+        // of three cannot end on a day the household was given everything it asked for.
+        CompoundTag contradictory = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        household(contradictory, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED, 6L);
+
+        assertUndecodable(contradictory, "a streak of 3 ending on a fully supplied day");
+    }
+
+    @Test
+    void rejectsAStreakWithNoDayToEndItOn() {
+        CompoundTag orphaned = encode(dataWithHouseholds());
+        household(orphaned, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS, 5L);
+
+        assertUndecodable(orphaned, "a streak of 5 with no daily observation");
+    }
+
+    @Test
+    void writesTheFoodSecurityFieldNamesTheCoreDeclares() {
+        CompoundTag document = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+        CompoundTag observed = household(document, 0);
+
+        assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_DEMAND));
+        assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED));
+        assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS),
+                "the streak is written even when it is zero, because zero is a true answer");
+    }
+
+    /** The fixture for the food-security tests: one household carrying {@code security}. */
+    private static SimulationData dataWithHouseholdFoodSecurity(FoodSecurity security) {
+        SimulationData base = dataWithHouseholds();
+        Household observed = base.households().get(0);
+        Household housed = new Household(observed.id(), observed.settlementId(),
+                observed.members(), observed.home(), security);
+        return new SimulationData(base.dataVersion(), base.tick(), base.seed(),
+                base.settlements(), base.people(), base.buildings(), List.of(housed),
+                base.history());
+    }
+
     private static CompoundTag household(CompoundTag document, int index) {
         return (CompoundTag) document.getList(PersistedFields.HOUSEHOLDS).orElseThrow().get(index);
     }

@@ -13,9 +13,11 @@ import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.household.FoodSecurity;
+import com.citystates.simulation.household.FoodSecurity.DailyAllocation;
 import com.citystates.simulation.household.Household;
-import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -1524,9 +1526,41 @@ public final class SimulationCommands {
                                     .orElse("missing")
                             + ")")
                     .orElse("none"));
+            lines.addAll(foodSecurityLines(household.foodSecurity()));
             lines.addAll(householdFoodLines(simulation, household.settlementId(), id));
             return List.copyOf(lines);
         }).orElse(null);
+    }
+
+    /**
+     * What this household was actually given, as its own last completed daily allocation.
+     *
+     * <p>This is history rather than a prediction, and it is worth keeping visibly distinct from
+     * the block below it: one is what happened, the other is what would happen if the day ended now.
+     * An operator asking "how has this household been doing" wants the first and must not be given
+     * the second.
+     *
+     * <p>The streak is reported in the only terms it has: consecutive days on which this household
+     * was allocated less than it asked for. It is not days without food, not days of malnutrition
+     * and not days of damage, because nothing in the model counts those. The line says so, in the
+     * same breath as the number, so a hundred-day streak is not read as a hundred days of suffering
+     * that the model has silently chosen not to simulate.
+     */
+    private static List<String> foodSecurityLines(FoodSecurity security) {
+        if (!security.observed()) {
+            return List.of("  food security: no daily observation yet"
+                    + " (a household has no food history until its first day boundary)");
+        }
+        DailyAllocation day = security.lastDay().orElseThrow();
+        List<String> lines = new ArrayList<>();
+        lines.add("  food security: " + day.fulfillment().description()
+                + " - " + day.allocated() + " / " + day.demand()
+                + (day.shortfall() > 0L ? ", short " + day.shortfall() : "")
+                + ", shortage streak " + security.consecutiveShortageDays() + " day(s)");
+        lines.add("    the streak counts consecutive days allocated less than demanded. It is not"
+                + " days without food and it currently means nothing at all: no hunger, no health,"
+                + " no mortality, no effect on population.");
+        return lines;
     }
 
     /**
@@ -1583,6 +1617,63 @@ public final class SimulationCommands {
                     + percent(share.fulfillmentRatio()) + ")"
                     + (share.fullyFulfilled() ? "" : ", short " + share.shortfall()));
         }
+        lines.addAll(recordedShortageLines(simulation, id));
+        return lines;
+    }
+
+    /**
+     * What this settlement's households were actually given on their last completed day, for
+     * {@code /citystates resource info}.
+     *
+     * <p>Separate from the block above, and after it, because the two answer different questions.
+     * The allocation above is what <i>would</i> happen if the day ended now; this is what
+     * <i>has</i> happened, one record per household. Only households with a shortage streak are
+     * listed, because "how many households here have been short, and for how long" is the question
+     * an operator asks next and the answer is otherwise buried in a per-household dump.
+     *
+     * <p>Households with no daily observation yet are counted and not listed: they have no history,
+     * which is a real and common state, and saying "0 short" over a settlement where nothing has
+     * happened yet would read as an all-clear.
+     */
+    private static List<String> recordedShortageLines(WorldSimulation simulation, SettlementId id) {
+        long observed = 0L;
+        long shortHouseholds = 0L;
+        long longestStreak = 0L;
+        List<String> worst = new ArrayList<>();
+        for (Household household : simulation.households().all()) {
+            if (!household.settlementId().equals(id)) {
+                continue;
+            }
+            FoodSecurity security = household.foodSecurity();
+            if (!security.observed()) {
+                continue;
+            }
+            observed++;
+            long streak = security.consecutiveShortageDays();
+            if (streak > 0L) {
+                shortHouseholds++;
+                if (streak > longestStreak) {
+                    longestStreak = streak;
+                }
+                worst.add("    household " + household.id().value() + ": streak " + streak
+                        + " day(s), last day "
+                        + security.lastDay().orElseThrow().fulfillment().description()
+                        + " - " + security.lastDay().orElseThrow().allocated() + " / "
+                        + security.lastDay().orElseThrow().demand());
+            }
+        }
+        if (observed == 0L) {
+            return List.of("  recorded food security: no household here has completed a daily"
+                    + " allocation yet");
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("  last completed day, recorded: " + observed + " household(s) observed, "
+                + shortHouseholds + " currently short"
+                + (shortHouseholds == 0L ? "" : ", longest streak " + longestStreak + " day(s)"));
+        lines.addAll(worst);
+        lines.add("    a streak counts consecutive days allocated less than demanded. It is not"
+                + " days without food and it currently means nothing at all: no hunger, no health,"
+                + " no mortality, no effect on population.");
         return lines;
     }
 

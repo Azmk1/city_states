@@ -1273,6 +1273,113 @@ class SimulationCommandsTest {
      * without — and the fact that going without currently means nothing.
      */
     @Test
+    void aHouseholdWithNoHistorySaysSoRatherThanLookingWellFed() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+
+        assertTrue(info.contains("food security: no daily observation yet"), info);
+        assertFalse(info.contains("food security: full"),
+                "a household that has never been allocated food must not read as one that was fed"
+                        + " yesterday:\\n" + info);
+    }
+
+    @Test
+    void aHouseholdViewNamesWhatItWasActuallyGivenAndForHowLongItHasBeenShort() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        for (int index = 0; index < 6; index++) {
+            simulation.addHouseholdMember(household.id(),
+                    simulation.createPerson("M" + index, id).id());
+        }
+        simulation.creditResource(id, ResourceKind.FOOD, 4L);
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 6L, 4L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 6L, 4L)));
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+
+        assertTrue(info.contains("food security: partial - 4 / 6, short 2, shortage streak 2 day(s)"),
+                info);
+        assertTrue(info.contains("consecutive days allocated less than demanded"), info);
+        assertTrue(info.contains("it currently means nothing at all"), info);
+    }
+
+    @Test
+    void aHouseholdViewReportsAResetStreakAsZeroRatherThanOmittingIt() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 1L, 0L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 1L, 1L)));
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+
+        assertTrue(info.contains("food security: full - 1 / 1, shortage streak 0 day(s)"),
+                "a household fed yesterday is not short, and saying 'streak 0' is how an operator"
+                        + " tells that from a household with no history at all:\\n" + info);
+    }
+
+    @Test
+    void aSettlementViewListsOnlyTheHouseholdsCarryingAStreak() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var hungry = simulation.createHousehold(id);
+        var fed = simulation.createHousehold(id);
+        for (int index = 0; index < 2; index++) {
+            simulation.addHouseholdMember(hungry.id(),
+                    simulation.createPerson("S" + index, id).id());
+            simulation.addHouseholdMember(fed.id(), simulation.createPerson("F" + index, id).id());
+        }
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(hungry.id(), 2L, 0L),
+                new Households.DailyFoodResult(fed.id(), 2L, 2L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(hungry.id(), 2L, 1L),
+                new Households.DailyFoodResult(fed.id(), 2L, 2L)));
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("2 household(s) observed, 1 currently short, longest streak 2"),
+                summary);
+        assertTrue(summary.contains("household " + hungry.id().value() + ": streak 2 day(s),"
+                + " last day partial - 1 / 2"), summary);
+        assertFalse(summary.contains("household " + fed.id().value() + ": streak"),
+                "a household with no streak is counted in the total and left out of the list, so"
+                        + " 'how bad is it here' is answerable without reading every household:\\n"
+                        + summary);
+    }
+
+    @Test
+    void aSettlementThatHasRunNoDaySaysItHasNoObservations() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("no household here has completed a daily allocation yet"), summary);
+        assertFalse(summary.contains("0 currently short"),
+                "'nothing has happened' must not print as an all-clear:\\n" + summary);
+    }
+
+    /**
+     * A household's own view of the day: what it will ask for, what it will get, and what it will go
+     * without — and the fact that going without currently means nothing.
+     */
+    @Test
     void theHouseholdViewNamesItsShareAndSaysItDoesNothingYet() {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);

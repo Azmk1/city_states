@@ -35,13 +35,22 @@ import java.util.Set;
  * are questions about the world rather than about this record, and are decided by
  * {@link Households} and {@link com.citystates.simulation.WorldSimulation}.
  *
+ * <p><b>Food security is a memory, not a health state.</b> The trailing {@link FoodSecurity} component
+ * records what this household's most recent daily food allocation was and how many consecutive days
+ * it has been short. It is the only thing about a household that a shortage can change, and it changes
+ * nothing else: a household at {@code NONE} for a hundred days is in the same position as one fed
+ * yesterday, because no rule reads it. Membership changes do not rewrite it either — a death reduces
+ * <i>future</i> demand, and the day that person actually ate or did not is history that stands.
+ *
  * @param id stable logical identity
  * @param settlementId the settlement this household belongs to
  * @param members the people in it, in the order they joined; never empty of meaning, may be empty
  * @param home the building this household lives in, if it has one
+ * @param foodSecurity what its most recent daily food allocation was; {@link FoodSecurity#UNOBSERVED}
+ *     for a household that has never completed one
  */
 public record Household(HouseholdId id, SettlementId settlementId, List<PersonId> members,
-        Optional<BuildingId> home) {
+        Optional<BuildingId> home, FoodSecurity foodSecurity) {
 
     public Household {
         Objects.requireNonNull(id, "id");
@@ -57,11 +66,25 @@ public record Household(HouseholdId id, SettlementId settlementId, List<PersonId
             }
         }
         members = List.copyOf(members);
+        Objects.requireNonNull(foodSecurity, "foodSecurity");
+    }
+
+    /**
+     * Compatibility constructor for a household with no food-security record.
+     *
+     * <p>This is also the legacy path. A household saved before food security existed has no truthful
+     * observation of any day, so it loads as {@link FoodSecurity#UNOBSERVED} rather than as a zero:
+     * zero would say "we know, and it was nothing", which is a different claim, and the first daily
+     * pass is what earns the household an observation.
+     */
+    public Household(HouseholdId id, SettlementId settlementId, List<PersonId> members,
+            Optional<BuildingId> home) {
+        this(id, settlementId, members, home, FoodSecurity.UNOBSERVED);
     }
 
     /** A household with no people and no home yet: the state creating one leaves it in. */
     static Household empty(HouseholdId id, SettlementId settlementId) {
-        return new Household(id, settlementId, List.of(), Optional.empty());
+        return new Household(id, settlementId, List.of(), Optional.empty(), FoodSecurity.UNOBSERVED);
     }
 
     public int memberCount() {
@@ -89,17 +112,31 @@ public record Household(HouseholdId id, SettlementId settlementId, List<PersonId
         List<PersonId> extended = new java.util.ArrayList<>(members.size() + 1);
         extended.addAll(members);
         extended.add(member);
-        return new Household(id, settlementId, extended, home);
+        return new Household(id, settlementId, extended, home, foodSecurity);
     }
 
     /** The same household living somewhere else. Assigning twice replaces; the old home is gone. */
     Household withHome(BuildingId building) {
         Objects.requireNonNull(building, "building");
-        return new Household(id, settlementId, members, Optional.of(building));
+        return new Household(id, settlementId, members, Optional.of(building), foodSecurity);
     }
 
     /** The same household with no home. Clearing one that has none changes nothing. */
     Household withoutHome() {
-        return home.isEmpty() ? this : new Household(id, settlementId, members, Optional.empty());
+        return home.isEmpty() ? this
+                : new Household(id, settlementId, members, Optional.empty(), foodSecurity);
+    }
+
+    /**
+     * The same household with a different food-security record.
+     *
+     * <p>Package-private, beside {@link #withMember} and {@link #withHome}: a household's food
+     * security is changed by the daily allocation pass and by nothing else, so the arithmetic and the
+     * only writer both live behind the collection rather than being callable from anywhere.
+     */
+    Household withFoodSecurity(FoodSecurity security) {
+        Objects.requireNonNull(security, "security");
+        return security.equals(foodSecurity) ? this
+                : new Household(id, settlementId, members, home, security);
     }
 }

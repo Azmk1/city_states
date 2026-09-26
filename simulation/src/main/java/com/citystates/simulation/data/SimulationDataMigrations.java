@@ -113,7 +113,15 @@ public final class SimulationDataMigrations {
             // its age: every one of those would be inventing a count nobody took. The document
             // decoder has already given the settlement the empty ledger, so there is nothing left
             // for this step to do but record that the file is now written in the current schema.
-            Map.entry(17, data -> stampAs(18, data)));
+            Map.entry(17, data -> stampAs(18, data)),
+            // A schema 18 household kept no record of any food allocation, so a schema 19 one keeps
+            // none. This is a refusal to invent rather than a default: yesterday's demand and
+            // yesterday's allocation are not derivable from the current ledger, from the settlement's
+            // food, or from anything else a file can say, and a household that has never been short
+            // has a streak of zero which is true rather than convenient. The decoder has already given
+            // every household an absent observation, so there is nothing left for this step to do but
+            // record that the file is now written in the current schema.
+            Map.entry(18, data -> stampAs(19, data)));
 
     private SimulationDataMigrations() {
     }
