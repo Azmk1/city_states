@@ -317,15 +317,24 @@ earn its own decision record. See
 ## Build, test, run
 
 ```bash
-./gradlew build              # both modules, all tests, the boundary check
+./gradlew build              # both modules, correctness tests, the boundary check
 ./gradlew :simulation:test   # the fast lane: the whole simulation core, no Minecraft involved
 ./gradlew :neoforge:test     # the persistence boundary: real codec, real NBT, no game launched
+./gradlew performanceTest    # the committed measurement harnesses; slow, needs 4 GB
 ./gradlew :neoforge:runClient
 ./gradlew :neoforge:runServer
 ```
 
 `build` produces `neoforge/build/libs/citystates-<version>.jar`, which contains the core's classes
 folded in, because a NeoForge mod is loaded from a single jar.
+
+`build` deliberately does **not** run the measurement harnesses. Those live in their own source
+set (`simulation/src/performanceTest/java`) and build 100,000-settlement and million-person
+fixtures, so they need a 4 GB worker heap and about four minutes — the correctness suite runs at
+Gradle's default heap in about forty-five seconds. The split is structural rather than a filter, so
+a large fixture cannot creep back onto an ordinary build. See
+[docs/TESTING.md](docs/TESTING.md#correctness-and-measurement-are-different-tasks) and
+[docs/PERFORMANCE.md](docs/PERFORMANCE.md#running-the-harnesses).
 
 ## Server commands
 

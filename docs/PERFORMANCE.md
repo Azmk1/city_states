@@ -51,14 +51,39 @@ bulk `Settlements.restore` (the shape a real server load takes), best of three o
 throwaway `main` was compiled against the built core and run from a scratch directory. The V1
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
 with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
-identity, the birth transaction, the logical death, the semantic location, the occupation and the work
-routine — are
+identity, the birth transaction, the logical death, the semantic location, the occupation, the work
+routine, the resource ledger, food production, household consumption, household allocation and
+food security — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
 `MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
 `MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`,
-`MeasureFoodProductionCostTest`) that
+`MeasureFoodProductionCostTest`, `MeasureHouseholdConsumptionCostTest`,
+`MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
+
+## Running the harnesses
+
+They are in their own source set, `simulation/src/performanceTest/java`, and have their own task:
+
+```bash
+./gradlew performanceTest                          # all twelve harnesses, ~4 min
+./gradlew performanceTest --tests "*KinshipCost"  # one of them
+./gradlew performanceTest --info                   # and read the printed figures
+```
+
+**`./gradlew build` does not run them.** That is the point of the split: these build
+100,000-settlement and million-person fixtures, they need a 4 GB worker heap
+(`maxHeapSize` on the task — with it removed they die with `OutOfMemoryError: Java heap space` at
+Gradle's default 512 MB), and an ordinary build should not have to carry either. The correctness
+suite in `src/test/java` runs on `build` at the default heap, and the Minecraft-reference boundary
+check still runs on `check`.
+
+A harness failure fails `performanceTest` and nothing else, which is deliberate: a timing figure
+that moved is a reason to re-measure, not a reason to block someone else's commit. Several harnesses
+assert real correctness properties as well as printing numbers, and those assertions *are* enforced —
+the same run fails just as hard for a wrong answer as for a slow one. See
+[TESTING.md](TESTING.md#correctness-and-measurement-are-different-tasks) for the full comparison.
 
 ## Measured: the daily population pass
 
@@ -1198,6 +1223,11 @@ Two of these deserve a note because they are easy to mistake for settled:
   server-thread bottleneck.
 
 ## How to add a measurement
+
+A new harness goes in `simulation/src/performanceTest/java`, named `Measure<Thing>CostTest`, and is
+picked up by `performanceTest` automatically — the source set is the registration, so there is no
+list to forget to update. It is not part of `build`; that is what keeps a large fixture off an
+ordinary contributor's critical path.
 
 When a new measurement is taken:
 

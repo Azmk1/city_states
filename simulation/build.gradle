@@ -17,19 +17,76 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+// ---------------------------------------------------------------------------
+// Two kinds of test, and the distinction is structural
+//
+// `test` holds the correctness suite: everything that asserts what the model
+// does. It runs on `build`, it has to stay fast, and its heap is whatever the
+// default is, because nothing that asserts behaviour needs a large heap.
+//
+// `performanceTest` holds the committed measurement harnesses — the
+// `Measure*CostTest` classes that build 100,000-settlement and million-person
+// fixtures to keep the figures in docs/PERFORMANCE.md honest. Those are not a
+// test of correctness; they are a test of a *measurement*, and they were
+// measured, not assumed, to need a heap several times the default.
+//
+// They lived in `src/test` until the fourth of them exhausted the ordinary test
+// executor, and the symptom was an `OutOfMemoryError` reported as a dead executor
+// rather than a named failing test. The first fix was to raise the heap on
+// `test`. That was the wrong fix: it made every ordinary build carry a 4 GB
+// reservation to run assertions that never allocated a gigabyte, and it left the
+// harnesses' own appetite as an unstated property of a task whose name says
+// "correctness".
+//
+// A separate source set is the one coherent mechanism: the split is in the source
+// tree rather than in a filter, an annotation or a per-class `exclude`, so it
+// cannot rot one class at a time, and the two tasks carry independent heaps
+// because the two kinds of test genuinely have different requirements.
+// ---------------------------------------------------------------------------
+sourceSets {
+    performanceTest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    performanceTestImplementation.extendsFrom testImplementation
+    performanceTestRuntimeOnly.extendsFrom testRuntimeOnly
+}
+
+tasks.register('performanceTest', Test) {
+    description = 'Runs the committed measurement harnesses. They build 100,000-settlement fixtures ' +
+        'and need a large heap, and they are deliberately not part of the correctness build.'
+    group = 'verification'
+
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.performanceTest.output.classesDirs
+    classpath = sourceSets.performanceTest.runtimeClasspath
+
+    // Required by the largest committed fixture (200,000 households, 400,000 people) plus its
+    // neighbours sharing the same JVM. Asserted rather than assumed: with this line removed the
+    // twelve harnesses die with `OutOfMemoryError: Java heap space` at Gradle's default 512m, and a
+    // larger heap cannot make a wrong assertion pass — each harness asserts correctness properties
+    // of what it measures, and a failure fails this task. Nothing else in the build asks for a heap,
+    // so this is the one place the requirement is visible.
+    //
+    // Results land in `build/test-results/performanceTest/`, which Gradle derives from the task
+    // name, so measurement output cannot be mistaken for correctness results or the other way round.
+    maxHeapSize = '4g'
+}
+
+// `check` is left alone on purpose. The java plugin wires `check` to `test` only, so the harnesses
+// stay off the critical path of an ordinary build while remaining committed and reachable. Wiring
+// them in here would put a multi-minute, multi-gigabyte measurement run back on the path of a build
+// whose job is to say whether the model is correct.
 tasks.named('test') {
     useJUnitPlatform()
 
-    // The measurement harnesses deliberately build a hundred thousand settlements — two hundred
-    // thousand households and four hundred thousand people — and every harness in this source set
-    // shares one JVM, so their peak heaps add up rather than overlapping. Without this the worker
-    // runs out of heap part-way through the suite, and the failure it reports is a dead test
-    // executor rather than a test that failed, which is a much harder thing to diagnose.
-    //
-    // Sized for the largest fixture plus its neighbours, not for ordinary tests: nothing that
-    // asserts behaviour allocates anything like this, and raising the heap cannot make a wrong
-    // assertion pass.
-    maxHeapSize = '4g'
+    // Deliberately no maxHeapSize. This suite asserts behaviour, and nothing it asserts needs more
+    // than the default; the large fixtures moved out with the harnesses that build them. If this
+    // suite ever does need a larger heap, that is a fact about a correctness test worth knowing
+    // rather than something to accommodate quietly.
 }
 
 // ---------------------------------------------------------------------------

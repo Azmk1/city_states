@@ -1,6 +1,6 @@
 # Testing
 
-Four layers, deliberately separated by cost. The cheap ones run on every change; the expensive ones
+Five layers, deliberately separated by cost. The cheap ones run on every change; the expensive ones
 exist to catch the class of mistake the cheap ones cannot see.
 
 This document is about **invariants, not implementation details**. A test that pins how a class is
@@ -11,17 +11,56 @@ property it defends, and the properties are what the suite is for. The model the
 
 | Layer | Where | Cost | Catches |
 | --- | --- | --- | --- |
-| Core unit tests | `:simulation:test` | milliseconds, no game | world model, validation, identity, chronology, migrations, projection, determinism |
+| Core unit tests | `:simulation:test` | ~45 s, no game | world model, validation, identity, chronology, migrations, projection, determinism |
 | Glue integration tests | `:neoforge:test` | seconds, Minecraft on the classpath, no game | the real codec/NBT/migrations, command surface, and pure person-interest policy/ownership decisions |
+| Measurement harnesses | `:simulation:performanceTest` | ~4 min and 4 GB | the *numbers* in [PERFORMANCE.md](PERFORMANCE.md), and the correctness of what they measure |
 | In-game tests (GameTest) | `:neoforge:runGameTestServer` | minutes, a server in a world | the real entity-death event, adapter boundary and logical result in a loaded world |
 | Dev-server verification | `:neoforge:runServer` + RCON | minutes, manual | the whole thing: mod loads, ticks, persists, reloads |
 
 ```bash
-./gradlew :simulation:test           # fast lane; run this constantly
-./gradlew :neoforge:test             # persistence, commands and interest policy
-./gradlew :neoforge:runGameTestServer # actual Minecraft entity death in a world
-./gradlew build                      # everything, plus the module boundary check
+./gradlew :simulation:test            # fast lane; run this constantly
+./gradlew :neoforge:test              # persistence, commands and interest policy
+./gradlew build                       # correctness, glue, boundary check. No large fixtures.
+./gradlew performanceTest             # the committed measurement harnesses; slow, needs 4 GB
+./gradlew :neoforge:runGameTestServer  # actual Minecraft entity death in a world
 ```
+
+## Correctness and measurement are different tasks
+
+The measurement harnesses — the `Measure*CostTest` classes that build 100,000-settlement and
+million-person fixtures — live in their own source set, `simulation/src/performanceTest/java`, and
+run under `performanceTest`. They are **not** part of `build` and **not** part of `check`.
+
+They are not a separate *kind of assertion*; several of them assert real correctness properties of
+what they measure, and a failure fails `performanceTest` and nothing else. What separates them is
+what they need in order to run at all:
+
+| | `:simulation:test` | `:simulation:performanceTest` |
+| --- | --- | --- |
+| Source set | `src/test/java` | `src/performanceTest/java` |
+| Test methods | 531 | 16, across 12 harness classes |
+| Worker heap | Gradle default, `-Xmx512m` | `-Xmx4g` |
+| Runs on `build` | yes | no |
+| Duration from clean | ~45 s | ~4 min |
+
+**Why a source set rather than a heap setting.** The harnesses lived in `src/test` until the fourth
+of them exhausted the ordinary test executor, and the symptom was an `OutOfMemoryError` reported as
+a *dead test executor* — not a failing test, and not even a named one. The first fix was to raise
+`maxHeapSize` on `test` to 4g. That was the wrong fix, and the reason is worth keeping: it made
+every ordinary build reserve 4 GB to run assertions that never allocated a gigabyte, and it left the
+harnesses' own appetite as an unstated property of a task whose name says "correctness". Moving them
+puts the requirement where it is visible — on the task that needs it — and makes the split
+structural, so it cannot rot one class at a time the way a filter, a tag or a per-class `exclude`
+can.
+
+The 4 GB is *measured*, not assumed: with the line removed, all twelve harnesses die with
+`OutOfMemoryError: Java heap space` at 512 MB. That is a real requirement of the committed
+fixtures, not a guess, and it is stated on the task that has it.
+
+GameTest behaviour is unchanged: `neoforge/src/gametest` and the `neoForge.unitTest` wiring were
+not touched by this split, and GameTest never ran on `build` — it still requires
+`./gradlew :neoforge:runGameTestServer`. The Minecraft-reference boundary check also still runs on
+`check`; it scans `build/classes/java/main`, which the split does not affect.
 
 ## Invariants: what this suite defends
 
@@ -1290,6 +1329,14 @@ Worth keeping, because each one argues for a layer that looks like overhead unti
    clean at `c24ea87`, fails with this harness added, and passes with `maxHeapSize` raised. The fix
    was the test task's heap, not a smaller workload, because a reduced scale would have been a
    measurement quietly reporting a different question.
+7. **A duplicate `tasks.named('test')` block, by the build layer — found by asking the wrong
+   question.** Splitting the harnesses out left the *old* 4 GB block on `test` still in the file: one
+   `str_replace` in a multi-replacement call had reported success while skipping its second pair, and
+   the result read as a clean edit in a diff. The verification then *appeared* to pass — `test`
+   reported `-Xmx512m` — but only because a later `sed` probe had happened to neutralise the
+   duplicate first. The build was correct by accident, and a single `grep -c` would have caught it.
+   Reading the file after editing it, rather than reading the outcome of a later run, is the only
+   check that distinguishes those two cases.
 
 The shared lesson: a green test run is evidence about a run, not about the property. When a test
 asserts something structural (an order, an invariant), it should assert it in a way that could not
@@ -1298,9 +1345,12 @@ the one place a flake hides.
 
 ## Scale measurements
 
-**These are observations, not assertions.** There is no benchmark task, no JMH harness and no CI
-timing threshold, and adding one is not justified until there is a regression that a threshold
-would actually catch. Most figures below came from a throwaway `main` compiled against the already built `simulation`
+**These are observations, not assertions.** There is no timing threshold, no JMH harness and no CI
+timing budget, and adding one is not justified until there is a regression that a threshold
+would actually catch. There *is* now a task — `performanceTest`, described in
+[Correctness and measurement are different tasks](#correctness-and-measurement-are-different-tasks) —
+but it exists to *re-run* the measurements and to enforce the correctness properties they assert, not
+to fail on a number. Most figures below came from a throwaway `main` compiled against the already built `simulation`
 classes and run from a scratch directory; the V1 relevance figure used a throwaway JUnit method
 against the real NeoForge adapter. Those harnesses were deleted after use and their methods are
 reproduced here so the numbers can be re-derived. Three figures are the deliberate exception, and
@@ -1942,10 +1992,11 @@ tested" from "not testable yet"; this section is the former.
 - no automated GameTest for chunk unloading or restart while a projection entity is loaded; the
   person death GameTest covers actual death, while dematerialization, chunk unload and restart are
   split between focused core tests and dedicated-server verification;
-- no recurring scale measurement. The figures above are dated observations; committed cost harnesses
-  are kept as invariant tests that print observations, but there is no benchmark task and no timing
-  threshold, so a regression in the daily, drift or work-routine pass
-  would not be caught automatically. That is an accepted gap until a change makes it matter, and
+- no recurring scale measurement. The figures above are dated observations; the committed cost
+  harnesses can be re-run on demand with `./gradlew performanceTest` and do enforce the correctness
+  properties they assert, but there is no timing threshold, so a regression in the daily, drift or
+  work-routine pass would not be caught automatically. That is an accepted gap until a change makes
+  it matter, and
   the candidates are recorded in [research/large-scale-simulation.md](research/large-scale-simulation.md);
 - no automated test that an arbitrary settlement-to-world relationship is correct. Semantic
   location uses the person's settlement or home-building anchor only for interest and surface
