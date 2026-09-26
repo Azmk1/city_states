@@ -1204,27 +1204,38 @@ public final class SimulationCommands {
                         + settlement.resources().quantity(kind));
             }
             lines.add("  " + describeResources(settlement.resources()));
-            // The four numbers an operator needs to predict the next harvest: what is stored, what
-            // could grow it, what could work at it, and what the two bounds currently allow. The
-            // production figure is the model's own formula, not a repeat of it, so an operator can
-            // check it against what the next day boundary actually does.
+            // The numbers an operator needs to predict the next day: what is stored, what could
+            // grow it, what could work at it, what will eat it, and what the balance is. Both the
+            // production and the demand figures are the model's own formulas rather than repeats of
+            // them, so an operator can check this block against what the next boundary actually does.
             long laborers = simulation.workersOfKind(id, OccupationKind.LABORER).size();
-            lines.add("Food production (once per in-game day, next at tick "
-                    + (simulation.tickCount() / SimulationTime.TICKS_PER_DAY + 1L)
-                    + "): " + productionLines(settlement, laborers));
+            long produced = FoodProductionSubsystem.producedPerDay(settlement, laborers);
+            long demand = simulation.dailyFoodDemandOf(id);
+            long stored = settlement.resources().quantity(ResourceKind.FOOD);
+            lines.add("Daily food balance (production then consumption, once per in-game day, next at"
+                    + " tick " + (simulation.tickCount() / SimulationTime.TICKS_PER_DAY + 1L) + "): "
+                    + balanceWords(produced, demand, stored));
+            lines.add("  stored now: " + stored);
+            lines.add("  production: " + productionLines(settlement, laborers));
             lines.add("  living laborers: " + laborers
                     + " (only the productive occupation counts; craftsmen and the dead do not)");
             lines.add("  subsistence capacity: " + settlement.subsistenceCapacity()
                     + ", which bounds the harvest at "
                     + settlement.subsistenceCapacity() * FoodProductionSubsystem.FOOD_UNITS_PER_CAPACITY
                     + " unit(s) per pass however many workers there are");
+            lines.add("  household demand: " + demand
+                    + " unit(s) per pass, one for every living member of every household here ("
+                    + simulation.livingHouseholdMembersOf(id) + " member(s) in "
+                    + householdsOf(simulation, id) + " household(s)); people in no household demand"
+                    + " nothing, so this is a lower bound on what is eaten");
+            lines.add("  next pass: " + nextPassWords(produced, demand, stored));
             lines.add("  these are logical units counted by the model. There is no item, chest or"
                     + " container behind them, and no chunk needs to be loaded to read or change"
-                    + " them, or to grow them.");
-            lines.add("  Nobody consumes food yet: production is the only thing that moves food, so"
-                    + " a settlement fills its store and a full store changes nothing about its"
-                    + " population. Subsistence capacity bounds what can be grown and still has"
-                    + " nothing to do with eating.");
+                    + " them, to grow them or to eat them.");
+            lines.add("  a settlement short of food spends what it has and is short by the rest."
+                    + " That shortfall does nothing yet: there is no hunger, no health effect and no"
+                    + " effect on population, and nothing is recorded as a fact. Subsistence capacity"
+                    + " bounds what can be grown and still has nothing to do with eating.");
             return List.copyOf(lines);
         }).orElse(null);
     }
@@ -1244,6 +1255,64 @@ public final class SimulationCommands {
                 : "capacity is the limit (" + capacityTerm + " unit(s) of capacity)";
         return FoodProductionSubsystem.producedPerDay(settlement, livingLaborers)
                 + " unit(s) per pass - " + binding;
+    }
+
+    /**
+     * How many households a settlement holds, for the diagnostic.
+     *
+     * <p>A walk of the world's households rather than an index: this is an inspection path, and an
+     * index built for an operator command is a structure the simulation itself has no use for.
+     */
+    private static long householdsOf(WorldSimulation simulation, SettlementId id) {
+        long count = 0L;
+        for (Household household : simulation.households().all()) {
+            if (household.settlementId().equals(id)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * The shape of the next day in one phrase, from the three numbers the model reports.
+     *
+     * <p>Computed with a saturating add, because a diagnostic that printed a negative available
+     * figure for a settlement an operator had just credited to the limit would be worse than no
+     * diagnostic: it would be confidently wrong.
+     */
+    private static String balanceWords(long produced, long demand, long stored) {
+        long available = saturatingAdd(stored, produced);
+        long consumed = Math.min(demand, available);
+        long shortfall = demand - consumed;
+        long net = produced - consumed;
+        if (shortfall > 0L) {
+            return "short " + shortfall + " unit(s) per pass";
+        }
+        if (net > 0L) {
+            return "a surplus of " + net + " unit(s) per pass";
+        }
+        if (net < 0L) {
+            return "drawing " + -net + " unit(s) per pass out of the store";
+        }
+        return "an exact balance";
+    }
+
+    /** The next pass, as the arithmetic it will perform, for checking a prediction against a result. */
+    private static String nextPassWords(long produced, long demand, long stored) {
+        long available = saturatingAdd(stored, produced);
+        long consumed = Math.min(demand, available);
+        long shortfall = demand - consumed;
+        return "produces " + produced + ", spends " + consumed + " of the " + available
+                + " available, leaves " + (available - consumed)
+                + (shortfall > 0L ? ", and is short by " + shortfall : "");
+    }
+
+    /** An addition that stops at {@code Long.MAX_VALUE} rather than wrapping into a negative. */
+    private static long saturatingAdd(long left, long right) {
+        if (right > 0L && left > Long.MAX_VALUE - right) {
+            return Long.MAX_VALUE;
+        }
+        return left + right;
     }
 
     /** The lines a successful credit or debit prints. */

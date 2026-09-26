@@ -368,16 +368,16 @@ class FoodProductionTest {
     void aBatchEqualsTheSameCreditsAppliedOneAtATime() {
         WorldSimulation batched = world(6, true);
         WorldSimulation sequential = world(6, true);
-        List<Settlements.ResourceCredit> credits = new ArrayList<>();
+        List<Settlements.ResourceChange> credits = new ArrayList<>();
         for (int index = 1; index <= 6; index++) {
             SettlementId id = SettlementId.of(index);
-            credits.add(new Settlements.ResourceCredit(id, ResourceKind.FOOD, index * 3L));
+            credits.add(Settlements.ResourceChange.credit(id, ResourceKind.FOOD, index * 3L));
         }
         // Two credits to one settlement, so accumulation within a batch is exercised too.
-        credits.add(new Settlements.ResourceCredit(SettlementId.of(1L), ResourceKind.FOOD, 7L));
+        credits.add(Settlements.ResourceChange.credit(SettlementId.of(1L), ResourceKind.FOOD, 7L));
 
-        batched.settlements().creditResources(credits);
-        for (Settlements.ResourceCredit credit : credits) {
+        batched.settlements().applyResourceChanges(credits);
+        for (Settlements.ResourceChange credit : credits) {
             sequential.creditResource(credit.settlementId(), credit.kind(), credit.amount());
         }
 
@@ -394,9 +394,9 @@ class FoodProductionTest {
         Settlement untouchedBefore = world.settlements()
                 .find(SettlementId.of(5L)).orElseThrow();
 
-        world.settlements().creditResources(List.of(
-                new Settlements.ResourceCredit(SettlementId.of(3L), ResourceKind.FOOD, 5L),
-                new Settlements.ResourceCredit(SettlementId.of(1L), ResourceKind.FOOD, 2L)));
+        world.settlements().applyResourceChanges(List.of(
+                Settlements.ResourceChange.credit(SettlementId.of(3L), ResourceKind.FOOD, 5L),
+                Settlements.ResourceChange.credit(SettlementId.of(1L), ResourceKind.FOOD, 2L)));
 
         assertEquals(orderBefore, world.settlements().ids(),
                 "a batch rebuilds records, never the order settlements are written to disk in");
@@ -415,10 +415,10 @@ class FoodProductionTest {
         Settlement oneBefore = world.settlements().find(SettlementId.of(1L)).orElseThrow();
         Settlement twoBefore = world.settlements().find(SettlementId.of(2L)).orElseThrow();
 
-        assertThrows(IllegalArgumentException.class, () -> world.settlements().creditResources(List.of(
-                new Settlements.ResourceCredit(SettlementId.of(1L), ResourceKind.FOOD, 5L),
-                new Settlements.ResourceCredit(SettlementId.of(2L), ResourceKind.FOOD, 5L),
-                new Settlements.ResourceCredit(SettlementId.of(404L), ResourceKind.FOOD, 5L))),
+        assertThrows(IllegalArgumentException.class, () -> world.settlements().applyResourceChanges(List.of(
+                Settlements.ResourceChange.credit(SettlementId.of(1L), ResourceKind.FOOD, 5L),
+                Settlements.ResourceChange.credit(SettlementId.of(2L), ResourceKind.FOOD, 5L),
+                Settlements.ResourceChange.credit(SettlementId.of(404L), ResourceKind.FOOD, 5L))),
                 "an unknown settlement refuses the batch");
 
         assertEquals(oneBefore, world.settlements().find(SettlementId.of(1L)).orElseThrow(),
@@ -433,9 +433,9 @@ class FoodProductionTest {
         world.creditResource(SettlementId.of(2L), ResourceKind.FOOD, Long.MAX_VALUE);
         Settlement oneBefore = world.settlements().find(SettlementId.of(1L)).orElseThrow();
 
-        assertThrows(ArithmeticException.class, () -> world.settlements().creditResources(List.of(
-                new Settlements.ResourceCredit(SettlementId.of(1L), ResourceKind.FOOD, 5L),
-                new Settlements.ResourceCredit(SettlementId.of(2L), ResourceKind.FOOD, 1L))),
+        assertThrows(ArithmeticException.class, () -> world.settlements().applyResourceChanges(List.of(
+                Settlements.ResourceChange.credit(SettlementId.of(1L), ResourceKind.FOOD, 5L),
+                Settlements.ResourceChange.credit(SettlementId.of(2L), ResourceKind.FOOD, 1L))),
                 "a credit past Long.MAX_VALUE is refused rather than wrapped or saturated");
 
         assertEquals(oneBefore, world.settlements().find(SettlementId.of(1L)).orElseThrow());
@@ -449,7 +449,7 @@ class FoodProductionTest {
         WorldSimulation world = world(true);
         List<Settlement> before = world.settlements().all();
 
-        world.settlements().creditResources(List.of());
+        world.settlements().applyResourceChanges(List.of());
 
         assertSame(before, world.settlements().all(),
                 "a world that produced nothing today is not rebuilt for it");

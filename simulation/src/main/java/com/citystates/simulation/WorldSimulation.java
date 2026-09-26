@@ -22,6 +22,7 @@ import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
+import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -61,6 +62,18 @@ public final class WorldSimulation {
     public WorldSimulation(SimulationContext context, List<Subsystem> subsystems) {
         this.context = Objects.requireNonNull(context, "context");
         this.subsystems = validate(subsystems);
+    }
+
+    /**
+     * The subsystems in dispatch order, with the declared order of each.
+     *
+     * <p>Exposed so the ordering a simulation enforces is a thing an operator or a test can read
+     * rather than infer. See {@link Subsystem#order()}.
+     */
+    public List<String> subsystemOrder() {
+        return subsystems.stream()
+                .map(subsystem -> subsystem.order() + ":" + subsystem.id())
+                .toList();
     }
 
     /** The most recent tick this simulation has processed. */
@@ -184,6 +197,43 @@ public final class WorldSimulation {
     /** The world's history. Owned by the context; this is a convenience accessor for the glue. */
     public WorldHistory history() {
         return context.history();
+    }
+
+    /**
+     * How much food one settlement's households will ask for at the next daily boundary.
+     *
+     * <p>A question with no side effect, asked in the same terms
+     * {@link HouseholdConsumptionSubsystem} will spend: one unit per living member of every
+     * household in the settlement. It delegates rather than recounting, so an operator reading a
+     * settlement's balance here and the pass that runs afterwards cannot disagree about it — a
+     * diagnostic that predicts a number the model then produces by different arithmetic is worse
+     * than no diagnostic at all.
+     *
+     * <p>Deliberately a linear walk of the world's households rather than a per-settlement index:
+     * this is an inspection path and a test path, never the daily pass, and an index built to
+     * serve a command is a data structure the simulation does not need. The pass derives every
+     * settlement's demand in one walk instead.
+     *
+     * <p>An unknown settlement answers zero, and so does a settlement with no households, including
+     * one whose living people belong to no household at all — the stated V0 limitation, which
+     * makes a settlement's demand a lower bound on the people it contains.
+     */
+    public long dailyFoodDemandOf(SettlementId settlementId) {
+        return HouseholdConsumptionSubsystem.dailyDemandOf(context,
+                Objects.requireNonNull(settlementId, "settlementId"));
+    }
+
+    /**
+     * How many living household members one settlement has.
+     *
+     * <p>The count behind {@link #dailyFoodDemandOf}, and deliberately the same number under the V0
+     * rate of one unit per living member. Reported separately so an operator can see the population
+     * the demand is derived from, and so the gap between the two — people who belong to no
+     * household and therefore demand nothing — is visible rather than implied.
+     */
+    public long livingHouseholdMembersOf(SettlementId settlementId) {
+        return HouseholdConsumptionSubsystem.livingMemberCountOf(context,
+                Objects.requireNonNull(settlementId, "settlementId"));
     }
 
     /**
@@ -1001,6 +1051,8 @@ public final class WorldSimulation {
         Objects.requireNonNull(subsystems, "subsystems");
         List<Subsystem> copy = new ArrayList<>(subsystems.size());
         Set<String> ids = new HashSet<>();
+        int previousOrder = Integer.MIN_VALUE;
+        String previousId = null;
         for (Subsystem subsystem : subsystems) {
             Objects.requireNonNull(subsystem, "subsystem");
             String id = Objects.requireNonNull(subsystem.id(), "subsystem id");
@@ -1014,6 +1066,18 @@ public final class WorldSimulation {
                 throw new IllegalArgumentException(
                         "subsystem " + id + " declared a non-positive interval: " + subsystem.intervalTicks());
             }
+            // Two subsystems that share a boundary and must observe each other's writes say so with
+            // order(), and the list is checked to agree with them. Registering them backwards is a
+            // refusal at construction rather than a world that quietly eats yesterday's harvest.
+            int order = subsystem.order();
+            if (order < previousOrder) {
+                throw new IllegalArgumentException("subsystem " + id + " declares order " + order
+                        + " but is registered after " + previousId + " which declares " + previousOrder
+                        + "; subsystems sharing a tick must be listed in non-decreasing order order"
+                        + " because that list is the only thing that sequences them");
+            }
+            previousOrder = order;
+            previousId = id;
             copy.add(subsystem);
         }
         return List.copyOf(copy);

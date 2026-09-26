@@ -71,11 +71,21 @@ import java.util.Objects;
  * linear in the world. The apply step is the one place this file had a real choice about how to write
  * to a settlement collection, and the choice was made by measurement: a loop of single-settlement
  * credits costs 64.7 ms at 1,000 settlements and 6.4 s at 10,000, allocating 10.6 GiB at the latter.
- * See {@code Settlements#creditResources} and {@code docs/PERFORMANCE.md}.
+ * See {@code Settlements#applyResourceChanges} and {@code docs/PERFORMANCE.md}.
  */
 public final class FoodProductionSubsystem implements Subsystem {
 
     public static final String ID = "food-production";
+
+    /**
+     * Runs first on the shared daily boundary, before
+     * {@link HouseholdConsumptionSubsystem} spends what this produces.
+     *
+     * <p>Declared rather than assumed: the ordering is checked by
+     * {@link com.citystates.simulation.WorldSimulation} at construction, so a world that registered
+     * consumption before production would be refused rather than quietly eating yesterday's harvest.
+     */
+    public static final int ORDER = 0;
 
     /**
      * Living laborers needed for one unit of food per day.
@@ -116,6 +126,11 @@ public final class FoodProductionSubsystem implements Subsystem {
     }
 
     @Override
+    public int order() {
+        return ORDER;
+    }
+
+    @Override
     public void tick(SimulationContext context) {
         Objects.requireNonNull(context, "context");
         Settlements settlements = context.settlements();
@@ -127,16 +142,16 @@ public final class FoodProductionSubsystem implements Subsystem {
 
         // Compute the whole day first, then apply it once. The two loops are linear in the world;
         // the apply step is the part that needed measuring, and it is a single batched commit rather
-        // than one call per settlement for the reason recorded on creditResources.
-        List<Settlements.ResourceCredit> harvest = new ArrayList<>();
+        // than one call per settlement for the reason recorded on applyResourceChanges.
+        List<Settlements.ResourceChange> harvest = new ArrayList<>();
         for (Settlement settlement : settlements.all()) {
             int laborers = laborersBySettlement.getOrDefault(settlement.id(), 0);
             long produced = producedPerDay(settlement, laborers);
             if (produced > 0L) {
-                harvest.add(new Settlements.ResourceCredit(settlement.id(), ResourceKind.FOOD, produced));
+                harvest.add(Settlements.ResourceChange.credit(settlement.id(), ResourceKind.FOOD, produced));
             }
         }
-        settlements.creditResources(harvest);
+        settlements.applyResourceChanges(harvest);
     }
 
     /**

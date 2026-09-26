@@ -27,12 +27,16 @@ has an argument attached.
 ```
 :simulation  pure Java, no Minecraft anywhere
               WorldSimulation ── owns clock + ordered subsystems
-                ├── Subsystem          declares its own cadence
+                ├── Subsystem          declares its own cadence, and its place in a shared
+                │                     boundary: the world refuses to start if the order is wrong
                 │     ├── PopulationSubsystem         every in-game day
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     ├── ConstructionSubsystem      every in-game hour
                 │     ├── WorkRoutineSubsystem       twice a logical day, at the phase boundaries
-                │     └── FoodProductionSubsystem    every in-game day: min(labor, capacity)
+                │     ├── FoodProductionSubsystem    every in-game day: min(labor, capacity),
+                │     │                              ordered *before* consumption
+                │     └── HouseholdConsumptionSubsystem  every in-game day: one unit per living
+                │                                     household member, affordable debit only
                 ├── Settlements / Settlement         state, never ticked; population, capacity,
                 │                                     and a resource ledger of whole units
                 │     └── ResourceLedger / ResourceKind  the two things a settlement holds, counted
@@ -344,12 +348,18 @@ Not "planned" — absent, with an argument recorded:
   of kinds with whole-number quantities, credited and debited by exact amounts, on the settlement
   record and readable with every chunk unloaded. It is not an economy. And its one producer is a
   **resource accounting system and nothing else**: once per logical day a settlement harvests the
-  minimum of a labor term and a capacity term and credits the result. No fields, crops, soil,
+  minimum of a labor term and a capacity term and credits the result, and its one consumer is a
+  **demand accounting system and nothing else**: once per logical day, on the same boundary and
+  guaranteed after production, every living member of every household claims one abstract unit and
+  the settlement's pooled ledger pays what it can afford. No fields, crops, soil,
   seasons, weather, tools or livestock produce it, no farm block is projected, no household owns a
-  share, no worker has a productivity rate, and no chest, item stack, container, coordinate or
-  inventory is behind it or in front of it. Nothing consumes it either: food accumulates without
-  limit and population does not yet depend on it ([ADR-0022](adr/0022-resource-ledger.md),
-  [ADR-0023](adr/0023-food-production.md)). No
+  share or a pantry, no worker has a productivity rate, and no chest, item stack, container,
+  coordinate or inventory is behind it or in front of it. A shortage is resolved by spending what
+  exists rather than by failing, and a shortfall then does nothing at all: no hunger, health,
+  mortality or effect on population, so a settlement that runs out is in a different position from
+  one that did not and the model deliberately says nothing more than that
+  ([ADR-0022](adr/0022-resource-ledger.md),
+  [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

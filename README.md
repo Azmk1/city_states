@@ -49,12 +49,20 @@ and credits them to its own ledger, from persistent people who hold the producti
 from nothing else. It is a count of abstract logical units, not kilograms or meals; no RNG, no
 per-worker timer, no chunk, no entity, and a worker counts whether or not they are at work.
 Subsistence capacity is now a *productive* input as well as a demographic one — it bounds the harvest
-— but **FOOD can now be produced and stored, and nobody consumes it yet**: population growth still
-does not depend on it, and a settlement with a million food and one with none still grow alike.
+— and food now has a sink as well as a source: once per logical day, on the same boundary and
+guaranteed *after* production, every living member of every household demands one abstract unit and
+the settlement's pooled ledger pays as much of that as it can afford. Membership and liveness are
+the whole rule, so occupation and location change nothing; a dead member stops eating but stays a
+member; a living person in no household demands nothing, so a settlement's demand is a lower bound
+and that gap is named rather than hidden. Insufficient food is not an error — the affordable amount
+is worked out first, so the ledger never goes negative and an empty store simply eats nothing. And
+**FOOD can now be produced, stored and eaten, but running out still has no consequence**: population
+growth does not depend on it, and a settlement with a million food and one with none still grow
+alike.
 There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
-hiring, wage or economy simulation, no consumption, starvation, spoilage, market,
-trade or transport, no population growth that runs by itself, no lifespan,
-mortality cadence or cause of death, and no calendar, era or age category.
+hiring, wage or economy simulation, no starvation, hunger, nutrition, spoilage, market,
+trade or transport, no household pantry or rationing, no population growth that runs by itself, no
+lifespan, mortality cadence or cause of death, and no calendar, era or age category.
 
 ## Target platform
 
@@ -253,6 +261,23 @@ expensive to retrofit later.
     walk of the people, one rebuild of the settlement collection — which a measurement earned: the
     obvious per-settlement loop costs 6.4 s and 10.6 GiB at 10,000 settlements. See
     [docs/adr/0023-food-production.md](docs/adr/0023-food-production.md).
+22. **A settlement's households eat from its ledger, once per logical day, on the same boundary —
+    and production is guaranteed to run first.** Each living member of each household demands one
+    abstract unit of food per day, pooled and paid from the settlement's single ledger, which stays
+    the only store: there is no household pantry and no private share. Membership and liveness are
+    the *whole* criterion, so occupation, location, materialization and age change nothing, and a
+    dead member stops demanding while remaining a member forever. **A living person in no household
+    demands nothing**, so a settlement's demand is a lower bound; that gap is named in the command
+    rather than papered over, and household formation is a later task's decision to make
+    deliberately. Insufficient food is **not a failure**: the affordable amount is computed before
+    anything is requested, so the ledger never goes negative, an empty store simply consumes nothing,
+    and the pass still succeeds. Production's order is a checked invariant — the world refuses to
+    start if its subsystems are registered out of order — so a day's harvest is available to eat
+    that same day. **A shortfall does nothing yet:** no hunger, health, mortality or effect on
+    population, and nothing is recorded as a fact. The pass walks the households once and applies
+    every debit in a single batch, measured at 15.4 ms and 73 MiB for 10,000 settlements against
+    6.5 s and 10.6 GiB for the naive loop. See
+    [docs/adr/0024-household-consumption.md](docs/adr/0024-household-consumption.md).
 
 ## Build, test, run
 
@@ -303,8 +328,10 @@ level. Not gameplay, and deliberately not a framework.
 /citystates resource info <settlement-id>       every resource kind and the quantity held
 /citystates resource credit <settlement-id> <kind> <amount>
 /citystates resource debit <settlement-id> <kind> <amount>
-# `resource info` also reports living laborers, subsistence capacity and the
-# next harvest, with whichever of the two bounds is currently binding.
+# `resource info` also reports the whole daily balance: living laborers and
+# subsistence capacity (with whichever production bound is binding), living
+# household members, daily demand, stored food, and whether the next boundary
+# leaves a surplus or a shortfall.
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
@@ -381,7 +408,7 @@ tick matching how long the server has been running (at most one save interval be
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v18, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 4 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v18, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 5 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building

@@ -43,11 +43,12 @@ import java.util.Optional;
  *       package-private drift operation called by {@link SubsistenceDriftSubsystem}. No public
  *       setter, and no admin command to set it: the simulation is the only writer.
  *   <li><b>The resource ledger is replaced as immutable state, by the ledger's own arithmetic.</b>
- *       {@link #creditResource} and {@link #debitResource} are the only paths that change it, and
- *       they change it by producing a new {@link ResourceLedger} rather than by editing this one.
- *       The amount, the overflow bound and the refusal to go below zero are therefore decided by
- *       the ledger before this collection is touched at all, which is what makes a refused
- *       operation leave the world untouched rather than nearly changed.
+ *       {@link #creditResource}, {@link #debitResource} and {@link #applyResourceChanges} are the
+ *       only paths that change it, and they change it by producing a new {@link ResourceLedger}
+ *       rather than by editing this one. The amount, the overflow bound and the refusal to go below
+ *       zero are therefore decided by the ledger before this collection is touched at all, which is
+ *       what makes a refused operation leave the world untouched rather than nearly changed. The
+ *       batch exists only for whole-world daily sweeps, and reaches the same arithmetic.
  *   <li><b>Server thread only.</b> Like the rest of the simulation, this is not synchronised.
  * </ul>
  *
@@ -287,7 +288,8 @@ public final class Settlements {
     }
 
     /**
-     * Credits several settlements at once, rebuilding both immutable snapshots exactly once.
+     * Applies movements to several settlements at once, rebuilding both immutable snapshots exactly
+     * once.
      *
      * <p>This exists because of a measurement, not a hunch. A whole-world pass that called
      * {@link #creditResource} once per settlement costs 64.7 ms at 1,000 settlements and 6.4 s at
@@ -296,43 +298,54 @@ public final class Settlements {
      * simulated day for the daily food-production pass alone, so the naive loop is not a slow path
      * but an unusable one. See {@code docs/PERFORMANCE.md}.
      *
-     * <p><b>Whole-batch atomic.</b> Every credit is applied to a working copy of the ledgers first,
-     * and neither snapshot is replaced until all of them have succeeded. A refusal anywhere — an
-     * unknown settlement, a non-positive amount, an overflow, a duplicate that cannot arise here —
-     * therefore leaves <i>every</i> settlement exactly as it was, not just the ones credited before
-     * the bad one. That is a deliberate choice over per-settlement atomicity, and it is the right one
-     * for this workload: a daily production pass is one deterministic event, so half the world
-     * harvesting and half of it not would be a world whose result depended on which settlement
-     * overflowed first, and therefore on the order settlements happen to sit in. The
-     * single-settlement {@link #creditResource} above keeps per-operation atomicity, because a
-     * command is an individual request and refusing it must not discard the ones before it.
+     * <p>There is one batch, for credits and debits alike, because there are two real callers: the
+     * daily production pass and the daily household consumption pass. Both are whole-world sweeps
+     * that would otherwise pay the quadratic. A second batch shape for debits would be a second
+     * architecture to keep in step with this one for no gain.
      *
-     * <p>Credits are applied in the order given, so two credits to the same settlement accumulate
-     * the same way the single operation would. An empty list is a no-op that returns immediately
+     * <p><b>Whole-batch atomic.</b> Every change is applied to a working copy of the ledgers first,
+     * and neither snapshot is replaced until all of them have succeeded. A refusal anywhere — an
+     * unknown settlement, a non-positive amount, an overflow, an overdraft — therefore leaves
+     * <i>every</i> settlement exactly as it was, not just the ones changed before the bad one. That
+     * is a deliberate choice over per-settlement atomicity, and it is the right one for this
+     * workload: a daily pass is one deterministic event, so half the world eating and half of it not
+     * would be a world whose result depended on which settlement failed first, and therefore on the
+     * order settlements happen to sit in. The single-settlement operations above keep per-operation
+     * atomicity, because a command is an individual request and refusing it must not discard the
+     * ones before it.
+     *
+     * <p><b>Scarcity is not a failure.</b> A debit here is still an exact debit that refuses an
+     * overdraft, and a caller whose rule is "consume what is there" computes the affordable amount
+     * first and requests exactly that — so a settlement short of food consumes its store and the
+     * pass still succeeds. The ledger is never asked to go below zero by anyone.
+     *
+     * <p>Changes are applied in the order given, so two changes to the same settlement accumulate
+     * the same way the single operations would. An empty list is a no-op that returns immediately
      * without rebuilding anything.
      *
-     * @throws IllegalArgumentException if any credit is refused. Nothing is mutated.
+     * @throws IllegalArgumentException if any change is refused. Nothing is mutated.
+     * @throws ArithmeticException if any credit would not fit a {@code long}. Nothing is mutated.
      */
-    public void creditResources(List<ResourceCredit> credits) {
-        Objects.requireNonNull(credits, "credits");
-        if (credits.isEmpty()) {
+    public void applyResourceChanges(List<ResourceChange> changes) {
+        Objects.requireNonNull(changes, "changes");
+        if (changes.isEmpty()) {
             return;
         }
 
-        // Apply every credit to a working map of ledgers, touching no snapshot. A later credit to a
-        // settlement an earlier one already touched builds on that earlier result, so two credits
-        // accumulate exactly as two calls to creditResource would. A refusal throws out of here with
-        // byId and ordered still pointing at the pre-batch state.
+        // Apply every change to a working map of ledgers, touching no snapshot. A later change to a
+        // settlement an earlier one already touched builds on that earlier result, so two changes
+        // accumulate exactly as two single calls would. A refusal throws out of here with byId and
+        // ordered still pointing at the pre-batch state.
         Map<SettlementId, ResourceLedger> ledgers = new LinkedHashMap<>();
-        for (ResourceCredit credit : credits) {
-            Objects.requireNonNull(credit, "credit");
-            ResourceLedger soFar = ledgers.containsKey(credit.settlementId())
-                    ? ledgers.get(credit.settlementId())
-                    : require(credit.settlementId()).resources();
-            ledgers.put(credit.settlementId(), soFar.credited(credit.kind(), credit.amount()));
+        for (ResourceChange change : changes) {
+            Objects.requireNonNull(change, "change");
+            ResourceLedger soFar = ledgers.containsKey(change.settlementId())
+                    ? ledgers.get(change.settlementId())
+                    : require(change.settlementId()).resources();
+            ledgers.put(change.settlementId(), change.applyTo(soFar));
         }
 
-        // Every credit succeeded, so one rebuild carries them all. The ordered list is walked and
+        // Every change succeeded, so one rebuild carries them all. The ordered list is walked and
         // only the touched ids are replaced, so untouched settlements keep their identity and the
         // creation order is neither rebuilt from the index nor disturbed.
         Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>(byId);
@@ -354,17 +367,38 @@ public final class Settlements {
     }
 
     /**
-     * One movement to credit: which settlement, which kind, and how much.
+     * One movement to apply to one settlement's ledger: which settlement, which kind, how much, and
+     * in which direction.
      *
-     * <p>A record rather than four loose arguments because a batch is a list of these and each one
-     * has to say unambiguously which world it means. It is the same three values
-     * {@link #creditResource} takes, and the arithmetic they reach is the same one.
+     * <p>A record with two named factories rather than a boolean or a direction enum, because the
+     * two directions have genuinely different rules and the call site should not have to remember
+     * which is which. A credit refuses an amount that will not fit; a debit refuses one the
+     * settlement does not hold. Neither ever clamps, and neither ever produces a negative quantity.
+     *
+     * <p>Both reach the same {@link ResourceLedger} arithmetic the single-settlement operations use,
+     * which is the point: a batch is a faster way to apply the same movements, not a cheaper way to
+     * define them.
      */
-    public record ResourceCredit(SettlementId settlementId, ResourceKind kind, long amount) {
+    public record ResourceChange(SettlementId settlementId, ResourceKind kind, long amount,
+            boolean spending) {
 
-        public ResourceCredit {
+        public ResourceChange {
             Objects.requireNonNull(settlementId, "settlementId");
             Objects.requireNonNull(kind, "kind");
+        }
+
+        /** A movement that adds to a settlement's ledger. */
+        public static ResourceChange credit(SettlementId settlementId, ResourceKind kind, long amount) {
+            return new ResourceChange(settlementId, kind, amount, false);
+        }
+
+        /** A movement that takes from a settlement's ledger, refusing an overdraft. */
+        public static ResourceChange debit(SettlementId settlementId, ResourceKind kind, long amount) {
+            return new ResourceChange(settlementId, kind, amount, true);
+        }
+
+        private ResourceLedger applyTo(ResourceLedger current) {
+            return spending ? current.debited(kind, amount) : current.credited(kind, amount);
         }
     }
 

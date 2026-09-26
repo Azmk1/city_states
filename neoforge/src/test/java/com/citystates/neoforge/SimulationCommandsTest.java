@@ -1138,8 +1138,8 @@ class SimulationCommandsTest {
         assertTrue(summary.contains("timber: 5"), summary);
         assertTrue(summary.contains("900 food, 5 timber (recorded)"), summary);
         assertTrue(summary.contains("no chunk needs to be loaded"), summary);
-        assertTrue(summary.contains("Nobody consumes food yet"),
-                "the summary must not let an operator read a full store as a fed population:\n"
+        assertTrue(summary.contains("household demand"),
+                "a full store is not a fed population, so the summary must show what eats it:\n"
                         + summary);
         assertNull(SimulationCommands.resourceLines(simulation, SettlementId.of(404L)));
     }
@@ -1202,12 +1202,90 @@ class SimulationCommandsTest {
     }
 
     /**
+     * The consumption half of the resource view: who eats, how much, and what the next day leaves.
+     *
+     * <p>These five numbers are the whole of what an operator needs to predict a boundary, and both
+     * the harvest and the demand come from the model's own formulas rather than a second copy in
+     * the glue. A diagnostic that predicted a number the pass then produced by different arithmetic
+     * would be worse than none.
+     */
+    @Test
+    void theResourceSummaryExplainsTheNextDaysBalance() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        for (int index = 0; index < 3; index++) {
+            var person = simulation.createPerson("M" + index, id);
+            simulation.addHouseholdMember(household.id(), person.id());
+        }
+        simulation.assignOccupation(simulation.createPerson("L", id).id(), Occupation.laborer());
+        simulation.creditResource(id, ResourceKind.FOOD, 20L);
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("household demand: 3 unit(s) per pass"), summary);
+        assertTrue(summary.contains("3 member(s) in 1 household(s)"), summary);
+        assertTrue(summary.contains("stored now: 20"), summary);
+        assertTrue(summary.contains("2 unit(s) per pass"), summary);
+        assertTrue(summary.contains("drawing 1 unit(s) per pass out of the store"),
+                "1 laborer harvests 2 and 3 members eat 3, so the store is drawn down even though"
+                        + " nobody is short — the two are different situations and must read"
+                        + " differently:\n" + summary);
+        assertTrue(summary.contains("next pass: produces 2, spends 3 of the 22 available, leaves 19"),
+                summary);
+        assertTrue(summary.contains("there is no hunger, no health effect and no effect on"),
+                "the summary must say the shortfall does nothing yet, or an operator will read a"
+                        + " zero store as a consequence:\n" + summary);
+    }
+
+    /**
+     * A settlement that cannot feed itself is told so in as many words, rather than showing a
+     * negative balance the model would never actually produce.
+     */
+    @Test
+    void theResourceSummaryNamesAShortfallWithoutInventingOne() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        for (int index = 0; index < 5; index++) {
+            var person = simulation.createPerson("M" + index, id);
+            simulation.addHouseholdMember(household.id(), person.id());
+        }
+        simulation.creditResource(id, ResourceKind.FOOD, 2L);
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("5 member(s) in 1 household(s)"), summary);
+        assertTrue(summary.contains("household demand: 5 unit(s) per pass"), summary);
+        assertTrue(summary.contains("short 3 unit(s) per pass"), summary);
+        assertTrue(summary.contains("next pass: produces 0, spends 2 of the 2 available, leaves 0,"
+                + " and is short by 3"), summary);
+        assertTrue(summary.contains("a settlement short of food spends what it has"), summary);
+    }
+
+    /**
+     * A settlement whose store is within reach of the limit must still print a nonnegative balance:
+     * a diagnostic that overflows into a negative available figure would be confidently wrong.
+     */
+    @Test
+    void theResourceSummaryDoesNotOverflowAtTheTopOfTheRange() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        simulation.creditResource(id, ResourceKind.FOOD, Long.MAX_VALUE);
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("food: " + Long.MAX_VALUE), summary);
+        assertTrue(summary.contains("leaves " + Long.MAX_VALUE),
+                "a saturated available figure is honest; a wrapped one is not:\n" + summary);
+    }
+
+    /**
      * A settlement that has never been credited and one that spent everything both print zeros,
      * because both hold nothing — and the model has nothing to tell them apart with yet.
      */
     @Test
-    void anEmptyAndASpentLedgerPrintTheSameZeros() {
-        WorldSimulation simulation = grownWorld();
+    void anEmptyAndASpentLedgerPrintTheSameZeros() {        WorldSimulation simulation = grownWorld();
         simulation.creditResource(SettlementId.of(1L), ResourceKind.FOOD, 4L);
         simulation.debitResource(SettlementId.of(1L), ResourceKind.FOOD, 4L);
 

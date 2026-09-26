@@ -119,9 +119,49 @@ produced     = min(laborTerm, capacityTerm)
 - **The pass is linear.** One walk of the people bucketing laborers by settlement, then one rebuild of
   the settlement collection for the whole day — 307 ms at 100,000 settlements. The obvious
   per-settlement loop was measured at 6.4 s and 10.6 GiB at 10,000, which is what earned the batch.
-- **Nothing is consumed.** Food accumulates without limit and population does not depend on it yet.
-  See [Food / Subsistence V1](#food-production-every-in-game-day) and
-  [ADR-0023](adr/0023-food-production.md).
+- **Something is consumed, after it.** This pass claims order 0 and
+  [`household-consumption`](#household-consumption--every-in-game-day) claims order 1, so a day's
+  harvest is available to eat that same day — enforced by the world refusing to start out of order,
+  not by the order two names are written in.
+  See [ADR-0023](adr/0023-food-production.md).
+
+### `household-consumption` — every in-game day
+
+Once per logical day, every household in a settlement claims food and the settlement's ledger pays
+as much of that as it can afford. Runs after `food-production` on the same boundary.
+
+```
+householdDemand  = number of the household's members who are alive
+settlementDemand = sum of householdDemand over the settlement's households
+consumed         = min(settlementDemand, storedFood)
+shortfall        = settlementDemand - consumed
+```
+
+- **One unit per living member per day.** An abstract logical unit: not a meal, a kilogram, a
+  calorie, a ration or a day's real-world nutrition, and nothing can convert it into one. It means
+  exactly that one living modeled household member contributes one unit of daily demand.
+- **Membership and liveness are the whole criterion.** Not occupation, not location, not
+  materialization, not age, not kinship role, not workplace. The same independence production has:
+  an accounting outcome must not depend on a routine phase boundary or a physical projection.
+- **A dead member demands nothing and stays a member.** Nothing here removes anybody from anything.
+- **People in no household demand nothing — a stated limitation.** A settlement's demand is a
+  **lower bound** on what its people need, and `/citystates resource info` says so. Household
+  formation is a later task's decision to make deliberately.
+- **The ledger is pooled at the settlement.** No household pantry, no private share, no ration, and
+  nothing that distinguishes one household's portion from another's.
+- **Scarcity is ordinary world state.** The affordable amount is computed before anything is
+  requested, so the ledger is never asked for food it does not have, never goes negative, and an
+  empty store simply consumes nothing — the pass still succeeds. This is why the strict overdraft
+  refusal on `debitResource` is not used directly: a shortage is a fact about the world, and a bad
+  request is not.
+- **A shortfall does nothing.** No starvation counter, no hunger, no health effect, no mortality, no
+  accumulated food debt, and **no history fact**. Population does not depend on food in either
+  direction, and birth and death do not either.
+- **One walk, one commit.** Demand is derived in a single pass over the world's households — the
+  per-settlement scan is quadratic and easy to write by accident — and the affordable debits are
+  applied in one `applyResourceChanges` commit: 15.4 ms at 10,000 settlements, against 6.5 s for
+  the naive loop.
+  See [ADR-0024](adr/0024-household-consumption.md).
 
 ## Settlement
 
@@ -201,17 +241,21 @@ distinction is load-bearing:
 | --- | --- | --- |
 | Question | How many people can these conditions sustain? | How much of each kind is held? |
 | Shape | One `long` per settlement, bounded 0..500 | A set of quantities |
-| Who writes it | `subsistence-drift`, clamped to bounds | The `food-production` pass, or an operator, by exact amounts |
-| What it affects | Population moves one person per day towards it; **and** it bounds the daily harvest | **Nothing consumes it** |
+| Who writes it | `subsistence-drift`, clamped to bounds | `food-production` and `household-consumption`, or an operator, by exact amounts |
+| What it affects | Population moves one person per day towards it; **and** it bounds the daily harvest | How much the settlement can eat each day |
 | Unit | People | Whole logical units of an unnamed commodity |
 
 **Population does not depend on `FOOD`.** A settlement holding a million food and one holding none
-grow at exactly the same rate, and nothing spends food. Capacity is an abstract limit on a rate of
-support, a placeholder for climate, terrain and agriculture; a ledger is an account of stock. The
-one link between them today is that capacity caps production, which is a *productive* input and not a
-statement that anybody is fed. Reconciling them — who eats, how much, and what happens when a store
-empties — is Food / Subsistence V1
-([ADR-0009](adr/0009-subsistence-capacity.md), [ADR-0023](adr/0023-food-production.md)).
+grow at exactly the same rate, and neither grows faster because it is fed. Capacity is an abstract
+limit on a rate of support, a placeholder for climate, terrain and agriculture; a ledger is an
+account of stock. The two are linked in exactly one place today — capacity caps production, which
+is a *productive* input and not a statement that anybody is fed. Consumption sits on the other side
+of the ledger, and **what running out of food does is deliberately unwritten**: there is no
+shortage counter, no hunger, no health effect and no mortality, so a settlement that ends the day
+at zero food is distinguishable in the ledger and by nothing else. Turning that into a demographic
+consequence is a later decision about people, not a detail of this accounting system
+([ADR-0009](adr/0009-subsistence-capacity.md), [ADR-0023](adr/0023-food-production.md),
+[ADR-0024](adr/0024-household-consumption.md)).
 
 ## Person
 
@@ -634,7 +678,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
-contract, the model is free to refactor. Schema is at version 15. See [PERSISTENCE.md](PERSISTENCE.md)
+contract, the model is free to refactor. Schema is at version 18. See [PERSISTENCE.md](PERSISTENCE.md)
 and [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -644,8 +688,10 @@ Absent, with the reasoning recorded rather than forgotten:
 | Absent | Why |
 | --- | --- |
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger and its one producer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, and a daily harvest that is `min(labor, capacity)` and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind it, no worker productivity rate, and no household that owns a share of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md)). |
-| Food consumption, hunger, starvation, nutrition | Production exists and nothing eats. A settlement's store grows without limit, food is not spent by anything, and population does not yet depend on it in either direction. Household consumption is Food / Subsistence V1, and it has to arrive before starvation can be anything but an unmodelled consequence of a store running out ([ADR-0023](adr/0023-food-production.md)). |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |
+| Hunger, starvation, nutrition, health, mortality from shortage | Consumption exists and a shortfall is computed, so a settlement can end a day at zero food — and then nothing happens. There is no shortage counter, no hunger state, no health effect and no effect on population, birth or death, and no history fact records that a settlement was short. The gap is the *consequence* of running out, not the accounting of it, and it is a modelling decision about people ([ADR-0024](adr/0024-household-consumption.md)). |
+| Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement, so there is no per-person rate, no ration and no way to say who went short. Each of those needs a policy about people the model has not been given ([ADR-0024](adr/0024-household-consumption.md)). |
+| Household formation | A living person in no household demands no food at all, so a settlement's demand is a lower bound on what its people need. The gap is reported in `/citystates resource info` rather than hidden, and deciding who gets a household and when is its own decision ([ADR-0024](adr/0024-household-consumption.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |

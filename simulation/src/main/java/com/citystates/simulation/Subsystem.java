@@ -34,6 +34,28 @@ public interface Subsystem {
         return 1L;
     }
 
+    /**
+     * Where this subsystem runs within a tick that several subsystems share.
+     *
+     * <p>Not a scheduler and not a dependency graph: there are no edges, no priorities and no
+     * reordering. It is one coarse number, and {@link WorldSimulation} <b>refuses to start</b> if the
+     * registered list is not non-decreasing in it. That turns "production happens before
+     * consumption" from a comment about the order two names happen to be written in into something
+     * the world checks at construction, which is the difference between a rule and an accident.
+     *
+     * <p>Subsystems that share a boundary and must observe each other's writes claim consecutive
+     * numbers. Subsystems with no such requirement take the default and are simply never compared
+     * against anything.
+     *
+     * <p>Why not a declaration of what each subsystem requires: a dependency graph is generalized
+     * infrastructure, and the one relationship that actually exists is a pair of subsystems on a
+     * shared daily boundary. Adding an edge type for a second relationship is the point at which it
+     * would be worth having.
+     */
+    default int order() {
+        return 0;
+    }
+
     /** Advances this subsystem by one of its own intervals. */
     void tick(SimulationContext context);
 }

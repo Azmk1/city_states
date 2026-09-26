@@ -890,7 +890,7 @@ budget on this machine — so the 100,000 naive figure is reported as not measur
 routine harness treats the same shape at the same size. That number is the finding: not a slow path but
 an unusable one.
 
-So `Settlements.creditResources` computes every delta, validates every resulting ledger, and rebuilds
+So `Settlements.applyResourceChanges` computes every delta, validates every resulting ledger, and rebuilds
 the two snapshots **once**: **4.29 ms, 13.3 ms, 307 ms** at the three sizes, an **18x** and then a
 **476x** improvement where both were measurable. The added machinery is one record and one method. The
 single-settlement `creditResource` is untouched and still serves commands.
@@ -908,6 +908,59 @@ section is the real production workload, and it needed the batch for a different
 **every simulated day**, so an O(n²) cost is not a rare operation but a permanent tax on the server.
 That distinction — a rare sweep versus a per-day pass — is the whole argument for earning a batch
 commit rather than living with the quadratic.
+
+## Measured: the daily consumption pass, and the batch commit's second real caller
+
+`MeasureHouseholdConsumptionCostTest`, run with `--info` on 2026-09-26. The fixture is 1,000, 10,000
+or 100,000 settlements, each holding two households of two people, so 8,000 to 800,000 people and
+2,000 to 200,000 households — small households spread across settlements, not one pathological
+membership shape. Records are restored rather than created through the API, so the fixture is not
+what is being timed. The harness runs both the batched pass and a naive per-settlement debit, asserts
+they leave identical ledgers, and prints the same machine as the two preceding sections.
+
+| Settlements | people | households | derive demand | aggregate | **batched pass** | batch allocates | **naive pass** | naive allocates | speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 8,000 | 2,000 | 1.176 ms | 1.342 ms | **4.605 ms** | 7.85 MiB | **85.691 ms** | 114.56 MiB | **19x** |
+| 10,000 | 80,000 | 20,000 | 4.289 ms | 4.739 ms | **15.373 ms** | 73.18 MiB | **6.5 s** | 10,616.88 MiB | **421x** |
+| 100,000 | 800,000 | 200,000 | 17.434 ms | 21.818 ms | **378.091 ms** | 754.20 MiB | not measured | n/a | n/a |
+
+**The read side is linear, and no new index was earned.** `derive demand` is the whole walk of the
+world's households, consulting each member's current liveness: 1.18 ms, 4.29 ms, 17.43 ms — 3.6x then
+4.1x for each 10x, which is linear, and the fact that the smallest figure is not the fastest is the
+absence of the JIT artifact the production and routine sections recorded.
+
+That column is the answer to the obvious quadratic. Deriving demand by asking each settlement to find
+its own households and count their members would be O(settlements x households), and it is easy to
+write by accident because nothing on a `Settlement` record points at its households. Walking the
+households once and bucketing by settlement is linear and needs no structure at all. A
+per-settlement household index would be a data structure serving a query that one 17 ms walk answers
+for 200,000 households, once a day, and it is not added. `aggregate` — the loop that turns per-
+settlement demand into affordable debits — is 4 ms on top at the largest size.
+
+**The write side earned the batch a second time, harder.** The naive path — one `debitResource` per
+settlement, each rebuilding both immutable snapshots — costs 85.7 ms at 1,000 settlements and **6.5 s
+at 10,000**, allocating **10.6 GiB**. The 100,000 case was not run, for the reason the production
+section gives: extrapolating the same shape puts it in the region of ten minutes and a terabyte per
+simulated day, and the run does not complete inside a ten-minute budget on this machine. Reporting it
+as not measured is the honest form of the finding.
+
+The batch is **19x** faster where both fit in a sane run and **421x** at 10,000. Both subsystems that
+touch a resource ledger every day now commit through the same `Settlements.applyResourceChanges`, so
+there is still exactly one resource batch architecture in the model — and the generalization it needed
+was small, because the second caller turned out to want the same three things: compute every change,
+validate every resulting ledger, rebuild both snapshots once.
+
+**The batched pass is not linear at the largest size** — 15.4 ms to 378 ms is 25x for 10x — and the
+reason is the same as production's: 754 MiB of allocation puts the pass against the garbage
+collector rather than into arithmetic. The arithmetic is the 21.8 ms `aggregate` column. The pass went
+from unusable to comfortably sub-second, which is the whole result.
+
+**Two earlier measurements stand and are not replaced by this one.** Task 22's ~34-second 10k
+accounting sweep is the shape a *command* sweeping a world would take, and the production section's
+6.4 s naive 10k figure is a credit rather than a debit — both were the same quadratic and both
+remain the record for their own workload. The useful comparison is between the two daily passes and
+their batch: production went 476x and consumption 421x, which is what two callers of the same
+mechanism earning the same shape looks like.
 
 ## What we know is fast, and why
 

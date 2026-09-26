@@ -60,6 +60,18 @@ Each of these has at least one test that fails if the property is broken.
 | A batched credit equals the same credits applied one at a time, preserves the creation order, and leaves an untouched settlement identical by identity | `FoodProductionTest` |
 | A batch is whole-batch atomic: one refused credit, or one overflow, mutates **no** settlement, while the single operation stays per-operation atomic | `FoodProductionTest` |
 | The production pass consults no `WorldView` at all: a world whose every method throws still harvests | `FoodProductionTest` |
+| One living household member demands one food unit per day, and members of several households in one settlement aggregate exactly; households in different settlements share neither demand nor food | `HouseholdConsumptionTest` |
+| A dead household member demands nothing and **stays a member** — consumption never edits a household, and death is a retained identity rather than a removal | `HouseholdConsumptionTest` |
+| A living person in no household is excluded under the stated V0 rule, so a settlement's demand is a lower bound and the command says so | `HouseholdConsumptionTest` |
+| Semantic location and occupation change nothing about demand: a person at home, at work, at the settlement and employed are all one unit | `HouseholdConsumptionTest` |
+| Sufficient food is debited exactly and an exact stock reaches zero; insufficient food is spent completely and the ledger never goes negative; an empty store is a successful pass that consumed nothing | `HouseholdConsumptionTest` |
+| `TIMBER` is untouched, ordinary ticks eat nothing, and one day boundary consumes exactly once | `HouseholdConsumptionTest` |
+| Production runs before consumption at the shared boundary, so newly produced food is eaten the same day and the day ends on the mathematically expected remainder | `HouseholdConsumptionTest` |
+| A world **refuses to construct** when its subsystems are registered out of the declared order, so production-before-consumption is checked rather than assumed | `HouseholdConsumptionTest` |
+| A batched debit equals the same debits applied one at a time, a shortage across a whole world does not fail the batch, and a refused or impossible debit mutates nothing while creation order and untouched-record identity survive | `HouseholdConsumptionTest` |
+| The demand query and the pass that spends it cannot disagree; the subsystem declares its identity, daily cadence and its position immediately after production | `HouseholdConsumptionTest` |
+| Consumption consults no `WorldView` at all, records no history fact, and two identical worlds eat identically | `HouseholdConsumptionTest` |
+| A save/reload preserves the remainder exactly, neither replays a consumed day mid-day nor needs any marker to avoid it, and the boundary it next reaches consumes one more day | `HouseholdConsumptionTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
 | Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
@@ -1096,7 +1108,35 @@ here, and the real server logs a failed subsystem pass rather than quietly skipp
   mid-day 23, so the world had not been charged a second harvest for the day it restarted in. The
   next harvest is the next one, not a repeat of the last.
 
-The temporary world copy and the `server.properties` backup were both removed afterwards.
+The temporary world copy and the `server.properties` backup were both removed afterwards after both
+this pass and the one below.
+
+**A tenth dedicated-server pass on 2026-09-26 covered the consumption slice**, on a copy of the
+development world at schema 18, which needed no migration — the ledger it reads was already on disk,
+which is the point of a derived demand. Six subsystems are now registered and the startup line reads
+`... food-production, household-consumption`.
+
+- **Two settlements with the arithmetic worked out by hand, and the day boundary matched it
+  exactly.** *Testia* got a four-member household of whom three were laborers and the fourth a
+  craftsman, and started on `food: 0`. `/citystates resource info 3` predicted
+  `produces 6, spends 4 of the 6 available, leaves 2`. *Famine* got an eight-member household, no
+  laborers at all, and was credited 3 food, predicting
+  `produces 0, spends 3 of the 3 available, leaves 0, and is short by 5`.
+  At the boundary **Testia read `food: 2` and Famine read `food: 0`**, with `timber` 0 in both.
+  Testia is the sharper of the two: it began with nothing, so it could only end on 2 if production had
+  run *before* consumption and the day's own harvest had been available to eat that same day. With the
+  order the other way round it would have spent 0 and left 6.
+- **A settlement that cannot feed itself did not fail.** Famine wanted 8 and held 3. It spent the 3,
+  ended at 0 rather than below it, and the pass reported success. There is no error in the log, and
+  no ledger anywhere in the world holds a negative quantity.
+- **Eating and harvesting recorded nothing.** The world went from 9 facts to 11 across the whole
+  session: one founding fact each for Testia and Famine. The two harvest passes and the two
+  consumption passes added **zero** — daily eating is a state change, not an event.
+- **Save, restart, reload, and no replay of a day already eaten.** After `save-all flush` and a clean
+  stop the restart logged no upgrade and read back `food: 2` and `food: 0`, still mid-day 23. The
+  restart fell inside a day whose consumption had already been applied, and it was neither charged
+  again nor replayed — there is no marker in the file, because there is no accumulated state that
+  could need one.
 
 ## What these layers have already caught
 
@@ -1122,6 +1162,13 @@ Worth keeping, because each one argues for a layer that looks like overhead unti
    replaces it (19.5 ms for a million people) alongside the one that does not, and the difference is
    the argument for the bucketing. Neither index nor query was added, because a once-a-day walk of
    nineteen milliseconds is not a bottleneck worth a data structure.
+5. **A varargs fixture that silently made one member instead of four, by the core layer.** The
+   household helper was written as `household(world, settlement, int... members)` and called as
+   `household(world, 1, 4)`, so the `4` became a single-element array: every fixture had a one-person
+   household, and the demand rule looked like it charged one unit per *household* when it charges one
+   per member. Nineteen of the twenty-three tests failed, but they failed on quantities rather than on
+   structure, and the shape of the failure — every result short by a constant — is what identified it.
+   A fixture whose parameter list silently collapses two numbers into one is worth reading twice.
 
 The shared lesson: a green test run is evidence about a run, not about the property. When a test
 asserts something structural (an order, an invariant), it should assert it in a way that could not
@@ -1643,6 +1690,43 @@ asserts what it measures: that a lookup is a read, that a credit applies exactly
 removes exactly the amount asked, and that a credit/debit pass leaves every settlement holding what it
 held.
 
+### A daily meal: one linear walk, one batch, and a shortage that is not a failure
+
+Measured 2026-09-26 with the committed `MeasureHouseholdConsumptionCostTest` (run with `--info`), at
+1,000, 10,000 and 100,000 settlements, each holding two households of two people — small households
+spread across settlements rather than one pathological membership shape, so 8,000 to 800,000 people
+and 2,000 to 200,000 households. Records are restored rather than created through the API.
+
+| Settlements | people | households | derive demand | aggregate | batched pass | naive pass | speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 8,000 | 2,000 | 1.176 ms | 1.342 ms | 4.605 ms | 85.691 ms | 19x |
+| 10,000 | 80,000 | 20,000 | 4.289 ms | 4.739 ms | 15.373 ms | 6.5 s | 421x |
+| 100,000 | 800,000 | 200,000 | 17.434 ms | 21.818 ms | 378.091 ms | not measured | n/a |
+
+The `derive demand` column is the whole walk of the world's households, consulting each member's
+current liveness: 3.6x then 4.1x for each 10x, which is linear. That column is the answer to the
+obvious quadratic — deriving demand by asking each settlement to find its own households and count
+their members is O(settlements x households) and is easy to write by accident, because nothing on a
+`Settlement` record points at its households. No per-settlement household index was added, because a
+17 ms walk once a day for 200,000 households is not a measured bottleneck and the index would be
+infrastructure for a diagnostic.
+
+The naive column is the pass as it would have been written without the batch: one `debitResource` per
+settlement, each rebuilding both immutable snapshots. It allocates 115 MiB at 1,000 settlements and
+**10.6 GiB** at 10,000, and at 100,000 it did not finish inside a ten-minute budget — reported as not
+measured, the same way the harvest harness reports the same shape at the same size.
+
+The batched column is what the subsystem does, and it is the second real caller of the commit
+`applyDailyPopulationStep` earned. `Settlements.applyResourceChanges` was generalized to take any
+change — increasing or decreasing — rather than a second batch architecture written beside it. The
+harness asserts both implementations leave identical ledgers, so the speedup is a real one rather
+than a difference in what was computed.
+
+**The 100,000 figure is 25x for a 10x increase, and that is the garbage collector.** 754 MiB of
+allocation puts the pass against the collector rather than into arithmetic; the arithmetic is the
+21.8 ms `aggregate` column. The pass went from unusable to comfortably sub-second, which is the whole
+result, and it is the same conclusion the harvest reached with the same mechanism.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1671,11 +1755,11 @@ tested" from "not testable yet"; this section is the former.
   the slice deliberately does not decide what happens to a household, its other members or its home
   when someone leaves. When something needs that transition, it needs the decision first and the test
   second, and the note is here so it is not discovered as an omission;
-- no test for a whole-world resource sweep through the **single-operation** path, because the only
-  world-wide resource pass the model has is the daily harvest and it uses the batched commit. The
-  per-record path is quadratic and that is measured and recorded ([PERFORMANCE.md](PERFORMANCE.md)); a
-  future world-sweeping command would inherit the same shape, which is why the measurement is kept
-  rather than deleted;
+- no test for a whole-world resource sweep through the **single-operation** path, because both
+  world-wide resource passes the model has — the daily harvest and the daily meal — use the batched
+  commit. The per-record path is quadratic and that is measured and recorded for each of them
+  ([PERFORMANCE.md](PERFORMANCE.md)); a future world-sweeping command would inherit the same shape,
+  which is why the measurements are kept rather than deleted;
 - no test for *removing or replacing* a kinship relation, because there is no such operation either:
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred
@@ -1689,5 +1773,15 @@ tested" from "not testable yet"; this section is the former.
   infant mortality are not modelled. The operation itself — its refusals, its atomicity, its fact and
   its persistence — is tested (`BirthTest`, `SimulationDataCodecTest`, `SimulationCommandsTest`); the
   rules that would call it on their own do not exist yet
-  ([ADR-0017](adr/0017-birth-transaction.md)).
+  ([ADR-0017](adr/0017-birth-transaction.md));
+- no test for *what a shortage does*, because nothing does. A settlement can now end a day at zero
+  food, and there is no shortage counter, no hunger state, no health effect and no effect on
+  population, birth or death to test. The accounting is tested — the affordable debit, the refusal to
+  go negative, the exact remainder, the diagnostic's naming of a shortfall — and what follows from
+  the remainder is a modelling decision about people that has not been made
+  ([ADR-0024](adr/0024-household-consumption.md));
+- no test for *who gets a household*, because nothing creates one except an operator. A living person
+  in no household demands no food at all, so a settlement's demand is a lower bound; the exclusion
+  and the command's admission of it are tested, and household formation is not decided
+  ([ADR-0024](adr/0024-household-consumption.md)).
 

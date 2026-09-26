@@ -5,6 +5,7 @@ import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
+import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
@@ -133,7 +134,8 @@ public final class ServerSimulation {
         // docs/adr/0023-food-production.md.
         WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
-                new WorkRoutineSubsystem(), new FoodProductionSubsystem()));
+                new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
+                new HouseholdConsumptionSubsystem()));
         simulation.restoreTick(restored.tick());
         int invalidatedProjections = simulation.recoverPersonProjections();
 
