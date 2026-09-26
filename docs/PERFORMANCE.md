@@ -527,11 +527,59 @@ noise rather than a trick.** These are single-shot millisecond figures and the 1
 with the least warmed code; the harness prints the parts beside the whole so the comparison is
 visible. The property the numbers support is the shape, not the third digit.
 
-**Nothing was changed for it.** Fifty-four milliseconds is the worst case in a
+**Nothing was changed for it at the time.** Fifty-four milliseconds is the worst case in a
 hundred-thousand-person world, a birth is one deliberate command or story beat, and the
 second-use-case rule applies exactly as it did to founding and households: a feature that brings a
 settlement's children into the world in one pass is the one that would need a bulk operation
 ([ADR-0017](adr/0017-birth-transaction.md)).
+
+### The birth path's focused fix: one person rebuild instead of three
+
+2026-09-25, later the same day, same environment; `MeasureBirthCostTest` reworked to take the best of
+five warmed rounds on freshly restored state per figure. The table above is kept as the baseline,
+measured single-shot on the earlier harness. The finding: the person side of the transaction rebuilt
+the immutable index and creation-ordered list three times — once for `create`, once per
+`assignParent` — and measured accordingly. The fix is a birth-specific commit on `Persons`: the
+newborn's record is constructed once with both parents already present, and the collection is rebuilt
+once. The reworked harness measures the composed path beside the focused one in the same run, so the
+before figures stay re-derivable, and reports the allocation delta of each.
+
+| People | person commit (`createBorn`) | composed person path (create + 2 assignments) | household commit | history append | **whole birth** | refusal |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.193 ms | 1.037 ms | 0.143 ms | 0.21 µs | **0.226 ms** | 35.0 µs |
+| 10,000 | 0.625 ms | 3.813 ms | 0.454 ms | 0.15 µs | **1.091 ms** | 36.7 µs |
+| 100,000 | 7.181 ms | 24.069 ms | 2.362 ms | 0.08 µs | **8.667 ms** | 42.9 µs |
+
+| People | person commit allocated | composed person path allocated | whole birth allocated |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 0.12 MiB | 0.36 MiB | 0.14 MiB |
+| 10,000 | 1.19 MiB | 3.51 MiB | 1.31 MiB |
+| 100,000 | 12.68 MiB | 37.28 MiB | 13.84 MiB |
+
+**The person side is 3.35× faster and allocates 2.94× less at 100,000 people, and the arithmetic
+explains why: three snapshot rebuilds became one.** Under this harness's own protocol the composed
+person path (24.1 ms) plus the household commit (2.4 ms) is what one birth paid before, and the
+whole birth now measures 8.7 ms. The historical single-shot figure from the baseline table is
+54.2 ms at the same size; the two protocols differ — best of five warmed rounds against one unwarmed
+run — so both are on record rather than one replacing the other. The refusal path is unchanged and
+O(1): about 40 µs, dominated by constructing the exception, and it writes nothing.
+
+**The remaining cost is exactly the one copy the immutable design requires, and it is reported
+rather than engineered around.** A person commit copies the identity index and the creation-ordered
+list once each; a household commit copies its collection once; together they are the 13.84 MiB and
+8.7 ms above. Removing that would mean mutable canonical collections, a structure-of-arrays layout
+or a persistent tree, none of which this project adopts without a feature that needs it. The
+small-world case did not regress: the 1,000-person whole birth measures 0.226 ms against the
+composed path's 1.037 ms plus a household commit.
+
+**Validation was not weakened for the speed.** The parent-existence check moved into the
+birth-specific commit and still runs before any mutation, so a refusal consumes no identity. The
+ancestry walk it skips is unnecessary for a freshly allocated id — no stored parent edge can name an
+identity that did not exist when the edge was written — and the record itself still refuses more
+than two parents, a repeated parent and a self-parent. An equivalence test asserts that the focused
+path produces exactly the canonical people, households and history lists, the final person and the
+next allocated id that the composed operations produce
+([TESTING.md](TESTING.md#one-birth-transaction-the-parts-the-whole-and-the-world-it-writes)).
 
 ## What we know is fast, and why
 
@@ -562,13 +610,17 @@ Not a benchmark — a list of properties the code has by construction, each with
   ([PERFORMANCE.md](PERFORMANCE.md#measured-the-construction-pass)).
 - **Households are never ticked either, and every relation about them is a lookup or a scan over
   state that exists with no chunk, entity or block.** No subsystem reads them, so their whole cost
-  is the operator commands that change them and the one-pass load
-  ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
-- **A birth is one transaction, not a hidden sweep.** Its identity, two parent links, household
-  membership and one fact are written together, and each is the same copy-on-write mutation the
-  model already measures: 1.4 ms, 7.4 ms and 54.2 ms for the whole transaction in worlds of 1,000,
-  10,000 and 100,000 people, with the fact append flat and a refused birth writing nothing at all
+  is the operator commands that change them and the one-pass load  ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
+- **A birth is one transaction with one rebuild per collection.**
+ Its identity, two parent links,
+  household membership and one fact are written together; the newborn's record is constructed once
+  and the people collection is rebuilt once, then the household once. Best-of-five warmed figures:
+  0.226 ms, 1.091 ms and 8.667 ms for the whole birth in worlds of 1,000, 10,000 and 100,000 people,
+  allocating 0.14 MiB, 1.31 MiB and 13.84 MiB, with the fact append flat and a refused birth writing
+  nothing at all. The same run measures the composition it replaced at 1.037 ms, 3.813 ms and
+  24.069 ms on the person side alone
   ([PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction)).
+
 - **Age is a subtraction, not a system.** A person's birth is one optional tick and their lifetime
   at any time is one comparison and one subtraction; there is no aging subsystem, no stored age and
   no sweep, so advancing a hundred thousand people through thousands of ticks costs 0.167 ms and

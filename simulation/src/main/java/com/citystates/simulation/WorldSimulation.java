@@ -161,6 +161,13 @@ public final class WorldSimulation {
      * a caller chooses, and joins the household's settlement because that membership is part of the
      * same commit.
      *
+     * <p>The commit is one pass per collection: the newborn's record is constructed once with both
+     * parents already present, so the people collection is rebuilt once instead of once per relation,
+     * and the household is rebuilt once. That is the whole of the birth path's measured cost — one
+     * copy-on-write snapshot each of people and households, plus an append — and the composition it
+     * replaced is kept honest by an equivalence test beside the birth tests. See
+     * {@code docs/PERFORMANCE.md}.
+     *
      * <p>A parent needs no other relationship to the birth: not a spouse of the other parent, not a
      * member of the newborn's household, and not even a member of the newborn's settlement. The model
      * records that two ids are the parents of a third, and nothing more — which is what keeps this
@@ -196,10 +203,9 @@ public final class WorldSimulation {
                     + " because history already holds a fact at tick " + latest.tick());
         });
 
-        Person newborn = context.persons().create(name, household.settlementId(), now);
-        context.persons().assignParent(newborn.id(), firstParentId);
-        Person born = context.persons().assignParent(newborn.id(), secondParentId);
-        addHouseholdMember(householdId, newborn.id());
+        Person born = context.persons().createBorn(name, household.settlementId(), now,
+                List.of(firstParentId, secondParentId));
+        addHouseholdMember(householdId, born.id());
         context.history().record(new PersonBorn(now, born));
         return born;
     }

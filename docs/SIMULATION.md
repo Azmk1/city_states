@@ -256,7 +256,9 @@ WorldSimulation.birthPerson(String name, PersonId firstParentId, PersonId second
   creates people by itself owes its own decision ([ADR-0017](adr/0017-birth-transaction.md)).
 
 One birth is O(people + households) because the collections are copy-on-write, in the same shape as
-founding a settlement and creating a household; the components and the cost are measured in
+founding a settlement and creating a household; the newborn's record is constructed once, already
+carrying both parents, so each collection is rebuilt once per birth rather than once per relation.
+The components and the cost are measured in
 [PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction).
 
 ## Building

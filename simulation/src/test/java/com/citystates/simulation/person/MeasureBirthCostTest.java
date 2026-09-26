@@ -1,6 +1,7 @@
 package com.citystates.simulation.person;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
@@ -31,6 +32,15 @@ class MeasureBirthCostTest {
     private static final SettlementId AQUILEIA = SettlementId.of(1L);
     private static final long NOW = 2_000L;
 
+    /** Best of this many warmed rounds: each round restores fresh state and runs the operation once. */
+    private static final int ROUNDS = 5;
+
+    /** History appends are constant-time, so one round measures many and divides. */
+    private static final int APPENDS_PER_ROUND = 1_000;
+
+    /** Null when this JVM cannot report per-thread allocation; the figures are then printed as n/a. */
+    private static final com.sun.management.ThreadMXBean ALLOCATION_BEAN = allocationBean();
+
     private static final WorldView NO_WORLD = new WorldView() {
         @Override
         public long worldGameTime() {
@@ -44,78 +54,168 @@ class MeasureBirthCostTest {
     };
 
     /**
-     * One birth, its parts, and the save/reload of the world it produced.
+     * One birth, both person-side commit paths, its parts, its refusals, and the save/reload of the
+     * world it produced.
      *
-     * <p>The parts are measured on freshly restored state, because the collections are
-     * copy-on-write: measuring an operation on state that has already been mutated would charge it
-     * for the previous mutation's copy. The whole transaction is measured on a fresh world, which is
-     * what a running server does, and the save-side figure is the document shape a real save
-     * validates.
+     * <p>Every mutation figure is the best of {@value #ROUNDS} warmed rounds on freshly restored
+     * state, because the collections are copy-on-write: a second mutation on the same collection
+     * would pay for copying the first. Measuring both the focused person commit
+     * ({@code createBorn}) and the composition it replaced (create, then one assignment per parent)
+     * in the same run is deliberate — the before figures stay re-derivable rather than only
+     * remembered.
      */
     @Test
     void measureOneBirthAtRepresentativeWorldSizes() {
-        // Warm every path once on a tiny world so the figures below are compiled code.
+        // Warm the paths once on a tiny world so the first measured size is not the first run.
         birthIn(freshWorld(100));
 
         for (int size : List.of(1_000, 10_000, 100_000)) {
             List<Person> population = population(size);
             List<Household> households = households(size);
-            Settlement settlement = settlement();
 
-            Persons creators = Persons.restore(population);
-            long createStart = System.nanoTime();
-            Person created = creators.create("New", AQUILEIA, SimulationTime.of(NOW));
-            long createNanos = System.nanoTime() - createStart;
+            long personCommitNanos = Long.MAX_VALUE;
+            long personCommitAlloc = -1L;
+            Person committed = null;
+            long oldPersonPathNanos = Long.MAX_VALUE;
+            long oldPersonPathAlloc = -1L;
+            for (int round = 0; round < ROUNDS; round++) {
+                Persons people = Persons.restore(population);
+                long before = allocatedBytes();
+                long start = System.nanoTime();
+                Person created = people.createBorn("New", AQUILEIA, SimulationTime.of(NOW),
+                        List.of(PersonId.of(1L), PersonId.of(2L)));
+                long nanos = System.nanoTime() - start;
+                long alloc = allocatedSince(before);
+                if (nanos < personCommitNanos) {
+                    personCommitNanos = nanos;
+                    personCommitAlloc = alloc;
+                    committed = created;
+                }
 
-            Persons parents = Persons.restore(population);
-            long parentStart = System.nanoTime();
-            parents.assignParent(PersonId.of(1L), PersonId.of(2L));
-            long parentNanos = System.nanoTime() - parentStart;
+                Persons composed = Persons.restore(population);
+                long composedBefore = allocatedBytes();
+                long composedStart = System.nanoTime();
+                Person stepwise = composed.create("New", AQUILEIA, SimulationTime.of(NOW));
+                composed.assignParent(stepwise.id(), PersonId.of(1L));
+                composed.assignParent(stepwise.id(), PersonId.of(2L));
+                long composedNanos = System.nanoTime() - composedStart;
+                long composedAlloc = allocatedSince(composedBefore);
+                if (composedNanos < oldPersonPathNanos) {
+                    oldPersonPathNanos = composedNanos;
+                    oldPersonPathAlloc = composedAlloc;
+                }
+            }
 
-            Households joined = Households.restore(households);
-            long memberStart = System.nanoTime();
-            joined.addMember(HouseholdId.of(1L), PersonId.of(size));
-            long memberNanos = System.nanoTime() - memberStart;
+            long householdCommitNanos = Long.MAX_VALUE;
+            for (int round = 0; round < ROUNDS; round++) {
+                Households joined = Households.restore(households);
+                long start = System.nanoTime();
+                joined.addMember(HouseholdId.of(1L), PersonId.of(size));
+                long nanos = System.nanoTime() - start;
+                if (nanos < householdCommitNanos) {
+                    householdCommitNanos = nanos;
+                }
+            }
 
-            WorldHistory history = WorldHistory.empty();
-            history.record(new SettlementFounded(SimulationTime.ZERO, settlement));
-            long factStart = System.nanoTime();
-            history.record(birthFact(created));
-            long factNanos = System.nanoTime() - factStart;
+            long historyAppendNanos = Long.MAX_VALUE;
+            for (int round = 0; round < ROUNDS; round++) {
+                WorldHistory history = WorldHistory.empty();
+                history.record(new SettlementFounded(SimulationTime.ZERO, settlement()));
+                long start = System.nanoTime();
+                for (int i = 0; i < APPENDS_PER_ROUND; i++) {
+                    history.record(birthFact(committed));
+                }
+                long perAppend = (System.nanoTime() - start) / APPENDS_PER_ROUND;
+                if (perAppend < historyAppendNanos) {
+                    historyAppendNanos = perAppend;
+                }
+            }
 
-            WorldSimulation world = freshWorld(size);
-            long birthStart = System.nanoTime();
-            Person born = birthIn(world);
-            long birthNanos = System.nanoTime() - birthStart;
+            long birthNanos = Long.MAX_VALUE;
+            long birthAlloc = -1L;
+            Person born = null;
+            WorldSimulation bornWorld = null;
+            for (int round = 0; round < ROUNDS; round++) {
+                WorldSimulation world = freshWorld(size);
+                long before = allocatedBytes();
+                long start = System.nanoTime();
+                Person candidate = birthIn(world);
+                long nanos = System.nanoTime() - start;
+                long alloc = allocatedSince(before);
+                if (nanos < birthNanos) {
+                    birthNanos = nanos;
+                    birthAlloc = alloc;
+                    born = candidate;
+                    bornWorld = world;
+                }
+            }
 
-            SimulationData data = savedData(world, settlement);
-            long validateStart = System.nanoTime();
-            new SimulationData(SimulationData.CURRENT_VERSION, NOW, SimulationData.DEFAULT_SEED,
-                    data.settlements(), data.people(), data.buildings(), data.households(), data.history());
-            long validateNanos = System.nanoTime() - validateStart;
+            long refusalNanos = Long.MAX_VALUE;
+            for (int round = 0; round < ROUNDS; round++) {
+                WorldSimulation world = freshWorld(size);
+                long start = System.nanoTime();
+                try {
+                    world.birthPerson("Refused", PersonId.of(1L), PersonId.of(1L), HouseholdId.of(1L));
+                    throw new AssertionError("a birth naming one parent twice must be refused");
+                } catch (IllegalArgumentException expected) {
+                    // The refusal is the measurement.
+                }
+                long nanos = System.nanoTime() - start;
+                if (nanos < refusalNanos) {
+                    refusalNanos = nanos;
+                }
+                assertEquals(size, world.persons().size(), "a refused birth writes no person");
+                assertEquals(1, world.history().size(), "a refused birth appends no fact");
+            }
 
-            long reloadStart = System.nanoTime();
-            Persons restoredPeople = Persons.restore(data.people());
-            Households restoredHouseholds = Households.restore(data.households());
-            WorldHistory restoredHistory = WorldHistory.restore(data.history());
-            long reloadNanos = System.nanoTime() - reloadStart;
+            SimulationData data = savedData(bornWorld, settlement());
+            long validateNanos = Long.MAX_VALUE;
+            long reloadNanos = Long.MAX_VALUE;
+            for (int round = 0; round < ROUNDS; round++) {
+                long validateStart = System.nanoTime();
+                new SimulationData(SimulationData.CURRENT_VERSION, NOW, SimulationData.DEFAULT_SEED,
+                        data.settlements(), data.people(), data.buildings(), data.households(),
+                        data.history());
+                validateNanos = Math.min(validateNanos, System.nanoTime() - validateStart);
+
+                long reloadStart = System.nanoTime();
+                Persons restoredPeople = Persons.restore(data.people());
+                Households restoredHouseholds = Households.restore(data.households());
+                WorldHistory restoredHistory = WorldHistory.restore(data.history());
+                reloadNanos = Math.min(reloadNanos, System.nanoTime() - reloadStart);
+
+                assertEquals(size + 1, restoredPeople.size());
+                assertEquals(born, restoredPeople.find(born.id()).orElseThrow());
+                assertEquals(Optional.of(SimulationTime.of(NOW)),
+                        restoredPeople.find(born.id()).orElseThrow().birthAt());
+                assertEquals(Optional.of(HouseholdId.of(1L)),
+                        restoredHouseholds.householdOf(born.id()).map(Household::id));
+                assertEquals(2, restoredHistory.size());
+                assertEquals(PersonBorn.class, restoredHistory.all().get(1).getClass());
+            }
 
             // The identities are asserted, not assumed: a timing harness that silently measured a
-            // refused transaction would be worse than no harness.
-            assertEquals(size + 1, restoredPeople.size());
-            assertEquals(born.id(), restoredPeople.find(born.id()).orElseThrow().id());
-            assertEquals(Optional.of(SimulationTime.of(NOW)),
-                    restoredPeople.find(born.id()).orElseThrow().birthAt());
+            // refused or different transaction would be worse than no harness.
+            assertEquals(size + 1, bornWorld.persons().size());
+            assertEquals(born, bornWorld.persons().find(born.id()).orElseThrow());
+            assertEquals(Optional.of(SimulationTime.of(NOW)), born.birthAt());
+            assertEquals(List.of(PersonId.of(1L), PersonId.of(2L)), born.parents(),
+                    "both parent links are present in order on the committed record");
             assertEquals(Optional.of(HouseholdId.of(1L)),
-                    restoredHouseholds.householdOf(born.id()).map(Household::id));
-            assertEquals(2, restoredHistory.size());
-            assertEquals(PersonBorn.class, restoredHistory.all().get(1).getClass());
+                    bornWorld.householdOf(born.id()).map(Household::id));
+            assertEquals(2, bornWorld.history().size());
+            assertEquals(PersonBorn.class, bornWorld.history().all().get(1).getClass());
+            assertTrue(ALLOCATION_BEAN == null || birthAlloc > 0L,
+                    "an available allocation bean must report a positive birth cost");
 
-            System.out.printf("birth n=%d create=%.3fms assignParent=%.3fms addMember=%.3fms "
-                            + "historyAppend=%.1fns birthTxn=%.3fms validate=%.3fms reload=%.3fms%n",
-                    size, createNanos / 1_000_000.0, parentNanos / 1_000_000.0,
-                    memberNanos / 1_000_000.0, factNanos / 1.0, birthNanos / 1_000_000.0,
-                    validateNanos / 1_000_000.0, reloadNanos / 1_000_000.0);
+            System.out.printf("birth n=%d personCommit=%.3fms oldPersonPath=%.3fms householdCommit=%.3fms "
+                            + "historyAppend=%.2fus birthTxn=%.3fms refusal=%.2fus validate=%.3fms "
+                            + "reload=%.3fms personCommitAlloc=%s oldPersonPathAlloc=%s birthAlloc=%s%n",
+                    size, personCommitNanos / 1_000_000.0, oldPersonPathNanos / 1_000_000.0,
+                    householdCommitNanos / 1_000_000.0, historyAppendNanos / 1_000.0,
+                    birthNanos / 1_000_000.0, refusalNanos / 1_000.0, validateNanos / 1_000_000.0,
+                    reloadNanos / 1_000_000.0, mebibytes(personCommitAlloc),
+                    mebibytes(oldPersonPathAlloc), mebibytes(birthAlloc));
         }
     }
 
@@ -172,5 +272,35 @@ class MeasureBirthCostTest {
 
     private static Settlement settlement() {
         return new Settlement(AQUILEIA, "A", SimulationTime.ZERO, WorldPosition.overworld(0, 0));
+    }
+
+    private static String mebibytes(long bytes) {
+        return bytes < 0L ? "n/a" : String.format("%.2fMiB", bytes / (1024.0 * 1024.0));
+    }
+
+    private static long allocatedBytes() {
+        return ALLOCATION_BEAN == null
+                ? -1L
+                : ALLOCATION_BEAN.getThreadAllocatedBytes(Thread.currentThread().threadId());
+    }
+
+    private static long allocatedSince(long before) {
+        long after = allocatedBytes();
+        return before < 0L || after < 0L ? -1L : after - before;
+    }
+
+    private static com.sun.management.ThreadMXBean allocationBean() {
+        try {
+            java.lang.management.ThreadMXBean bean = java.lang.management.ManagementFactory.getThreadMXBean();
+            if (bean instanceof com.sun.management.ThreadMXBean allocated) {
+                if (!allocated.isThreadAllocatedMemoryEnabled()) {
+                    allocated.setThreadAllocatedMemoryEnabled(true);
+                }
+                return allocated.isThreadAllocatedMemoryEnabled() ? allocated : null;
+            }
+        } catch (UnsupportedOperationException | SecurityException unavailable) {
+            return null;
+        }
+        return null;
     }
 }

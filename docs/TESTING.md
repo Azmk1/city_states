@@ -87,6 +87,7 @@ Each of these has at least one test that fails if the property is broken.
 | A birth fact names a person the document holds, born at the fact's own tick, with at most one birth fact per person | `BirthTest`, `SimulationDataCodecTest` |
 | A schema 13 world gains no birth facts, even for a person whose birth time is known | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A person born through the transaction is exactly the person that comes back after a save, reload and restart | `BirthTest`, `SimulationDataCodecTest` |
+| A birth committed by the focused one-record path is canonically identical to the create-then-assign-then-join composition it replaced, down to the next allocated id | `BirthTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -315,6 +316,10 @@ transaction is the one place where several pieces of state must agree or none of
   individual operations would apply and they all run before the first write;
 - **the parents need not be anything else** — not spouses, not members of the newborn's household,
   not even in its settlement — while the newborn's settlement is the household's;
+- **the focused commit is behaviorally invisible**: a birth through the transaction and the same birth
+  built by create, then one parent at a time, then joining, then recording produce equal people,
+  households and history lists, the same final person and the same next allocated id — and a refused
+  person-side commit consumes no identity;
 - the refusals name what is missing: a dead parent, an unknown household, an unknown parent, two
   names for one parent;
 - save/reload restores the exact person, the exact fact snapshot and the membership, and a reloaded
@@ -1136,7 +1141,8 @@ wrong about what it held constant. A measurement of the *look* is not a measurem
 ### One birth transaction: the parts, the whole, and the world it writes
 
 Measured 2026-09-25 with the committed `MeasureBirthCostTest` (run with `--info`), at 1,000, 10,000
-and 100,000 people, with households grouped in tens and one founding fact in history. The parts were
+and 100,000 people, with households grouped in tens and one founding fact in history. **The table
+below is the first, single-shot version of the harness and is kept as the baseline.** The parts were
 each measured on freshly restored state, because the collections are copy-on-write and a second
 mutation on the same collection would pay for copying the first; the whole transaction and the
 save/reload shape were measured on genuinely fresh worlds.
@@ -1153,10 +1159,29 @@ constant-time noise. The harness asserts what it measured — the newborn exists
 tick as its birth time, both parents, the household membership, and a `person_born` fact as the
 second fact — because a harness that measured a refused transaction would be worse than none.
 
-**Nothing was changed for it.** Fifty-four milliseconds is the worst case in a hundred-thousand-person
-world, a birth is one deliberate command or story beat, and the second-use-case rule applies exactly
-as it did to founding and households: a feature that brings a settlement's children into the world in
-one pass is the one that would need a bulk operation.
+**The birth path's first version carried three person-side rebuilds, and the harness found it.**
+`birthPerson` composed four operations — `create`, one `assignParent` per parent, `addMember` — and
+because every mutation of `Persons` rebuilds its immutable index and creation-ordered list, the
+person side copied a hundred-thousand-entry map and list **three times** per birth. The focused fix
+constructs the newborn's record once, already carrying both parents, and rebuilds the collection
+once; the composition is still measured in the same run so the before numbers stay re-derivable. The
+harness was also reworked to take the best of five warmed rounds per figure and to report the
+allocation delta of each path, which is what makes the two-protocol comparison honest.
+
+| People | person commit (`createBorn`) | composed person path (create + 2 assignments) | household commit | history append | **whole birth** | refusal |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.193 ms | 1.037 ms | 0.143 ms | 0.21 µs | **0.226 ms** | 35.0 µs |
+| 10,000 | 0.625 ms | 3.813 ms | 0.454 ms | 0.15 µs | **1.091 ms** | 36.7 µs |
+| 100,000 | 7.181 ms | 24.069 ms | 2.362 ms | 0.08 µs | **8.667 ms** | 42.9 µs |
+
+**The person side is 3.35× faster and allocates 2.94× less at 100,000 people — 24.07 ms and
+37.28 MiB became 7.18 ms and 12.68 MiB — and the whole birth measures 8.67 ms and 13.84 MiB.** The
+remaining cost is exactly the one copy per collection the immutable design requires; removing it
+would mean mutable canonical collections or a different layout, which is a decision no feature has
+earned. Nothing about the result changed: an equivalence test beside the birth tests asserts that the
+focused path produces the same canonical people, households and history lists, the same final person
+and the same next allocated id as the composed operations, and the refusal path still consumes no
+identity.
 
 ## What is not tested yet
 

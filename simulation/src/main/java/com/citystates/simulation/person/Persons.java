@@ -92,7 +92,55 @@ public final class Persons {
         Objects.requireNonNull(settlementId, "settlementId");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
                 Optional.empty(), birthAt);
+        return commitNew(person);
+    }
 
+    /**
+     * Creates one person already carrying a known birth time and their parents, in the order given.
+     *
+     * <p>This is the birth-specific commit, and it exists for one measured reason: the birth
+     * transaction used to build the same person in three steps — create, then one assignment per
+     * parent — and every step rebuilt this collection's immutable index and creation-ordered list.
+     * The newborn's record is constructed once, in its final valid state, and the collection is
+     * rebuilt once, which is the minimum an immutable snapshot can pay and the whole of the saving.
+     * Nothing about the result differs from the composed path; that is asserted by an equivalence
+     * test beside the birth tests.
+     *
+     * <p>Parent ids must name people this collection holds, checked here because it is the
+     * authoritative identity index; the existence check runs after the record is constructed and
+     * before anything is committed, so a refusal consumes no identity. The ancestry walk that
+     * {@link #assignParent} performs is deliberately absent: a freshly allocated id cannot be an
+     * ancestor of anybody, because every stored parent edge was written against an identity that
+     * already existed and no existing person can name an id that has never been allocated. The
+     * record itself still refuses more than two parents, a repeated parent and a self-parent.
+     *
+     * <p>This is not a general transaction engine, and {@link #create} and {@link #assignParent}
+     * remain the path for every other use: changing an existing person's kinship, or creating an
+     * abstract person, still goes through the operations that own those invariants.
+     *
+     * @throws IllegalArgumentException if a parent id names no person, or the record itself is
+     *     invalid (name, birth time, or parent list shape)
+     */
+    public Person createBorn(String name, SettlementId settlementId, SimulationTime birthAt,
+            List<PersonId> parents) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        Objects.requireNonNull(birthAt, "birthAt");
+        Objects.requireNonNull(parents, "parents");
+        Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, parents,
+                Optional.empty(), Optional.of(birthAt));
+        for (PersonId parent : parents) {
+            require(parent);
+        }
+        return commitNew(person);
+    }
+
+    /**
+     * One rebuild of the immutable identity index and the creation-ordered list, from a record that
+     * is already final. Every creation path ends here so there is exactly one commit shape to get
+     * right, and no caller can observe a partially initialized person: the record is constructed,
+     * fully validated, before this method is entered, and the two snapshots are replaced together.
+     */
+    private Person commitNew(Person person) {
         Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
         updatedById.put(person.id(), person);
         List<Person> updatedInOrder = new ArrayList<>(ordered.size() + 1);

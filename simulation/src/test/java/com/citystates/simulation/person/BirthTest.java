@@ -292,6 +292,69 @@ class BirthTest {
     }
 
     // ------------------------------------------------------------------------------------------
+    // Equivalence with the composition the focused commit replaced
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * The optimization removing intermediate states must be behaviorally invisible.
+     *
+     * <p>Two identical worlds: one born through {@code birthPerson}, one built by the operations the
+     * transaction used before the focused commit — create, assign one parent at a time, join the
+     * household, record the fact. Every canonical list, the final person and the next allocated id
+     * must be equal, because the focused path is allowed to commit the same result in fewer
+     * rebuilds and nothing else.
+     */
+    @Test
+    void theBirthTransactionCommitsExactlyWhatTheComposedOperationsCommit() {
+        WorldSimulation focused = world();
+        WorldSimulation composed = world();
+        for (WorldSimulation simulation : List.of(focused, composed)) {
+            simulation.createPerson("Lucia", AQUILEIA);
+            simulation.createPerson("Marco", AQUILEIA);
+            Household household = simulation.createHousehold(AQUILEIA);
+            simulation.addHouseholdMember(household.id(), PersonId.of(1L));
+            simulation.restoreTick(900L);
+        }
+
+        Person born = focused.birthPerson("Giulia", PersonId.of(1L), PersonId.of(2L), HouseholdId.of(1L));
+
+        Person stepwise = composed.persons().create("Giulia", AQUILEIA, SimulationTime.of(900L));
+        composed.persons().assignParent(stepwise.id(), PersonId.of(1L));
+        stepwise = composed.persons().assignParent(stepwise.id(), PersonId.of(2L));
+        composed.households().addMember(HouseholdId.of(1L), stepwise.id());
+        composed.history().record(new PersonBorn(SimulationTime.of(900L), stepwise));
+
+        assertEquals(stepwise, born, "the focused commit must produce the same final person");
+        assertEquals(composed.persons().all(), focused.persons().all());
+        assertEquals(composed.households().all(), focused.households().all());
+        assertEquals(composed.history().all(), focused.history().all());
+        assertEquals(composed.settlements().all(), focused.settlements().all());
+        assertEquals(composed.persons().create("Next", AQUILEIA).id(),
+                focused.persons().create("Next", AQUILEIA).id(),
+                "the next allocation is the same in both worlds");
+    }
+
+    /**
+     * The record is constructed and every parent checked before either the identity counter or a
+     * collection snapshot moves, so a refused person-side commit consumes no identity at all.
+     */
+    @Test
+    void aRefusedPersonSideCommitConsumesNoIdentityAndChangesNothing() {
+        WorldSimulation simulation = world();
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        List<Person> before = simulation.persons().all();
+
+        assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
+                "Giulia", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id(), PersonId.of(99L))));
+        assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
+                "  ", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id())));
+
+        assertEquals(before, simulation.persons().all(), "a refused commit writes no person");
+        assertEquals(PersonId.of(2L), simulation.createPerson("Marco", AQUILEIA).id(),
+                "the refused commits consumed no identity");
+    }
+
+    // ------------------------------------------------------------------------------------------
     // Persistence and the document's own rules
     // ------------------------------------------------------------------------------------------
 

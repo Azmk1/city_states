@@ -121,6 +121,16 @@ household membership and exactly one historical fact together, or writes nothing
   membership are the components and the fact append is constant-time noise. This is the same shape
   founding and household creation already have, current operations are one per command, and nothing
   is optimised ahead of a second use case that would make it matter.
+- **The transaction's person side was then made one commit instead of three, because the measurement
+  said so.** The first version composed `create` plus one `assignParent` per parent, and each of
+  those rebuilt the immutable people index and creation-ordered list; the composed path measured
+  24.069 ms and 37.28 MiB at 100,000 people against 7.181 ms and 12.68 MiB for a birth-specific
+  commit that constructs the newborn's record once with both parents already present. The whole
+  birth is 8.667 ms there (13.84 MiB), the baseline single-shot figures above stay on record, and
+  the remaining cost is the one unavoidable copy per collection — see
+  [PERFORMANCE.md](../PERFORMANCE.md#the-birth-paths-focused-fix-one-person-rebuild-instead-of-three).
+  The semantics did not move: an equivalence test asserts the same canonical result, and the
+  parent-existence check still runs before any mutation.
 - **What would make this bigger is a feature, not a shortcut.** Pregnancy as a duration before a
   birth, fertility and inheritance rules, age categories, education, surnames, or a story that
   populates a new settlement's households in one pass each get their own decision here, with the
