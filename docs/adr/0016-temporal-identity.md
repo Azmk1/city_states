@@ -1,7 +1,7 @@
 # ADR-0016: A birth is a stored tick and an age is a subtraction
 
 Date: 2026-09-25
-Status: accepted
+Status: accepted; the "birth is not yet history" consequence superseded in part on 2026-09-25
 
 ## Context
 
@@ -95,6 +95,10 @@ clock; nothing stores an age and nothing ages anybody.**
 - **Birth is not yet history.** No `PersonBorn` fact is recorded, for the same reason ordinary
   population movement records none: history is a record of deliberate, significant events, and
   deciding that a birth is one is Birth V0's decision to make.
+  **Superseded in part (2026-09-25).** [ADR-0017](0017-birth-transaction.md) made that decision: a
+  birth is one deliberate transaction that records exactly one `PersonBorn` fact. Everything else
+  here — an optional stored birth tick, a derived age, no aging pass, no invented birth in a
+  migration — is unchanged and is what the transaction builds on.
 - **What would make this bigger is a feature, not a shortcut.** A rule that creates people with a
   real birth time, a calendar, age categories, fertility, education or mortality each get their own
   decision here rather than being anticipated now; the numbers to compare against are on record.

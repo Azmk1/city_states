@@ -27,11 +27,13 @@ import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -249,6 +251,97 @@ class SimulationDataCodecTest {
         PersonDied death = (PersonDied) decoded.history().get(1);
         assertEquals(SimulationTime.of(40L), death.at());
         assertEquals(dead, death.person());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Births
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * The whole birth transaction survives the bytes: the person, both parent ids, the household
+     * membership and the one fact, whose type is written explicitly rather than inferred.
+     */
+    @Test
+    void roundTripsABirthAndItsPersonBornFactThroughNbt() {
+        SimulationData data = dataWithBirth();
+
+        CompoundTag encoded = encode(data);
+
+        ListTag history = encoded.getList(PersistedFields.HISTORY).orElseThrow();
+        assertEquals(2, history.size(), "one founding and one birth");
+        CompoundTag birthFact = (CompoundTag) history.get(1);
+        assertEquals("person_born", birthFact.getString(PersistedFields.HISTORY_TYPE).orElseThrow());
+        assertEquals(2_400L, birthFact.getLong(PersistedFields.HISTORY_AT).orElseThrow());
+        CompoundTag newborn = birthFact.getCompound(PersistedFields.HISTORY_PERSON).orElseThrow();
+        assertEquals(3L, newborn.getLong(PersistedFields.PERSON_ID).orElseThrow());
+        assertEquals(2_400L, newborn.getLong(PersistedFields.PERSON_BIRTH_TICK).orElseThrow(),
+                "the snapshot carries the exact birth tick as the fact's own time");
+        assertEquals(List.of(1L, 2L),
+                newborn.getList(PersistedFields.PERSON_PARENTS).orElseThrow().stream()
+                        .map(tag -> ((net.minecraft.nbt.LongTag) tag).longValue()).toList());
+
+        SimulationData decoded = decode(encoded);
+
+        assertEquals(data, decoded);
+        assertEquals(3, decoded.people().size());
+        PersonBorn birth = (PersonBorn) decoded.history().get(1);
+        assertEquals(SimulationTime.of(2_400L), birth.at());
+        assertEquals(decoded.people().get(2), birth.newborn());
+        assertEquals(List.of(PersonId.of(1L), PersonId.of(2L)), birth.newborn().parents(),
+                "the fact carries the parent ids the birth recorded");
+    }
+
+    /**
+     * The v13-to-v14 link through real NBT: a world that recorded a known birth time but predates
+     * the fact type keeps the timestamp and gains no fact, because a birth time is evidence of a
+     * recorded state, not of a recorded event.
+     */
+    @Test
+    void schemaThirteenDocumentsGainNoBirthFactsButKeepKnownBirthTimes() {
+        CompoundTag writtenByVersionThirteen = encode(dataWithBirth());
+        writtenByVersionThirteen.putInt(PersistedFields.DATA_VERSION, 13);
+        ListTag history = writtenByVersionThirteen.getList(PersistedFields.HISTORY).orElseThrow();
+        for (int i = history.size() - 1; i >= 0; i--) {
+            if ("person_born".equals(((CompoundTag) history.get(i))
+                    .getString(PersistedFields.HISTORY_TYPE).orElse(null))) {
+                history.remove(i);
+            }
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionThirteen));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(Optional.of(SimulationTime.of(2_400L)), migrated.people().get(2).birthAt(),
+                "the known birth time is carried forward untouched");
+        assertEquals(1, migrated.history().size(), "no birth fact is invented for a pre-schema-14 world");
+        assertTrue(migrated.history().stream().noneMatch(PersonBorn.class::isInstance));
+    }
+
+    /** Every birth fact that cannot describe its world is an unreadable document, not a repair job. */
+    @Test
+    void rejectsBirthFactsThatCannotDescribeTheirWorld() {
+        CompoundTag missingPerson = encode(dataWithBirth());
+        history(missingPerson, 1).getCompound(PersistedFields.HISTORY_PERSON).orElseThrow()
+                .putLong(PersistedFields.PERSON_ID, 99L);
+        assertUndecodable(missingPerson, "a birth fact naming a person the world does not have");
+
+        CompoundTag contradictoryTime = encode(dataWithBirth());
+        history(contradictoryTime, 1).putLong(PersistedFields.HISTORY_AT, 2_401L);
+        assertUndecodable(contradictoryTime,
+                "a birth fact whose time disagrees with the person it carries");
+
+        CompoundTag twoBirths = encode(dataWithBirth());
+        twoBirths.getList(PersistedFields.HISTORY).orElseThrow().add(history(twoBirths, 1).copy());
+        assertUndecodable(twoBirths, "a person with two birth facts");
+
+        CompoundTag deadNewborn = encode(dataWithBirth());
+        history(deadNewborn, 1).getCompound(PersistedFields.HISTORY_PERSON).orElseThrow()
+                .putBoolean(PersistedFields.PERSON_LIFE_STATE, false);
+        assertUndecodable(deadNewborn, "a birth fact carrying a dead person");
+
+        CompoundTag unknownType = encode(dataWithBirth());
+        history(unknownType, 1).putString(PersistedFields.HISTORY_TYPE, "person_resurrected");
+        assertUndecodable(unknownType, "an unknown historical fact type");
     }
 
     @Test
@@ -862,6 +955,28 @@ class SimulationDataCodecTest {
                 simulation.settlements().all(), people.all(), history.all());
     }
 
+    /** Built through the typed birth transaction, including the one fact it records. */
+    private static SimulationData dataWithBirth() {
+        Persons people = Persons.empty();
+        Households households = Households.empty();
+        WorldHistory history = WorldHistory.empty();
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD, Settlements.empty(), history,
+                        new SimulationRandom(SEED), people, Buildings.empty(), households),
+                List.of());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        Household household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.restoreTick(2_400L);
+        simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        return new SimulationData(
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED,
+                simulation.settlements().all(), people.all(), simulation.buildings().all(),
+                households.all(), history.all());
+    }
+
     private static SimulationData dataWithHistory() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();
@@ -1279,6 +1394,11 @@ class SimulationDataCodecTest {
     /** The household list in a freshly encoded document, so a test can corrupt one field. */
     private static CompoundTag household(CompoundTag document, int index) {
         return (CompoundTag) document.getList(PersistedFields.HOUSEHOLDS).orElseThrow().get(index);
+    }
+
+    /** The history list in a freshly encoded document, so a test can corrupt one fact. */
+    private static CompoundTag history(CompoundTag document, int index) {
+        return (CompoundTag) document.getList(PersistedFields.HISTORY).orElseThrow().get(index);
     }
 
     private static CompoundTag person(CompoundTag document, int index) {

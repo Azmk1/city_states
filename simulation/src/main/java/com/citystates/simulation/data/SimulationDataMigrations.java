@@ -48,7 +48,10 @@ import java.util.Objects;
  * with no {@code birth_tick} has an <b>unknown</b> birth time, permanently: no world start, no
  * settlement founding and no person-creation tick is a valid stand-in for a birth that was never
  * recorded, so a pre-schema-13 person is not given one — see
- * {@code docs/adr/0016-temporal-identity.md}.
+ * {@code docs/adr/0016-temporal-identity.md}. And a world that predates the {@code person_born} fact
+ * type gains no birth facts, even for people whose birth time is known: a known timestamp is not
+ * evidence that the system recorded the birth, and history means "this was recorded" — see
+ * {@code docs/adr/0017-birth-transaction.md}.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -90,7 +93,8 @@ public final class SimulationDataMigrations {
             Map.entry(9, data -> stampAs(10, data)),
             Map.entry(10, data -> stampAs(11, data)),
             Map.entry(11, data -> stampAs(12, data)),
-            Map.entry(12, data -> stampAs(13, data)));
+            Map.entry(12, data -> stampAs(13, data)),
+            Map.entry(13, data -> stampAs(14, data)));
 
     private SimulationDataMigrations() {
     }

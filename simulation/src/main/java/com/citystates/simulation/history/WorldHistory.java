@@ -1,8 +1,10 @@
 package com.citystates.simulation.history;
 
+import com.citystates.simulation.SimulationTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * The world's history: an append-only, chronologically ordered sequence of facts.
@@ -72,6 +74,17 @@ public final class WorldHistory {
         }
         facts.add(fact);
         latestTick = at;
+    }
+
+    /**
+     * The time of the newest recorded fact, or empty when nothing has been recorded.
+     *
+     * <p>Read without copying, so a caller that must decide whether a fact <i>can</i> be recorded can
+     * ask before changing anything else — which is how a multi-part domain operation validates its
+     * whole transaction before committing any of it.
+     */
+    public Optional<SimulationTime> latestAt() {
+        return facts.isEmpty() ? Optional.empty() : Optional.of(SimulationTime.of(latestTick));
     }
 
     /** Every fact, oldest first. An immutable copy that later records cannot change. */

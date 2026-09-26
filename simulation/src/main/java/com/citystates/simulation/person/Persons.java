@@ -70,10 +70,28 @@ public final class Persons {
                 immutableSnapshot(spouseOwnerById), highestId + 1L);
     }
 
-    /** Creates one person with the next deterministic id. */
+    /** Creates one person with the next deterministic id and an unknown birth time. */
     public Person create(String name, SettlementId settlementId) {
+        return create(name, settlementId, Optional.empty());
+    }
+
+    /**
+     * Creates one person with the next deterministic id, born at the given time.
+     *
+     * <p>The same allocation the unknown-birth path uses — this model has one identity source, not
+     * two — differing only in the birth time the record carries. The birth operation on
+     * {@code WorldSimulation} is the intended caller; nothing here checks that the time is the
+     * current clock, which is a rule of the domain operation rather than of storage.
+     */
+    public Person create(String name, SettlementId settlementId, SimulationTime birthAt) {
+        Objects.requireNonNull(birthAt, "birthAt");
+        return create(name, settlementId, Optional.of(birthAt));
+    }
+
+    private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt) {
         Objects.requireNonNull(settlementId, "settlementId");
-        Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false);
+        Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
+                Optional.empty(), birthAt);
 
         Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
         updatedById.put(person.id(), person);

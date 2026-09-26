@@ -132,3 +132,7 @@ other direction is derived.**
   anticipated now. History in particular records no kinship event: a parent assignment is ordinary
   state movement, and a fact per assignment is exactly the bug
   [ADR-0006](0006-world-history.md) exists to prevent.
+  **In part (2026-09-25).** The birth rule now exists as one deliberate transaction that establishes
+  both parent links ([ADR-0017](0017-birth-transaction.md)); inheritance, the relationship lifecycle
+  and a history fact per assignment are still deferred, and a parent assignment on its own still
+  records nothing.

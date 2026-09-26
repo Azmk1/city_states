@@ -12,6 +12,7 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.data.PersistedFields;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
@@ -44,11 +45,11 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
- *       location and no history, schema 3 files have no population, schema 4 files have no *        subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
-     * files have no buildings, schema 9 files have no construction progress on a building, schema
-     * 10 files have no households, schema 11 files have no kinship, and schema 12 files have no
-     * birth time; all of them must still
-     * decode. The
+ *       location and no history, schema 3 files have no population, schema 4 files have no
+ *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
+ *       files have no buildings, schema 9 files have no construction progress on a building, schema
+ *       10 files have no households, schema 11 files have no kinship, schema 12 files have no birth
+ *       time, and schema 13 files have no birth facts; all of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
@@ -60,6 +61,7 @@ final class SimulationDataCodec {
 
     private static final String SETTLEMENT_FOUNDED_TYPE = "settlement_founded";
     private static final String PERSON_DIED_TYPE = "person_died";
+    private static final String PERSON_BORN_TYPE = "person_born";
 
     /**
      * The dimension a settlement sits in, always written and tolerated as absent.
@@ -363,6 +365,17 @@ final class SimulationDataCodec {
             .apply(instance, (type, at, person) -> new PersonDied(SimulationTime.of(at), person)));
 
     /**
+     * A birth fact snapshots the newborn as the birth transaction left them: alive, born at the
+     * fact's own time, and carrying the parent ids the birth recorded. It is the newest fact type
+     * (schema 14), so a file written before it can only mean a world where no birth was recorded.
+     */
+    private static final Codec<PersonBorn> PERSON_BORN_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    historyType(PERSON_BORN_TYPE).forGetter(ignored -> PERSON_BORN_TYPE),
+                    Codec.LONG.fieldOf(PersistedFields.HISTORY_AT).forGetter(fact -> fact.at().tick()),
+                    PERSON_CODEC.fieldOf(PersistedFields.HISTORY_PERSON).forGetter(PersonBorn::newborn))
+            .apply(instance, (type, at, newborn) -> new PersonBorn(SimulationTime.of(at), newborn)));
+
+    /**
      * Dispatches the closed fact union by its persisted type. A missing type is the schema 3 to 7
      * founding-only shape; schema 8 always writes both fact types explicitly.
      */
@@ -379,6 +392,10 @@ final class SimulationDataCodec {
                 return PERSON_DIED_CODEC.decode(ops, input)
                         .map(decoded -> decoded.mapFirst(fact -> (HistoricalFact) fact));
             }
+            if (PERSON_BORN_TYPE.equals(type)) {
+                return PERSON_BORN_CODEC.decode(ops, input)
+                        .map(decoded -> decoded.mapFirst(fact -> (HistoricalFact) fact));
+            }
             return DataResult.error(() -> "unknown historical fact type: " + type);
         }
 
@@ -389,6 +406,9 @@ final class SimulationDataCodec {
             }
             if (fact instanceof PersonDied died) {
                 return PERSON_DIED_CODEC.encode(died, ops, input);
+            }
+            if (fact instanceof PersonBorn born) {
+                return PERSON_BORN_CODEC.encode(born, ops, input);
             }
             return DataResult.error(() -> "unknown historical fact type: " + fact.getClass().getSimpleName());
         }

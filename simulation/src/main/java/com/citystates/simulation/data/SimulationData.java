@@ -3,6 +3,9 @@ package com.citystates.simulation.data;
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonBorn;
+import com.citystates.simulation.history.PersonDied;
+import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
@@ -83,9 +86,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>11</b> — adds logical households: membership and an optional home building.
      *   <li><b>12</b> — adds ordered parent ids and one canonical spouse link to each person.
      *   <li><b>13</b> — adds an optional known birth time to each person; absent means unknown.
+     *   <li><b>14</b> — adds the {@code person_born} historical fact type.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 13;
+    public static final int CURRENT_VERSION = 14;
 
     public SimulationData {
         if (tick < 0L) {
@@ -146,6 +150,59 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             }
         }
         checkHouseholds(households, settlementIds, personOwners, buildingOwners);
+        checkHistory(history, peopleById);
+    }
+
+    /**
+     * Rejects history that cannot describe the world it is stored with.
+     *
+     * <p>A person is never deleted, so a fact about somebody who is not in the people list is a
+     * document that lost a person rather than a world where an identity ceased to exist; the load
+     * path refuses it instead of leaving history pointing at nobody. A birth fact is held to two more
+     * rules. Its birth time is stored twice — once on the person and once as the fact's own time — and
+     * a file where they disagree is not a file we understand, the same way a founding fact whose time
+     * disagrees with its settlement is refused. And a person is born once: two birth facts for one
+     * identity is a document the model cannot have produced, because the only thing that writes one is
+     * the birth operation, which creates the identity it describes.
+     *
+     * <p>The "birth after the document's tick" contradiction needs no check here: a birth fact must
+     * carry a person born at its own time, and a person born after the tick the document was written
+     * at is already refused where people are validated.
+     */
+    private static void checkHistory(List<HistoricalFact> history, Map<PersonId, Person> peopleById) {
+        Set<PersonId> born = new HashSet<>();
+        for (HistoricalFact fact : history) {
+            switch (fact) {
+                case PersonBorn birth -> {
+                    PersonId id = birth.newborn().id();
+                    Person person = peopleById.get(id);
+                    if (person == null) {
+                        throw new IllegalArgumentException(
+                                "history records a birth for missing person " + id.value());
+                    }
+                    if (!person.birthAt().map(bornAt -> bornAt.tick() == birth.at().tick()).orElse(false)) {
+                        throw new IllegalArgumentException("person " + id.value() + " was born at "
+                                + person.birthAt().map(bornAt -> "tick " + bornAt.tick())
+                                        .orElse("an unknown time")
+                                + " but history records the birth at tick " + birth.at().tick());
+                    }
+                    if (!born.add(id)) {
+                        throw new IllegalArgumentException(
+                                "person " + id.value() + " has more than one birth fact");
+                    }
+                }
+                case PersonDied death -> {
+                    if (!peopleById.containsKey(death.person().id())) {
+                        throw new IllegalArgumentException(
+                                "history records a death for missing person "
+                                        + death.person().id().value());
+                    }
+                }
+                case SettlementFounded ignored -> {
+                    // A founding fact carries its own settlement rather than a person reference.
+                }
+            }
+        }
     }
 
     /**

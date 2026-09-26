@@ -23,6 +23,7 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
@@ -112,6 +113,7 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("dematerialize"));
         assertNotNull(person.getChild("parent"));
         assertNotNull(person.getChild("spouse"));
+        assertNotNull(person.getChild("birth"));
         var building = root.getChild("building");
         assertNotNull(building);
         assertNotNull(building.getChild("create"));
@@ -124,7 +126,7 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
         assertEquals(7, root.getChildren().size());
-        assertEquals(6, person.getChildren().size());
+        assertEquals(7, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -237,11 +239,20 @@ class SimulationCommandsTest {
                 "citystates person info 1",
                 "citystates person parent 3 1",
                 "citystates person spouse 1 2",
+                "citystates person birth Giulia 1 2 1",
                 "citystates person materialize 1 8 64 8",
                 "citystates person dematerialize 1")) {
             ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
             assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
         }
+
+        CommandContext<CommandSourceStack> context = dispatcher
+                .parse("citystates person birth Giulia 1 2 3", source)
+                .getContext().build("citystates person birth");
+        assertEquals("Giulia", StringArgumentType.getString(context, "name"));
+        assertEquals(1L, LongArgumentType.getLong(context, "firstParent"));
+        assertEquals(2L, LongArgumentType.getLong(context, "secondParent"));
+        assertEquals(3L, LongArgumentType.getLong(context, "household"));
     }
 
     @Test
@@ -393,6 +404,7 @@ class SimulationCommandsTest {
         assertTrue(active.contains("parents: none"), active);
         assertTrue(active.contains("children: none"), active);
         assertTrue(active.contains("spouse: none"), active);
+        assertTrue(active.contains("household: none"), active);
         assertTrue(active.contains("birth: unknown"), active);
         assertTrue(active.contains("elapsed lifetime: unknown"), active);
         assertTrue(active.contains("life: alive"), active);
@@ -456,6 +468,39 @@ class SimulationCommandsTest {
         assertTrue(bornInfo.contains("elapsed lifetime: 3000 tick(s)"), bornInfo);
         assertTrue(unknownInfo.contains("birth: unknown"), unknownInfo);
         assertTrue(unknownInfo.contains("elapsed lifetime: unknown"), unknownInfo);
+    }
+
+    /**
+     * The two command outputs a birth changes: the person shows a known birth time, both parents and
+     * the household they joined, and the newborn's settlement reports the birth in its history in
+     * the same shape as every other fact.
+     */
+    @Test
+    void aBirthShowsInThePersonsInfoAndInTheSettlementsHistory() {
+        WorldSimulation simulation = grownWorld();
+        Person first = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person second = simulation.createPerson("Marco", SettlementId.of(1L));
+        Household household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), first.id());
+
+        Person born = simulation.birthPerson("Giulia", first.id(), second.id(), household.id());
+
+        String person = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
+        assertTrue(person.contains("parents: " + first.id().value() + ", " + second.id().value()), person);
+        assertTrue(person.contains("household: " + household.id().value()), person);
+        assertTrue(person.contains("birth: tick 120000"), person);
+        assertTrue(person.contains("elapsed lifetime: 0 tick(s)"), person);
+
+        String settlement = String.join("\n",
+                SimulationCommands.inspectLines(simulation, SettlementId.of(1L)));
+        assertTrue(settlement.contains("history: 2 fact(s)"), settlement);
+        assertTrue(settlement.contains("tick 120000 - person " + born.id().value()
+                + " born at tick 120000"), settlement);
+
+        // A birth is the newborn's settlement's fact, not the other settlement's.
+        String other = String.join("\n",
+                SimulationCommands.inspectLines(simulation, SettlementId.of(2L)));
+        assertFalse(other.contains("born at tick"), other);
     }
 
     /**

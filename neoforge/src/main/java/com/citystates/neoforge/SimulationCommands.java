@@ -10,6 +10,7 @@ import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
@@ -123,6 +124,13 @@ public final class SimulationCommands {
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
                                         .executes(SimulationCommands::createPerson))))
+                .then(Commands.literal("birth")
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("firstParent", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("secondParent", LongArgumentType.longArg(1L))
+                                                .then(Commands.argument("household",
+                                                                LongArgumentType.longArg(1L))
+                                                        .executes(SimulationCommands::birthPerson))))))
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectPerson)))
@@ -298,6 +306,39 @@ public final class SimulationCommands {
                     "Created person " + person.id().value() + " \"" + person.name()
                             + "\" in settlement " + settlementId.value() + ".",
                     "The logical person is persistent and currently has no physical entity."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    /**
+     * The one command that runs the birth transaction. It goes through {@link WorldSimulation}, so
+     * the identity, both parent links, the household membership and the historical fact are
+     * committed by the model together; nothing here can create half of a birth.
+     */
+    private static int birthPerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        String name = StringArgumentType.getString(context, "name");
+        PersonId firstParentId = PersonId.of(LongArgumentType.getLong(context, "firstParent"));
+        PersonId secondParentId = PersonId.of(LongArgumentType.getLong(context, "secondParent"));
+        HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
+        try {
+            Person born = simulation.birthPerson(name, firstParentId, secondParentId, householdId);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Person " + born.id().value() + " \"" + born.name() + "\" was born at tick "
+                            + born.birthAt().orElseThrow().tick() + " in settlement "
+                            + born.settlementId().value() + ".",
+                    "Parents: person " + firstParentId.value() + " and person "
+                            + secondParentId.value() + ". Household: " + householdId.value()
+                            + " (the newborn is a member already).",
+                    "The identity, both parent links, the household membership and the birth fact were"
+                            + " committed together, and a rejected birth would have changed nothing."));
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
@@ -680,6 +721,9 @@ public final class SimulationCommands {
                     .orElse("none");
             String birth = person.birthAt().map(bornAt -> "tick " + bornAt.tick())
                     .orElse("unknown");
+            String household = simulation.householdOf(id)
+                    .map(householdOf -> Long.toString(householdOf.id().value()))
+                    .orElse("none");
             long now = simulation.tickCount();
             String lifetime;
             if (person.birthAt().isEmpty()) {
@@ -695,6 +739,7 @@ public final class SimulationCommands {
                     "Person " + person.id().value(),
                     "  name: " + person.name(),
                     "  settlement: " + person.settlementId().value(),
+                    "  household: " + household,
                     "  parents: " + (parents.isEmpty() ? "none" : parents),
                     "  children: " + (children.isEmpty() ? "none" : children),
                     "  spouse: " + spouse,
@@ -840,6 +885,7 @@ public final class SimulationCommands {
         return switch (fact) {
             case SettlementFounded founded -> founded.settlement().id().equals(id);
             case PersonDied died -> died.person().settlementId().equals(id);
+            case PersonBorn born -> born.newborn().settlementId().equals(id);
         };
     }
 
@@ -849,6 +895,8 @@ public final class SimulationCommands {
                     + " with population " + founded.settlement().population();
             case PersonDied died -> "person " + died.person().id().value() + " died at tick "
                     + died.at().tick();
+            case PersonBorn born -> "person " + born.newborn().id().value() + " born at tick "
+                    + born.at().tick();
         };
     }
 

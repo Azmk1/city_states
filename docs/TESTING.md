@@ -81,6 +81,12 @@ Each of these has at least one test that fails if the property is broken.
 | Advancing time does no per-person work: a large population is not rewritten, and no aging subsystem exists | `TemporalIdentityTest`, `MeasureTemporalCostTest` |
 | Death preserves the birth time, and a dead person still has an age at any past tick | `TemporalIdentityTest` |
 | A schema 12 file loads with unknown birth times, and a known birth later than the document's clock is rejected | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| A birth commits one identity, an exact birth time, both parent links, a household membership and exactly one fact — or changes nothing at all | `BirthTest`, `SimulationCommandsTest` |
+| A refused birth consumes no identity, writes no relation, moves no membership and appends no fact | `BirthTest` |
+| Two distinct living parents are required, and a dead person cannot become the parent of somebody born later | `BirthTest` |
+| A birth fact names a person the document holds, born at the fact's own tick, with at most one birth fact per person | `BirthTest`, `SimulationDataCodecTest` |
+| A schema 13 world gains no birth facts, even for a person whose birth time is known | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| A person born through the transaction is exactly the person that comes back after a save, reload and restart | `BirthTest`, `SimulationDataCodecTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -294,6 +300,30 @@ claim is not that time is stored but that **nothing has to happen** for a person
   while a birth before a settlement's founding is accepted, because people can predate settlements;
 - advancing time leaves kinship, household membership, projection state and history identical.
 
+The birth rules ([ADR-0017](adr/0017-birth-transaction.md)) are pinned as a group, because the
+transaction is the one place where several pieces of state must agree or none of them may exist:
+
+- **one birth writes exactly five things** — one identity, the operation's own tick as the birth
+  time, both parent links in the order they were named, the household membership and one `PersonBorn`
+  fact whose snapshot carries the parent ids — so history can say who the parents were without
+  joining into live state;
+- **a refused birth changes nothing at all**: after a duplicate parent, a missing parent and a dead
+  parent were each refused, the people, households and history lists were equal to what they were and
+  the next successful birth took the identity the failures did not consume;
+- **the time is the operation's, not the caller's**, and a world whose clock is behind its newest
+  recorded fact refuses before writing anything, because the pre-checks are exactly the rules the
+  individual operations would apply and they all run before the first write;
+- **the parents need not be anything else** — not spouses, not members of the newborn's household,
+  not even in its settlement — while the newborn's settlement is the household's;
+- the refusals name what is missing: a dead parent, an unknown household, an unknown parent, two
+  names for one parent;
+- save/reload restores the exact person, the exact fact snapshot and the membership, and a reloaded
+  world continues the sequence: the next birth takes the next id and appends the next fact;
+- a document with a birth fact naming a missing person, a birth fact whose tick disagrees with the
+  person's stored birth time, two birth facts for one person, or a death fact whose person is missing
+  is rejected rather than repaired — and a schema 13 document, which has no birth facts, gains none
+  even when a person's birth time is known.
+
 There is no GameTest for kinship, for the same reason there is none for households: an abstract
 relation reaches no level. It has no block, no entity and no chunk, so there is no seam between the
 core and the world for an in-game test to cross. What the adapter contributes is the codec and the
@@ -364,6 +394,11 @@ What it pins:
   otherwise, so absence is the encoding of "unknown" rather than a default; a real schema 12 document
   with no such field loads every person with an unknown birth time, and a document whose known birth
   is later than the tick it was written at is rejected rather than repaired;
+- schema 14 writes `person_born` as an explicit third fact type and round-trips the newborn snapshot,
+  parent ids included, exactly; a birth fact naming a person the document does not hold, carrying a
+  dead person, whose time disagrees with the person it carries, an unknown fact type, or two birth
+  facts for one person are all rejected rather than repaired, and a real schema 13 document with no
+  birth facts loads with the birth times it had and gains none;
 
 ## What the command tests cover, and what they cannot
 
@@ -380,8 +415,11 @@ The command surface is tested in the glue, without a server, in three groups:
   obvious future "simplification" back to `word()` would otherwise be invisible until someone
   typed the command.
 - **What the commands report.** Every line of output is asserted: the status block (including the
-  read-only warning), the list, and an inspection with its own history and *not* another's. These
-  are static functions over a `WorldSimulation`, which is why they need neither a server nor a game.
+  read-only warning), the list, and an inspection with its own history and *not* another's. A birth
+  shows up the same way: `person info` reports the birth tick, both parents in order and the
+  household the person joined, the newborn's settlement lists the birth in its history, and the other
+  settlement's history does not. These are static functions over a `WorldSimulation`, which is why
+  they need neither a server nor a game.
 
 **Not covered, and stated rather than implied:** the handlers' Brigadier plumbing (argument
 extraction, `sendSuccess`/`sendFailure`, return codes) and the transition from a real
@@ -781,10 +819,26 @@ world now holding v12 kinship:
   an elapsed lifetime that had grown with the clock (`289145 tick(s)`). The three sessions ended with
   zero error, exception or severe lines.
 
-**What this pass could not reach** is a birth time created by gameplay, because the operation that
-would do that is deliberately not in this slice: the debug `createPerson` keeps producing an
-unknown-birth person, and Birth V0 owns the real one. The known-birth path through the real codec is
-covered by `SimulationDataCodecTest`, which round-trips it through real NBT.
+**The gap that pass could not reach — a birth time created by gameplay — was closed the same day by
+an eighth dedicated-server pass**, against the same development world at schema 13:
+
+- **The real v13 → v14 migration, with nothing invented.** The server logged `Upgraded simulation
+  data from schema v13 to v14` and reported the same `2 settlement(s), 31 person(s), 0 household(s),
+  3 historical fact(s)`. `person info 2` still returned `birth: tick 240000`, and no `person_born`
+  fact appeared anywhere, although a birth time existed that could have been turned into one.
+- **A birth through the real transaction.** `household create 2` and then
+  `person birth Giulia 2 3 1` returned person 32, born at the operation's own tick (529461) in
+  settlement 2, with parents 2 and 3 and household 1 already recorded. `person info 32` showed the
+  birth tick, both parents and the household; `household info 1` listed Giulia as its member;
+  `person info 2` gained `children: 32`; and `info 2` gained
+  `tick 529461 - person 32 born at tick 529461` in its history.
+- **A refused birth left the world untouched.** `person birth Refused 2 2 1` — the same parent named
+  twice — was refused with the model's own message, and the status that followed still reported 32
+  people, 1 household with 1 member and 4 facts.
+- **Save, restart, and a second birth.** After `save-all flush` and `stop`, the next start loaded
+  32 people, 1 household and 4 facts with `person info 32` unchanged, and a second birth after the
+  reload was allocated person 33 and appended the fifth fact. Both sessions ended with zero error,
+  exception or severe lines.
 
 ## What these layers have already caught
 
@@ -812,10 +866,12 @@ timing threshold, and adding one is not justified until there is a regression th
 would actually catch. Most figures below came from a throwaway `main` compiled against the already built `simulation`
 classes and run from a scratch directory; the V1 relevance figure used a throwaway JUnit method
 against the real NeoForge adapter. Those harnesses were deleted after use and their methods are
-reproduced here so the numbers can be re-derived. The kinship figures are the deliberate exception:
-that harness is committed as `MeasureKinshipCostTest`, a test that asserts the one property it must
-(a deep ancestry cycle is refused) and prints the rest, because a measurement whose method is a test
-in the repository can be re-derived by anyone with one Gradle command.
+reproduced here so the numbers can be re-derived. Three figures are the deliberate exception, and
+each harness is committed as a test that asserts the property it must and prints the rest —
+`MeasureKinshipCostTest` (a deep ancestry cycle is refused), `MeasureTemporalCostTest` (advancing time
+replaces no person) and `MeasureBirthCostTest` (the person it measured really was born) — because a
+measurement whose method is a test in the repository can be re-derived by anyone with one Gradle
+command.
 
 Environment for the 2026-09-25 run:
 
@@ -1077,6 +1133,31 @@ building was finished, so it never paid for writing a cell and reported 0.012 µ
 was true and it was the wrong shape to generalise from, exactly as the first drift comparison was
 wrong about what it held constant. A measurement of the *look* is not a measurement of the *work*.
 
+### One birth transaction: the parts, the whole, and the world it writes
+
+Measured 2026-09-25 with the committed `MeasureBirthCostTest` (run with `--info`), at 1,000, 10,000
+and 100,000 people, with households grouped in tens and one founding fact in history. The parts were
+each measured on freshly restored state, because the collections are copy-on-write and a second
+mutation on the same collection would pay for copying the first; the whole transaction and the
+save/reload shape were measured on genuinely fresh worlds.
+
+| People | person `create` | one `assignParent` | one `addMember` | history append | **whole birth** | document validation | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.741 ms | 1.731 ms | 0.487 ms | 14.4 µs | **1.381 ms** | 2.086 ms | 1.684 ms |
+| 10,000 | 1.295 ms | 3.084 ms | 1.324 ms | 5.2 µs | **7.376 ms** | 8.885 ms | 8.351 ms |
+| 100,000 | 12.682 ms | 18.120 ms | 5.305 ms | 9.0 µs | **54.205 ms** | 27.516 ms | 52.933 ms |
+
+The shape is the one already recorded for founding a settlement and creating a household: each
+mutation copies its collection, so one birth is O(people + households), and the history append is
+constant-time noise. The harness asserts what it measured — the newborn exists with the operation's
+tick as its birth time, both parents, the household membership, and a `person_born` fact as the
+second fact — because a harness that measured a refused transaction would be worse than none.
+
+**Nothing was changed for it.** Fifty-four milliseconds is the worst case in a hundred-thousand-person
+world, a birth is one deliberate command or story beat, and the second-use-case rule applies exactly
+as it did to founding and households: a feature that brings a settlement's children into the world in
+one pass is the one that would need a bulk operation.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1108,8 +1189,10 @@ tested" from "not testable yet"; this section is the former.
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred
   with the rest of the relationship lifecycle ([ADR-0015](adr/0015-kinship.md));
-- no test for *creating* a person with a real birth time, because no operation does that yet: the
-  model can hold and derive from a known birth, and Birth V0 is the slice that will establish one.
-  Until then the only known births in the repository are test and hand-written fixtures, which is why
-  the dev-server pass above had to write one into the file by hand.
+- no test for *what grows a population*, because nothing does: a birth is one deliberate
+  transaction, and pregnancy, conception, fertility, who may have children and when, age stages and
+  infant mortality are not modelled. The operation itself — its refusals, its atomicity, its fact and
+  its persistence — is tested (`BirthTest`, `SimulationDataCodecTest`, `SimulationCommandsTest`); the
+  rules that would call it on their own do not exist yet
+  ([ADR-0017](adr/0017-birth-transaction.md)).
 

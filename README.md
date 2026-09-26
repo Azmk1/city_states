@@ -27,8 +27,12 @@ is held in exactly one canonical direction, and it survives abstraction, save/re
 without touching an entity, a chunk or a household. A person may also carry a known birth time, and
 an age is a subtraction from the simulation clock rather than a stored field: nobody is ever ticked
 older, advancing time does no per-person work, and a person that predates the field keeps an
-*unknown* birth instead of being given an invented one. There is still no travel, birth, marriage
-ceremony, divorce, inheritance, job or economy simulation, and no calendar, era or age category.
+*unknown* birth instead of being given an invented one. A birth is now one transaction: it creates
+one person with a birth time at the current tick, records both parents, joins the newborn to a
+household and appends exactly one durable `PersonBorn` history fact — and a refused birth changes
+nothing at all, not even consuming the identity it would have used. There is still no travel,
+pregnancy, fertility, marriage ceremony, divorce, inheritance, job or economy simulation, no
+population growth that runs by itself, and no calendar, era or age category.
 
 ## Target platform
 
@@ -51,7 +55,7 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
   .../person/       Person, PersonId, Persons; projection lifecycle, kinship, birth time
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
-  .../history/      HistoricalFact, SettlementFounded, WorldHistory
+  .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
@@ -62,7 +66,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
-              0014 households, 0015 kinship, 0016 temporal identity)
+              0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -159,6 +163,12 @@ expensive to retrofit later.
     one-sided after an operation, a save or a restore, and no second copy can disagree. Kinship is
     ids only: it requires no entity, chunk, household or location, death keeps it, and it records no
     history. See [docs/adr/0015-kinship.md](docs/adr/0015-kinship.md).
+15. **A domain change that spans several pieces of state commits them together or not at all.**
+    A birth creates one identity with a known birth time, records both parents, joins a household
+    and appends exactly one `PersonBorn` fact in one `WorldSimulation` operation, which checks every
+    condition before its first write — so a refusal consumes no id and leaves no half-born person,
+    and the fact's snapshot keeps saying what was true when the birth happened. See
+    [docs/adr/0017-birth-transaction.md](docs/adr/0017-birth-transaction.md).
 
 ## Build, test, run
 
@@ -184,7 +194,8 @@ level. Not gameplay, and deliberately not a framework.
 /citystates info <id>                   one settlement, including the history about it
 /citystates found <name> <x> <z> [dimension]
 /citystates person create <name> <settlement-id>
-/citystates person info <id>                   including parents, children, spouse, birth and lifetime
+/citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
+/citystates person info <id>                   including household, parents, children, spouse, birth and lifetime
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person materialize <id> <x> <y> <z>
@@ -202,9 +213,12 @@ level. Not gameplay, and deliberately not a framework.
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
-renaming, moving or editing a settlement, because the simulation has no such operation to call.
-The six `person` subcommands remain the explicit debugging surface; materialization uses an
-already-loaded operator-supplied block position and never force-loads a chunk. An explicit
+renaming, moving or editing a settlement, because the simulation has no such operation to call.The seven `person` subcommands remain the explicit debugging surface; `person birth` is the one that
+runs the birth transaction, so the identity, both parent links, the household membership and the fact
+are committed by the model together, and a refused birth reports the model's own reason and changes
+nothing at all. Materialization uses an
+already-loaded operator-supplied block position and never force-loads a chunk.
+ An explicit
 materialize/dematerialize takes ownership from the automatic player-interest policy, so debugging a
 projection does not make it disappear when the operator later walks away. `person parent` and
 `person spouse` are additive only: each establishes one relation, refuses exactly what the model
@@ -256,12 +270,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 13` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 14` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v13, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v14, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -276,11 +290,13 @@ they load as living, and the migration never manufactures a death. Schema 10 wor
 households at all, so they load with none — no member, no home and no household is ever deduced
 from who shares a settlement. Schema 11 worlds have no kinship fields, so they load with no parents
 and no spouse; schema 12 worlds have no birth-time field, so they load with an *unknown* birth —
-neither is deduced from a settlement, a household or the world's start, and every field is written
+neither is deduced from a settlement, a household or the world's start — and schema 13 worlds have
+no birth facts, so they load with none even for people whose birth time is known: a timestamp is not
+a recorded birth, and no fact is manufactured for a birth nobody recorded. Every field is written
 back out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v13
+Upgraded simulation data from schema v9 to v14
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -340,12 +356,15 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The reverse lookups (`which household is this person
   in`) are scans by design, measured at 39 µs, 104 µs and 1.4 ms for 1,000, 10,000 and 100,000
   households.
-- **Nobody is born yet, and a birth is not a history fact.** The model can hold a known birth time
-  and derive an age from it, but no operation creates a person with one: the debug `createPerson`
-  still produces an unknown-birth person on purpose, and a birth Rule — with its history fact, its
-  parents and its household — belongs to the slice that needs it. Nor is elapsed time given a
-  meaning: whether a tick is a second, a day is a year, or an age band exists at all is a policy
-  decision that would rewrite no person when it is made, because only ticks are stored
+- **Birth V0 is one deliberate act, not a growth rule.** `birthPerson` creates exactly one person,
+  records the one `PersonBorn` fact, records both parents and joins a household when an operator or
+  a future story asks for exactly that; nothing calls it on a cadence, so a settlement's population
+  still changes only through the daily drift towards capacity. What may grow a population on its own
+  — pregnancy as a duration, fertility, who may have children and when, naming and surnames, age
+  stages, infant mortality — is a set of rules nobody has decided, and the first feature that needs
+  one owns it ([ADR-0017](docs/adr/0017-birth-transaction.md)). Nor is elapsed time given a meaning:
+  whether a tick is a second, a day is a year, or an age band exists at all is a policy decision
+  that would rewrite no person when it is made, because only ticks are stored
   ([ADR-0016](docs/adr/0016-temporal-identity.md)).
 - **Kinship has no lifecycle.** A parent link and a spouse pair can be established and never removed:
   no divorce, no widowhood transition, no parent removal, no adoption, no second marriage. The

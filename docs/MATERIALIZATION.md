@@ -192,12 +192,17 @@ remains present while no entity is loaded. Automatic interest is server glue obs
 positions; it is not a new source of logical truth. Actual projection death is different: it enters
 the core as a typed, current-epoch operation, commits the terminal state and records one fact.
 
-**North star beyond the slice.** People will eventually need richer life transitions, but the rule
-that creates a person, fertility, genetics and health simulation remain absent. The facts the model
-does have — a known birth time ([ADR-0016](adr/0016-temporal-identity.md)), parents and a spouse
-([ADR-0015](adr/0015-kinship.md)) — are logical values with no physical projection at all: ticks and
-ids, carried through death, never materialized, observed or written back. Entity disappearance from
-an unload, ordinary removal or dematerialization must never manufacture logical death.
+**North star beyond the slice.** People will eventually need richer life transitions, but the rules
+that *surround* a birth — pregnancy, conception, fertility, genetics, age stages and health
+simulation — remain absent, and the birth itself is one deliberate logical transaction: it creates
+the identity, both parent links, the household membership and one history fact, touching no entity,
+chunk or block, and nothing calls it on a cadence
+([ADR-0017](adr/0017-birth-transaction.md)). The facts the model does have — a known birth time
+([ADR-0016](adr/0016-temporal-identity.md)), parents and a spouse
+([ADR-0015](adr/0015-kinship.md)) and the `PersonBorn` snapshot — are logical values with no physical
+projection at all: ticks and ids, carried through death, never materialized, observed or written
+back. Entity disappearance from an unload, ordinary removal or dematerialization must never
+manufacture logical death.
 
 ## Conservative building reconciliation
 

@@ -5,6 +5,7 @@ import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
+import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
@@ -130,13 +131,77 @@ public final class WorldSimulation {
         return settlement;
     }
 
-    /** Creates a person associated with an existing settlement. */
+    /**
+     * Creates a person associated with an existing settlement, with an unknown birth time.
+     *
+     * <p>This is the developer path, deliberately distinct from {@link #birthPerson}: it records no
+     * birth, claims no parents and joins no household, and a person it creates has no birth time at
+     * all. That is what lets a test or an operator make an abstract adult without pretending a birth
+     * happened, and it is why a birth fact can never point at one of these.
+     */
     public Person createPerson(String name, SettlementId settlementId) {
         Objects.requireNonNull(settlementId, "settlementId");
         if (!context.settlements().find(settlementId).isPresent()) {
             throw new IllegalArgumentException("no settlement with id " + settlementId.value());
         }
         return context.persons().create(name, settlementId);
+    }
+
+    /**
+     * Brings a new person into the world by birth: one identity, a known birth time, both parents, a
+     * household and one historical fact, committed together.
+     *
+     * <p>This is a domain transaction rather than five separate operations because a half-born person
+     * would be a person the model cannot describe. Every condition is checked before anything is
+     * written — the household and both parents exist, the parents are distinct and alive, and history
+     * can accept a fact dated now — and a refusal changes nothing at all: no identity is consumed, no
+     * record is created, no membership moves and no fact is appended. The pre-checks are exactly the
+     * rules the individual operations would apply, made here because this is the only place that can
+     * see all five pieces at once. The person is born at the current simulation time, never at a time
+     * a caller chooses, and joins the household's settlement because that membership is part of the
+     * same commit.
+     *
+     * <p>A parent needs no other relationship to the birth: not a spouse of the other parent, not a
+     * member of the newborn's household, and not even a member of the newborn's settlement. The model
+     * records that two ids are the parents of a third, and nothing more — which is what keeps this
+     * operation from smuggling in a family rule nobody decided.
+     *
+     * <p><b>The dead-parent rule, stated rather than implied:</b> a dead person cannot be recorded as
+     * a parent of somebody born later. A death is final and a person who has died cannot be part of a
+     * birth that happens after it; the model's other rule about the dead points the same way, because
+     * a dead person cannot join a household either. Kinship already guarantees that a dead person
+     * keeps the relationships they had — this rule is about acquiring a new one.
+     *
+     * @return the newborn, already persistent and already part of the world's history
+     * @throws IllegalArgumentException if the household or either parent is unknown, the parents are
+     *     the same person or either is dead, or history cannot accept a fact dated now
+     */
+    public Person birthPerson(String name, PersonId firstParentId, PersonId secondParentId,
+            HouseholdId householdId) {
+        Objects.requireNonNull(firstParentId, "firstParentId");
+        Objects.requireNonNull(secondParentId, "secondParentId");
+        Objects.requireNonNull(householdId, "householdId");
+        Household household = requireHousehold(householdId);
+        Person firstParent = requirePerson(firstParentId);
+        Person secondParent = requirePerson(secondParentId);
+        if (firstParentId.equals(secondParentId)) {
+            throw new IllegalArgumentException("a birth needs two distinct parents, but person "
+                    + firstParentId.value() + " was named twice");
+        }
+        requireLivingParent(firstParent);
+        requireLivingParent(secondParent);
+        SimulationTime now = context.time();
+        context.history().latestAt().filter(latest -> latest.tick() > now.tick()).ifPresent(latest -> {
+            throw new IllegalArgumentException("cannot record a birth at tick " + now.tick()
+                    + " because history already holds a fact at tick " + latest.tick());
+        });
+
+        Person newborn = context.persons().create(name, household.settlementId(), now);
+        context.persons().assignParent(newborn.id(), firstParentId);
+        Person born = context.persons().assignParent(newborn.id(), secondParentId);
+        addHouseholdMember(householdId, newborn.id());
+        context.history().record(new PersonBorn(now, born));
+        return born;
     }
 
     /** Assigns one existing parent to an existing child, preserving parent assignment order. */
@@ -400,6 +465,19 @@ public final class WorldSimulation {
     private Household requireHousehold(HouseholdId id) {
         return context.households().find(id).orElseThrow(
                 () -> new IllegalArgumentException("no household with id " + id.value()));
+    }
+
+    private Person requirePerson(PersonId id) {
+        return context.persons().find(id).orElseThrow(
+                () -> new IllegalArgumentException("no person with id " + id.value()));
+    }
+
+    /** A person born after somebody's death cannot record that dead person as a parent. */
+    private static void requireLivingParent(Person parent) {
+        if (!parent.alive()) {
+            throw new IllegalArgumentException("person " + parent.id().value()
+                    + " is dead and cannot be recorded as the parent of a person born later");
+        }
     }
 
     /**

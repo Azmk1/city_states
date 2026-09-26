@@ -145,16 +145,22 @@ record Person(
   a dead person cannot materialize again.
 - Restart conservatively invalidates an active living projection before any physical entity is
   trusted; persisted death remains dead.
+- `birthPerson(...)` is the only operation that creates a person with a known birth time: it checks
+  every condition first, then creates the identity at the current tick, assigns both parents, joins
+  the household and appends one `PersonBorn` fact — or changes nothing. `createPerson` still produces
+  a birth-unknown person and records nothing ([Birth](#birth)).
 - V1 does **not** add a location to `Person`. For interest only, the glue derives the person's
   semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
   not logical state, is not persisted on the person, and cannot write a physical position back.
 
 There is deliberately no stored age, job, inventory, schedule, dialogue, AI, health simulation,
 migration or travel. Kinship is the one family fact that exists — parentage and one spouse, recorded
-and nothing more — and there is no birth, ceremony, divorce, inheritance or social behaviour behind
-it ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
-about growing up exists yet ([Temporal identity](#temporal-identity)). The Minecraft-side projection
-and its one physical death observation are described in [MATERIALIZATION.md](MATERIALIZATION.md).
+and nothing more — and there is no ceremony, divorce, inheritance or social behaviour behind it
+([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
+about growing up exists yet ([Temporal identity](#temporal-identity)). A birth is a deliberate
+operation rather than a rule: nothing creates people on its own ([Birth](#birth)). The Minecraft-side
+projection and its one physical death observation are described in
+[MATERIALIZATION.md](MATERIALIZATION.md).
 
 ## Temporal identity
 
@@ -217,6 +223,41 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
 - **Nothing ticks it.** No subsystem reads kinship, so its whole cost is the operator commands, the
   one-pass load validation and the lookups an inspection makes
   ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).
+
+## Birth
+
+A birth is the one operation that creates a person with a known birth time. It is a domain
+transaction on `WorldSimulation`, not five calls that can half-happen:
+
+```java
+WorldSimulation.birthPerson(String name, PersonId firstParentId, PersonId secondParentId,
+        HouseholdId householdId) -> Person
+```
+
+- **Everything is checked before anything is written.** The household and both parents exist, the
+  parents are distinct people, both are alive, and history can accept a fact dated now. A refusal
+  throws with the reason and changes nothing at all: no identity is consumed, no parent link is
+  written, no membership moves and no fact is appended.
+- **The birth time is the operation's tick**, never a caller's choice, and the newborn's settlement
+  is the household's.
+- **A parent needs no other relation.** Parents need not be spouses, need not be members of the
+  newborn's household, and need not even live in its settlement. The model records that two ids are
+  the parents of a third and nothing more.
+- **A dead person cannot be recorded as a parent of somebody born later**, which points the same way
+  as the rule that keeps a dead person out of a household. Keeping the relations somebody already had
+  is unaffected.
+- **Exactly one history fact is appended**, a `PersonBorn` carrying the newborn as the birth created
+  them — id, name, settlement, exact birth time and both parent ids. Later events never rewrite the
+  snapshot ([History](#history)).
+- **The developer path is unchanged.** `createPerson` still makes a birth-unknown person and records
+  nothing, so a test or an operator can make an abstract adult without pretending a birth happened.
+- **No growth rule.** Nothing calls a birth on a cadence: pregnancy, conception, fertility, who may
+  have children and when, age stages and infant mortality are all absent, and the first rule that
+  creates people by itself owes its own decision ([ADR-0017](adr/0017-birth-transaction.md)).
+
+One birth is O(people + households) because the collections are copy-on-write, in the same shape as
+founding a settlement and creating a household; the components and the cost are measured in
+[PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction).
 
 ## Building
 
@@ -363,16 +404,19 @@ The surface is one method because one behaviour needed one method. [ADR-0010](ad
 `WorldHistory` is an append-only, chronologically ordered sequence of typed facts that is itself
 saved state. It is a record, not a mechanism: nothing subscribes to it, dispatches from it, or
 rebuilds anything by replaying it. Its closed set currently contains `SettlementFounded`, carrying
-the settlement as it was at founding, and `PersonDied`, carrying the retained person as it was at the
-one accepted logical death.
+the settlement as it was at founding, `PersonDied`, carrying the retained person as it was at the
+one accepted logical death, and `PersonBorn`, carrying the newborn as the birth transaction created
+them — parent ids included, and never rewritten by what happened later.
 
-A founding fact must agree with the settlement it carries about founding time, and that is checked
-on load, because a file where they disagree is not a file we understand.
+A founding fact must agree with the settlement it carries about founding time, and a birth fact must
+name a person the world has, whose stored birth time is the fact's own tick; a person may hold at
+most one birth fact. Both are checked on load, because a file where they disagree is not a file we
+understand.
 
-Founding and a person's first logical death are recorded. Population movement, capacity drift,
-materialization, dematerialization and projection recovery are not: history means "this was
-recorded", not "this can be deduced", and a fact per tick, projection or drift would make history a
-running log of state wearing a domain model's clothes.
+Founding, a person's first logical death and each deliberate birth are recorded. Population
+movement, capacity drift, materialization, dematerialization and projection recovery are not: history
+means "this was recorded", not "this can be deduced", and a fact per tick, projection or drift would
+make history a running log of state wearing a domain model's clothes.
 
 [ADR-0006](adr/0006-world-history.md).
 
@@ -401,7 +445,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
 contract, the model is
-free to refactor. Schema is at version 13. See [PERSISTENCE.md](PERSISTENCE.md) and
+free to refactor. Schema is at version 14. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -410,7 +454,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, terminal death and a known birth time, a minimal `Household` proves persistent membership and residence, and kinship records parentage and one spouse. Everything *behind* those facts remains absent: the rule that creates a person with a real birth time, age categories, aging effects, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI and health. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, terminal death and a known birth time, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, and a birth is one deliberate transaction that records all of those together. Everything *behind* it remains absent: no rule grows a population on its own, and there are no age categories, aging effects, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI or health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |
@@ -437,4 +481,9 @@ Recorded so they stay decisions:
   first such system gets a narrow domain operation.
 - **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
   consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
+- **What grows a population, and by what rules?** A birth is one deliberate transaction and nothing
+  calls it on a cadence; `PopulationSubsystem` still only drifts a number towards capacity. The first
+  rule that creates people by itself — a fertility model, a founding rule that populates households,
+  an immigration story — has to decide who, how often and when, and gets its own decision
+  ([ADR-0017](adr/0017-birth-transaction.md)).
 - **Is the location model right?** An (x, z) anchor with no height and no notion of extent.

@@ -218,7 +218,12 @@ public final class PersistedFields {
      */
     public static final String HISTORY_SETTLEMENT = "settlement";
 
-    /** The retained person snapshot carried by a death fact. */
+    /**
+     * The retained person snapshot carried by a death or birth fact. A snapshot rather than a
+     * reference, for the same reason a founding fact nests its settlement: history says what was
+     * true when the fact happened. Absent from schema 3 to 7 founding-only history, which has no
+     * person in it.
+     */
     public static final String HISTORY_PERSON = "person";
 
     private PersistedFields() {

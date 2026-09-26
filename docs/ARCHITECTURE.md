@@ -109,7 +109,7 @@ read them but not write them: every mutation goes through a domain operation on
 `WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
 [ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
-[ADR-0016](adr/0016-temporal-identity.md)).
+[ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -117,7 +117,11 @@ and never state the world can be read for. A person is a member of a household b
 operation said so, and no amount of observing entities, blocks or chunks could establish it.
 Kinship is the same case between two people: that somebody is another's parent or spouse is a fact
 with one canonical owner — the child for a parent, the pair's lower id for a spouse — and the other
-direction is derived, so there is no second copy to disagree with the model or with the file.
+direction is derived, so there is no second copy to disagree with the model or with the file. A birth
+is the case for keeping several of those facts consistent at once: one identity, one birth time, two
+parent links, one household membership and one history fact are committed together on
+`WorldSimulation` or not at all, because half of a birth is a person the model cannot describe
+([ADR-0017](adr/0017-birth-transaction.md)).
 
 ### Minecraft physical state can create legitimate observations
 
@@ -243,7 +247,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 13. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 14. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -295,13 +299,17 @@ Not "planned" — absent, with an argument recorded:
   decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
   queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
   universal discrete-event engine remains out of scope.
-- **No person demographics or society.** `Person` proves identity, lifecycle, one relation and one
+- **No person demographics or society.** `Person` proves identity, lifecycle, relations and one
   point in time: parentage, one spouse and an optional known birth, all recorded as ids and ticks and
   nothing more. An age is derived from the clock rather than stored, so there is no aging pass, no
-  age field and no age category, and there is no birth rule, fertility, genetics, ceremony, divorce,
-  inheritance, job, inventory, personality, dialogue, AI, migration or health simulation behind any
-  of it ([ADR-0015](adr/0015-kinship.md), [ADR-0016](adr/0016-temporal-identity.md)). No resources,
-  food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist either.
+  age field and no age category. A birth exists as one deliberately invoked transaction — create the
+  identity, record both parents, join a household, append one fact — and not as a growth rule, so
+  there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance, job,
+  inventory, personality, dialogue, AI, migration or health simulation behind any of it, and nothing
+  creates a person on a cadence ([ADR-0015](adr/0015-kinship.md),
+  [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md)). No
+  resources, food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist
+  either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally

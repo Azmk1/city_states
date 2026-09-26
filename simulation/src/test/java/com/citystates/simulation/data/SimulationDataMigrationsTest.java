@@ -243,6 +243,33 @@ class SimulationDataMigrationsTest {
                 "no birth time is manufactured for people who never had one");
     }
 
+    /**
+     * The v13-to-v14 link: a v13 world keeps every birth time it had and gains no birth facts.
+     *
+     * <p>A known birth time is a timestamp, not evidence that the system recorded a birth. The
+     * temporal slice stored one, but nothing wrote a fact when it was set, so a pre-schema-14 world
+     * must not suddenly claim to remember an event it never recorded — see
+     * {@code docs/adr/0017-birth-transaction.md}.
+     */
+    @Test
+    void migratesVersionThirteenKeepingBirthTimesAndInventingNoBirthFacts() {
+        Settlement settlement = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        Person born = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(400L)));
+        Person mother = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false);
+        SimulationData versionThirteen = new SimulationData(13, 4800L, 4242L, List.of(settlement),
+                List.of(born, mother), List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionThirteen);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(Optional.of(SimulationTime.of(400L)), migrated.people().get(0).birthAt(),
+                "a known birth time is carried forward, not discarded");
+        assertEquals(List.of(born, mother), migrated.people());
+        assertTrue(migrated.history().isEmpty(),
+                "a timestamp predating the fact type is not a recorded birth");
+    }
+
     @Test
     void migratesVersionFiveTakingTheDocumentedLegacySeed() {
         List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));

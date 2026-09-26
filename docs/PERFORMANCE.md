@@ -50,9 +50,11 @@ The simulation figures below were measured 2026-09-25 on a pure-core world loade
 bulk `Settlements.restore` (the shape a real server load takes), best of three or five runs. Their
 throwaway `main` was compiled against the built core and run from a scratch directory. The V1
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
-with a 512 MiB test-worker heap, but no running world. Neither measurement harness is committed; the
-methods are reproduced in [TESTING.md](TESTING.md#scale-measurements) so the numbers can be
-re-derived.
+with a 512 MiB test-worker heap, but no running world. The three newest harnesses — kinship,
+temporal identity and the birth transaction — are committed as tests (`MeasureKinshipCostTest`,
+`MeasureTemporalCostTest`, `MeasureBirthCostTest`) that assert the property they measure and print
+their figures through `--info`; the older throwaway methods are reproduced in
+[TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
 ## Measured: the daily population pass
 
@@ -497,6 +499,40 @@ scale no operation in this project can reach (a hundred thousand people would be
 creation commands), so nothing was changed for it. It is recorded because it is the largest single
 pass on the save path, and the next person who needs the save path to be faster should start here.
 
+## Measured: a birth is one transaction
+
+2026-09-25, same environment and the same committed-harness rule as the figures above:
+`MeasureBirthCostTest`, run with `--info`. The question was what one birth costs in a world that
+already holds its people and households, and whether the transaction's five writes are one cost or
+five. The population is 1,000, 10,000 and 100,000 people, households grouped in tens, one founding
+fact in history; the parts are each measured on freshly restored state, because the collections are
+copy-on-write and a second mutation would pay for copying the first.
+
+| People | person `create` | one `assignParent` | one `addMember` | history append | **whole birth** | document validation | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.741 ms | 1.731 ms | 0.487 ms | 14.4 µs | **1.381 ms** | 2.086 ms | 1.684 ms |
+| 10,000 | 1.295 ms | 3.084 ms | 1.324 ms | 5.2 µs | **7.376 ms** | 8.885 ms | 8.351 ms |
+| 100,000 | 12.682 ms | 18.120 ms | 5.305 ms | 9.0 µs | **54.205 ms** | 27.516 ms | 52.933 ms |
+
+**The parts are the costs already on record, and that is the finding.** Each of `Persons.create`,
+`assignParent` and `Households.addMember` is a copy-on-write mutation of a collection, so it scales
+with the world exactly as founding a settlement and creating a household do; the fact append is an
+`ArrayList` add and stays flat at single-digit microseconds; the validation and restore columns are
+the same document graph pass and hash-map rebuild the temporal and kinship measurements recorded.
+A birth needs no performance model of its own beyond the identity allocation it shares with every
+other person.
+
+**The whole-transaction column is smaller than the sum of its parts at the small end, and that is
+noise rather than a trick.** These are single-shot millisecond figures and the 1,000-person row runs
+with the least warmed code; the harness prints the parts beside the whole so the comparison is
+visible. The property the numbers support is the shape, not the third digit.
+
+**Nothing was changed for it.** Fifty-four milliseconds is the worst case in a
+hundred-thousand-person world, a birth is one deliberate command or story beat, and the
+second-use-case rule applies exactly as it did to founding and households: a feature that brings a
+settlement's children into the world in one pass is the one that would need a bulk operation
+([ADR-0017](adr/0017-birth-transaction.md)).
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -528,6 +564,11 @@ Not a benchmark — a list of properties the code has by construction, each with
   state that exists with no chunk, entity or block.** No subsystem reads them, so their whole cost
   is the operator commands that change them and the one-pass load
   ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
+- **A birth is one transaction, not a hidden sweep.** Its identity, two parent links, household
+  membership and one fact are written together, and each is the same copy-on-write mutation the
+  model already measures: 1.4 ms, 7.4 ms and 54.2 ms for the whole transaction in worlds of 1,000,
+  10,000 and 100,000 people, with the fact append flat and a refused birth writing nothing at all
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction)).
 - **Age is a subtraction, not a system.** A person's birth is one optional tick and their lifetime
   at any time is one comparison and one subtraction; there is no aging subsystem, no stored age and
   no sweep, so advancing a hundred thousand people through thousands of ticks costs 0.167 ms and
