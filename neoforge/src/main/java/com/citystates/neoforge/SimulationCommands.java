@@ -20,6 +20,8 @@ import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
+import com.citystates.simulation.person.WorkRoutineSubsystem;
+import com.citystates.simulation.person.WorkRoutineSubsystem.Phase;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -156,7 +158,10 @@ public final class SimulationCommands {
                         .then(Commands.literal("home")
                                 .then(Commands.argument("person", LongArgumentType.longArg(1L))
                                         .then(Commands.argument("household", LongArgumentType.longArg(1L))
-                                                .executes(SimulationCommands::placePersonAtHome)))))
+                                                .executes(SimulationCommands::placePersonAtHome))))
+                        .then(Commands.literal("work")
+                                .then(Commands.argument("person", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::placePersonAtWork))))
                 .then(Commands.literal("die")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::diePerson)))
@@ -517,6 +522,23 @@ public final class SimulationCommands {
         }
     }
 
+    private static int placePersonAtWork(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "person"));
+        try {
+            Person person = simulation.placePersonAtWork(personId);
+            activeSave(source);
+            return reply(source, placedAtWorkLines(person));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
     /**
      * The two commands that set and clear one person's occupation.
      *
@@ -634,6 +656,25 @@ public final class SimulationCommands {
                             ? " (workplace: building " + occupation.workplace().orElseThrow().value() + ")"
                             : " (no workplace)");
         };
+    }
+
+    /**
+     * The lines {@code /citystates person place work} replies with.
+     *
+     * <p>The reply names the building the workplace resolves to, because that is the one thing an
+     * operator placing a person at work wants to confirm, and it names no coordinate: the anchor
+     * comes from the building the occupation already names.
+     */
+    static List<String> placedAtWorkLines(Person person) {
+        return List.of(
+                "Person " + person.id().value() + " is at work.",
+                "semantic location: " + personLocationLine(person.location()),
+                "workplace: building " + person.occupation().workplace().orElseThrow().value()
+                        + ", the one their occupation already names; the location stores no building id"
+                        + " of its own.",
+                "The daily routine will bring them back to their household home when the work phase"
+                        + " ends, and their projection resolves at that building's logical anchor"
+                        + " whenever it is observed and loaded.");
     }
 
     /** The lines {@code /citystates person place settlement} replies with. */
@@ -1075,6 +1116,7 @@ public final class SimulationCommands {
                     "  name: " + person.name(),
                     "  settlement: " + person.settlementId().value(),
                     "  semantic location: " + personLocationLine(person.location()),
+                    "  routine: " + routineLine(simulation, person),
                     "  occupation: " + personOccupationLine(person.occupation()),
                     "  household: " + household,
                     "  parents: " + (parents.isEmpty() ? "none" : parents),
@@ -1088,10 +1130,26 @@ public final class SimulationCommands {
         }).orElse(null);
     }
 
+    /**
+     * The routine line: which phase the clock is in, and whether this person follows it.
+     *
+     * <p>Both halves are derived — the phase from the tick modulo the day, eligibility from the
+     * person's own records — because neither is stored. Reporting them together is the point: a
+     * person who is not eligible is not a bug to be discovered at the next boundary, and a world
+     * that says "work phase" is saying what the next routine pass will do, not what a person did.
+     */
+    private static String routineLine(WorldSimulation simulation, Person person) {
+        String phase = WorkRoutineSubsystem.phaseAt(SimulationTime.of(simulation.tickCount())) == Phase.WORK
+                ? "work phase" : "home phase";
+        return simulation.followsWorkRoutine(person.id()) ? phase : phase + " (not eligible: needs a job at a"
+                + " workplace and a household with a home)";
+    }
+
     private static String personLocationLine(PersonLocation location) {
         return switch (location) {
             case PersonLocation.AtSettlement ignored -> "at settlement";
             case PersonLocation.AtHome atHome -> "at home (household " + atHome.householdId().value() + ")";
+            case PersonLocation.AtWork ignored -> "at work";
         };
     }
 

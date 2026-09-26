@@ -30,6 +30,7 @@ import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
@@ -701,6 +702,7 @@ class SimulationCommandsTest {
 
         for (String command : List.of(
                 "citystates person place settlement 1",
+                "citystates person place work 1",
                 "citystates person place home 1 2")) {
             ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
             assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
@@ -708,6 +710,8 @@ class SimulationCommandsTest {
 
         var place = SimulationCommands.root().build().getChild("person").getChild("place");
         assertNotNull(place.getChild("settlement").getChild("person"));
+        assertNotNull(place.getChild("work").getChild("person"),
+                "a work placement names the person only: the building comes from their occupation");
         assertNotNull(place.getChild("home").getChild("person").getChild("household"),
                 "the household argument is the one after the person");
     }
@@ -744,6 +748,62 @@ class SimulationCommandsTest {
         // The anchor the chain would resolve to is the building's, and it is not part of the reply's
         // claim about state: the location line mentions the household and nothing else.
         assertFalse(homeReply.contains("building 1 is"), homeReply);
+    }
+
+    /**
+     * The work placement command, and what it says about the building the workplace resolves to.
+     *
+     * <p>The reply names the building because that is the one fact an operator placing somebody at
+     * work wants to confirm, and it names no coordinate: the anchor belongs to the building the
+     * occupation already names, which is why the location itself stores nothing.
+     */
+    @Test
+    void placingAPersonAtWorkNamesTheBuildingTheOccupationAlreadyNames() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+        simulation.assignOccupation(lucia.id(), Occupation.laborer(building.id()));
+
+        Person atWork = simulation.placePersonAtWork(lucia.id());
+        assertEquals(PersonLocation.atWork(), atWork.location());
+
+        String reply = String.join("\n", SimulationCommands.placedAtWorkLines(atWork));
+        assertTrue(reply.contains("Person 1 is at work"), reply);
+        assertTrue(reply.contains("semantic location: at work"), reply);
+        assertTrue(reply.contains("workplace: building 1"), reply);
+        assertTrue(reply.contains("the location stores no building id"), reply);
+        assertFalse(reply.contains("100"), "a work placement quotes no coordinate");
+
+        String info = String.join("\n", SimulationCommands.personInfoLines(simulation, lucia.id()));
+        assertTrue(info.contains("semantic location: at work"), info);
+        assertTrue(info.contains("routine: "), "and the derived routine phase is reported with it");
+    }
+
+    /**
+     * The routine line reports the phase and eligibility together, because either half alone would
+     * be a question an operator has to ask twice.
+     */
+    @Test
+    void theRoutineLineSaysThePhaseAndWhySomebodyIsNotInIt() {
+        WorldSimulation simulation = grownWorld();
+        var employed = simulation.createPerson("Employed", SettlementId.of(1L));
+        var jobless = simulation.createPerson("Jobless", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), employed.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+        simulation.assignOccupation(employed.id(), Occupation.craftsman(building.id()));
+
+        assertTrue(String.join("\n", SimulationCommands.personInfoLines(simulation, employed.id()))
+                .contains("routine: home phase\n"), "an eligible person is in the routine as it stands");
+        String notEligible = String.join("\n",
+                SimulationCommands.personInfoLines(simulation, jobless.id()));
+        assertTrue(notEligible.contains("not eligible: needs a job at a workplace"), notEligible);
     }
 
     /**

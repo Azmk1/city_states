@@ -100,7 +100,11 @@ public final class SimulationDataMigrations {
             Map.entry(12, data -> stampAs(13, data)),
             Map.entry(13, data -> stampAs(14, data)),
             Map.entry(14, data -> stampAs(15, data)),
-            Map.entry(15, data -> stampAs(16, data)));
+            Map.entry(15, data -> stampAs(16, data)),
+            // A schema 16 person keeps the location they had. Nothing here decides that an employed,
+            // housed person was at work: the document says what they were, not when, and the routine
+            // will put them at work on the next work phase boundary if they are eligible for it.
+            Map.entry(16, data -> stampAs(17, data)));
 
     private SimulationDataMigrations() {
     }

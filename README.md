@@ -29,7 +29,10 @@ is held in exactly one canonical direction, and it survives abstraction, save/re
 without touching an entity, a chunk or a household. A person may also carry a known birth time, and
 an age is a subtraction from the simulation clock rather than a stored field: nobody is ever ticked
 older, advancing time does no per-person work, and a person that predates the field keeps an
-*unknown* birth instead of being given an invented one. A birth is now one transaction: it creates
+*unknown* birth instead of being given an invented one. An employed person with a home now keeps a
+daily routine: a third of each logical day at a logical `AT_WORK` location that resolves through the
+workplace already on their occupation, derived from the tick rather than stored, moved twice a day
+by a coarse subsystem pass and never by a per-tick timer. A birth is now one transaction: it creates
 one person with a birth time at the current tick, records both parents, joins the newborn to a
 household and appends exactly one durable `PersonBorn` history fact — and a refused birth changes
 nothing at all, not even consuming the identity it would have used. A person can now also die for a
@@ -57,8 +60,9 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
-  .../person/       Person, PersonId, PersonLocation, Occupation, OccupationKind, Persons;
-                    projection lifecycle, semantic location, occupation, kinship, birth time, death
+  .../person/       Person, PersonId, PersonLocation, Occupation, OccupationKind, Persons,
+                    RoutineMove, WorkRoutineSubsystem; projection lifecycle, semantic location,
+                    occupation, the daily work routine, kinship, birth time, death
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
@@ -73,7 +77,8 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
               0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
-              0018 logical death, 0019 semantic person location, 0020 occupation)
+              0018 logical death, 0019 semantic person location, 0020 occupation,
+              0021 work routine)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -197,8 +202,17 @@ expensive to retrofit later.
     people keep their last occupation as history, are excluded from labor, and can be neither given
     a role nor cleared — the refusal does not depend on what is being written — while a schema 15 or
     older person migrates unassigned, because a home or a finished building is not evidence of
-    employment. No settlement total or workplace head count is stored. See
+    employment.    No settlement total or workplace head count is stored. See
     [docs/adr/0020-occupation.md](docs/adr/0020-occupation.md).
+19. **An employed person follows a daily routine derived from the clock.** One third of the logical
+    day is spent `AT_WORK` and the rest at home, decided by `tick % TICKS_PER_DAY` against two named
+    constants — so a person carries no schedule, no phase and no next-transition time, and the day
+    costs nothing on 23,998 of its 24,000 ticks. `AT_WORK` stores no building id at all: it resolves
+    through the workplace already on the occupation, which is why losing that workplace is refused
+    rather than leaving a location that names nothing. The routine creates no household, home, job or
+    workplace, moves no dead person, records no history fact, and ends a stale projection in the
+    same commit a logical death does. See
+    [docs/adr/0021-work-routine.md](docs/adr/0021-work-routine.md).
 
 ## Build, test, run
 
@@ -226,11 +240,13 @@ level. Not gameplay, and deliberately not a framework.
 /citystates found <name> <x> <z> [dimension]
 /citystates person create <name> <settlement-id>
 /citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
-/citystates person info <id>                   including household, parents, children, spouse, birth and lifetime
+/citystates person info <id>                   including household, parents, children, spouse, birth,
+                                                 lifetime, the derived routine phase and eligibility
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>
 /citystates person place home <id> <household-id>  the semantic location, which stores no coordinates
+/citystates person place work <id>                at the workplace their occupation already names
 /citystates person occupation assign <id> <laborer|craftsman> [building-id]
 /citystates person occupation clear <id>
 /citystates person die <id>                    a logical death: no entity, chunk or player is involved
@@ -315,12 +331,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 16` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 17` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v16, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v17, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 4 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -341,10 +357,13 @@ a recorded birth, and no fact is manufactured for a birth nobody recorded. Schem
 person location: they load at the already-recorded settlement, never at a home inferred from
 membership. Schema 15 worlds have no occupation at all, so every person loads unassigned with no
 workplace — a household home or a finished building is not evidence that anybody worked there, and
-no employment history is invented. Every field is written back out on the next save:
+no employment history is invented. Schema 16 worlds have no work location, so every person loads
+exactly where they were: a job and a home together are the state after a morning, not the state a
+file recorded, and the routine will put an eligible worker at work on the next boundary by itself.
+Every field is written back out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v16
+Upgraded simulation data from schema v9 to v17
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and

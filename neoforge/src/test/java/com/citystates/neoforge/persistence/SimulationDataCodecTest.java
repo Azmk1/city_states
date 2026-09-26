@@ -131,6 +131,42 @@ class SimulationDataCodecTest {
         assertEquals(PersonLocation.atSettlement(), decoded.people().get(1).location());
     }
 
+    /**
+     * A work location is one discriminator word and no companion id, and it needs the occupation to
+     * mean anything.
+     *
+     * <p>The encoding is the smallest one the design can produce: {@code at_work} with no household
+     * field, because the workplace is the one on the occupation. The document boundary is what
+     * refuses an {@code at_work} person with nothing to resolve, which is checked here as
+     * unreadable rather than repaired.
+     */
+    @Test
+    void roundTripsAWorkLocationAndRejectsOneWithNothingToResolve() {
+        SimulationData data = dataWithHouseholds();
+        Person lucia = data.people().get(0);
+        Person atWork = new Person(lucia.id(), lucia.name(), lucia.settlementId(), lucia.alive(),
+                lucia.projectionEpoch(), lucia.projectionActive(), lucia.parents(), lucia.canonicalSpouse(),
+                lucia.birthAt(), PersonLocation.atWork(), Occupation.laborer(BuildingId.of(1L)));
+        List<Person> people = List.of(atWork, data.people().get(1));
+        SimulationData working = new SimulationData(SimulationData.CURRENT_VERSION, data.tick(), data.seed(),
+                data.settlements(), people, data.buildings(), data.households(), data.history());
+
+        CompoundTag encoded = encode(working);
+        CompoundTag person = person(encoded, 0);
+        assertEquals(PersonLocation.AT_WORK,
+                person.getString(PersistedFields.PERSON_LOCATION).orElseThrow());
+        assertFalse(person.contains(PersistedFields.PERSON_LOCATION_HOUSEHOLD),
+                "an at-work location stores no reference of its own, only the discriminator");
+        assertEquals(1L, person.getLong(PersistedFields.PERSON_OCCUPATION_WORKPLACE).orElseThrow(),
+                "the workplace stays on the occupation, where the rest of the design expects it");
+
+        assertEquals(working, decode(encoded), "and the document round-trips exactly");
+
+        CompoundTag noWorkplace = encode(working);
+        person(noWorkplace, 0).remove(PersistedFields.PERSON_OCCUPATION_WORKPLACE);
+        assertUndecodable(noWorkplace, "a person at work whose occupation names no workplace");
+    }
+
     @Test
     void schemaFourteenPeopleDefaultToTheirSettlementWithoutInferringHouseholdHome() {
         CompoundTag writtenByVersionFourteen = encode(dataWithHouseholds());
@@ -202,7 +238,7 @@ class SimulationDataCodecTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionFifteen));
 
-        assertEquals(16, migrated.dataVersion());
+        assertEquals(17, migrated.dataVersion());
         assertTrue(migrated.people().stream().allMatch(person ->
                 person.occupation().equals(Occupation.unassigned())));
         assertTrue(migrated.people().stream().allMatch(person -> person.occupation().workplace().isEmpty()),

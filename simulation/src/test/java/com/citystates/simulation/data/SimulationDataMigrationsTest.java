@@ -339,12 +339,48 @@ class SimulationDataMigrationsTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionFifteen);
 
-        assertEquals(16, migrated.dataVersion());
+        assertEquals(17, migrated.dataVersion());
         assertEquals(Occupation.unassigned(), migrated.people().get(0).occupation());
         assertEquals(PersonLocation.atSettlement(), migrated.people().get(0).location());
         assertEquals(4800L, migrated.tick());
         assertEquals(4242L, migrated.seed());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent employment history");
+    }
+
+    /**
+     * Schema 16 to 17: a person who already had a job and a home is still exactly where they were.
+     *
+     * <p>This is the migration that could most easily have invented something. A v16 world knows who
+     * is employed, and a daily routine that exists in the new build would put its workers at work on
+     * the next boundary — but the file records what somebody was, not when, so the only honest step
+     * stamps the version. In particular a person whose location was already AT_HOME stays at home
+     * rather than being moved to the workplace their occupation happens to name, which would be a
+     * commute that never happened.
+     */
+    @Test
+    void migratesVersionSixteenLeavingEveryLocationWhereItWas() {
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        Person resident = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 1L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(400L)),
+                PersonLocation.atHome(HouseholdId.of(1L)), Occupation.laborer(BuildingId.of(1L)));
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L)), Optional.of(BuildingId.of(1L)));
+        SimulationData versionSixteen = new SimulationData(16, 4800L, 4242L,
+                List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L)),
+                List.of(resident), List.of(hall), List.of(household), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionSixteen);
+
+        assertEquals(17, migrated.dataVersion());
+        assertEquals(PersonLocation.atHome(HouseholdId.of(1L)), migrated.people().get(0).location(),
+                "a schema 16 person's location is kept, not advanced to the workplace");
+        assertEquals(Occupation.laborer(BuildingId.of(1L)), migrated.people().get(0).occupation(),
+                "and the occupation that makes a work location possible is carried forward unchanged");
+        assertEquals(List.of(household), migrated.households());
+        assertEquals(List.of(hall), migrated.buildings());
+        assertTrue(migrated.history().isEmpty(), "migrating must not invent a commute or a shift");
     }
 
     @Test

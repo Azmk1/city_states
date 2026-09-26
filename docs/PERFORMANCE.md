@@ -51,9 +51,11 @@ bulk `Settlements.restore` (the shape a real server load takes), best of three o
 throwaway `main` was compiled against the built core and run from a scratch directory. The V1
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
 with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
-identity, the birth transaction, the logical death, the semantic location and the occupation — are
+identity, the birth transaction, the logical death, the semantic location, the occupation and the work
+routine — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
-`MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`) that
+`MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
+`MeasureWorkRoutineCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
@@ -733,6 +735,61 @@ person's craftsman and workplace, the first laborer's, that the by-kind query an
 that the busiest workplace answers exactly two, that an unknown kind and an unknown workplace answer
 empty, and that a full `Persons.restore` of the saved records still reads the same two occupations
 back with the same workplace ids.
+
+## Measured: the daily routine, and the batch commit it earned
+
+2026-09-26, same environment and committed-harness rule as the figures above:
+`MeasureWorkRoutineCostTest`, run with `--info`. The fixture is one settlement, one complete
+workplace building, households of four each with their own home, and every person employed at that
+one workplace; half the population is `AT_WORK` and half is `AT_HOME`, so a scan over it sees both
+kinds of location. The best of five warmed rounds is reported for the passes, and each round builds
+its own world outside the timer — a pass mutates the population, so timing two things on one fixture
+would time the second against a world the first had already moved. A `WorldView` whose every method
+throws is handed in, so a pass that reached for the clock or a chunk would have failed the run.
+
+| People | transition pass | no-transition scan | no-transition, memo warm | work anchor, each | transition allocation |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2.373 ms | 824.0 us | 2.9 us | 166.5 us | 0.38 MiB |
+| 10,000 | 3.670 ms | 744.0 us | 7.5 us | 2.353 ms | 2.47 MiB |
+| 100,000 | 29.755 ms | 6.112 ms | 11.1 us | 1.935 ms | 25.94 MiB |
+
+**The per-tick cost is zero, and that is the number that matters most.** The subsystem's interval is
+8,000 ticks, so a boundary pass runs three times in a 24,000-tick day and the other 23,997 ticks call
+nothing at all. The `memo warm` column is the third pass, at the day rollover, where the phase has
+not changed: about eleven microseconds, because the memo returns before the scan rather than after
+it. The 1,000-person transition figure is above the 10,000 one because it is the first round JIT
+sees; the band, not the ordering, is the result.
+
+**The batch commit was earned, and the measurement is the reason rather than the argument.** Every
+single-record commit in this model rebuilds the whole collection, so moving a cohort one person at a
+time is quadratic. The harness measures that path on the same half-cohort the batch moves:
+
+| People | batched half-cohort | per person, half-cohort | ratio |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 422.2 us | 34.249 ms | 81.1x |
+| 10,000 | 1.910 ms | 3,040.037 ms | 1,592.1x |
+
+At 100,000 people the per-person path is tens of billions of element copies, so it is deliberately
+not measured: that is not a slow benchmark, it is a wrong thing to spend minutes on, and the
+quadratic is already unambiguous at 10,000. `Persons.relocateForRoutine` is the one new commit shape
+in the model, it exists for this one workload, and it is a batch — not a transaction engine, not a
+mutable collection, and not a second way to change a person.
+
+**The measurement also caught a pre-existing quadratic, and fixing it is part of the same story.**
+`Households.householdOf` was a linear scan of every household's member list. Nothing had called it
+in a loop, so it had never shown up; the routine asks it once per person per boundary, and the first
+run of this harness against a fixture with two 50,000-member households took **7,066 ms** for a
+100,000-person pass. That figure is a measurement of a fixture nobody would build, and the real
+fixture is households of four — but the scan is real, and so is the fix: `Households` now keeps the
+member-to-household lookup it already built during restore and rebuilds it in the same commit that
+changes membership. The same 100,000-person pass is now **29.755 ms**, a 237x change to a query that
+was already wrong before this feature existed, and it is a lookup rather than a scan.
+
+**The anchor cost is flat, as it must be.** Resolving a work anchor is the occupation's optional
+`BuildingId`, one map lookup, and a filter — the same shape as `AT_HOME` with one reference fewer.
+The 1,935 us at 100,000 people is 19 nanoseconds per worker, and the figure is *lower* than the
+10,000 one because it is the same constant work per person and the people are the same people: the
+columns are a population scan's throughput, not a per-person cost.
 
 ## What we know is fast, and why
 

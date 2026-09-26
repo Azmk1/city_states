@@ -210,6 +210,19 @@ public final class Persons {
     }
 
     /**
+     * Places a living, dematerialized person at the workplace their occupation already names.
+     *
+     * <p>There is no reference on this call either: the workplace is the one on the occupation, so
+     * validating that it exists, suits the person and may be worked in belongs to
+     * {@code WorldSimulation}, which can see buildings and households. What is owned here is the
+     * person-level rule, and it is the same {@link #locate} shape as the other two placements: dead
+     * is refused, a repeat is a no-op, and an active projection must be ended first.
+     */
+    public Person placeAtWork(PersonId id) {
+        return locate(require(id), PersonLocation.atWork());
+    }
+
+    /**
      * The one commit shape for a location change: refused for a dead person, idempotent for a
      * living one, and refused while a projection is active so that an entity and a logical location
      * can never disagree about whether the person is present.
@@ -260,6 +273,14 @@ public final class Persons {
      * death, and it does not let an operator rewrite what somebody was. A repeated request for the
      * occupation a living person already holds is idempotent and changes nothing.
      *
+     * <p>A person who is semantically at work may not have the workplace taken away, because
+     * {@link PersonLocation.AtWork} resolves through exactly that field: removing it would leave a
+     * location that names a workplace nobody holds. The operation is refused rather than silently
+     * relocating the person, so nothing moves somebody without the routine or an operator asking it
+     * to. The reverse — taking a job that does have a workplace, or changing the kind while keeping
+     * the same workplace — is untouched, and so is a repeated request for the occupation the person
+     * already holds.
+     *
      * <p>Death is terminal for an occupation, and the refusal is unconditional: a dead person may
      * not be given one, may not have theirs replaced, and may not have it cleared — not even to
      * {@link Occupation#unassigned()}, which is what a dead person who never worked already holds.
@@ -282,6 +303,10 @@ public final class Persons {
         }
         if (person.occupation().equals(occupation)) {
             return person;
+        }
+        if (person.location() instanceof PersonLocation.AtWork && occupation.workplace().isEmpty()) {
+            throw new IllegalStateException("person " + id.value() + " is at work at the workplace on"
+                    + " their occupation; place them at their settlement or home before removing it");
         }
         return replace(person.withOccupation(occupation));
     }
@@ -704,6 +729,76 @@ public final class Persons {
     /** Preserve insertion order in the lookup snapshot as well as in {@link #ordered}. */
     private static <K, V> Map<K, V> immutableSnapshot(Map<K, V> source) {
         return Collections.unmodifiableMap(new LinkedHashMap<>(source));
+    }
+
+    /**
+     * Commits a whole cohort of routine relocations in one rebuild of the collection.
+     *
+     * <p>This exists because of a measurement, not a hunch. Every single-person commit here rebuilds
+     * the lookup map and the creation-ordered list, so moving N people one at a time is quadratic:
+     * at 10,000 people a full cohort boundary costs hundreds of millions of element copies. The
+     * daily routine moves the entire eligible population on the same tick, which is the first
+     * workload in the model where that is a real cost rather than a theoretical one, so the cohort
+     * arrives here precomputed and is applied with one map and one list rebuild.
+     *
+     * <p>What this is <i>not</i>: a general transaction engine, a mutable collection, or a second way
+     * to change a person. It takes moves that the routine has already decided, applies exactly the
+     * two person-level rules of {@link #locate} that apply to an authority that is not an operator
+     * — the person must be alive, and their projection generation is ended rather than blocked —
+     * and it is deterministic in creation order because the moves are keyed by id and applied into
+     * the existing order.
+     *
+     * <p>Ending the projection is the same move logical death makes in the same commit: a person
+     * whose logical location has changed may not keep an entity standing at the old one, and the
+     * adapter discards a stale generation through the existing lifecycle. The routine is therefore
+     * the second authority, after death, that may invalidate a projection as part of a logical
+     * change.
+     *
+     * @return how many people were actually moved; a move to the location a person already holds
+     *     is a no-op and is not counted
+     */
+    public int relocateForRoutine(List<RoutineMove> moves) {
+        Objects.requireNonNull(moves, "moves");
+        if (moves.isEmpty()) {
+            return 0;
+        }
+        Map<PersonId, PersonLocation> wanted = new LinkedHashMap<>();
+        for (RoutineMove move : moves) {
+            Objects.requireNonNull(move, "move");
+            if (wanted.putIfAbsent(move.personId(), move.location()) != null) {
+                throw new IllegalArgumentException("person " + move.personId().value()
+                        + " was given two routine moves in one pass");
+            }
+        }
+        Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
+        List<Person> updatedInOrder = new ArrayList<>(ordered.size());
+        int moved = 0;
+        for (Person person : ordered) {
+            PersonLocation location = wanted.get(person.id());
+            if (location == null) {
+                updatedInOrder.add(person);
+                continue;
+            }
+            if (!person.alive()) {
+                throw new IllegalStateException("a dead person's last semantic location is retained");
+            }
+            if (person.location().equals(location)) {
+                updatedInOrder.add(person);
+                continue;
+            }
+            Person relocated = person.atLocation(location).endMaterialization();
+            updatedById.put(relocated.id(), relocated);
+            updatedInOrder.add(relocated);
+            moved++;
+        }
+        for (PersonId missing : wanted.keySet()) {
+            if (!updatedById.containsKey(missing)) {
+                throw new IllegalArgumentException("no person with id " + missing.value());
+            }
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        return moved;
     }
 
     private Person require(PersonId id) {

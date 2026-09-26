@@ -175,9 +175,10 @@ No physical coordinates or loaded-state are part of the person.
   corpse's record may be rewritten does not depend on the value being written.
 - A schema v14 person migrates honestly to `AT_SETTLEMENT`; an existing household or home does not
   prove historical residence. Persistence rejects dangling, non-member, homeless or cross-settlement
-  `AT_HOME` references. The operator commands `person place settlement <id>` and
-  `person place home <id> <household-id>` call those same operations and add no placement of their
-  own; nothing moves a person on a cadence ([ADR-0019](adr/0019-semantic-person-location.md)).
+  `AT_HOME` references. The operator commands `person place settlement <id>`,
+  `person place home <id> <household-id>` and `person place work <id>` call those same operations and
+  add no placement of their own; nothing moves a person on a cadence
+  ([ADR-0019](adr/0019-semantic-person-location.md)).
 - A person holds at most one **occupation**: a kind from `UNASSIGNED`, `LABORER`, `CRAFTSMAN`, plus
   an optional logical `BuildingId` workplace. It is a fact about the person, not a place or a
   behaviour: no coordinate, chunk, entity or path, no schedule, no wage and no production. One
@@ -187,9 +188,23 @@ No physical coordinates or loaded-state are part of the person.
   ends it: the transition into death changes nothing but liveness, so the occupation on the record
   is the one the person died with, and a dead person can be neither given a role, re-roled, nor
   cleared — including a clear that would change nothing ([ADR-0020](adr/0020-occupation.md)).
+- An employed person with a home has a **daily routine**: `AT_HOME` for the first third of the
+  logical day, `AT_WORK` for the second third, home again for the rest, with the two boundaries at
+  ticks 8,000 and 16,000 of a 24,000-tick day. The phase is `tick % TICKS_PER_DAY` compared against
+  those two constants, so a person stores no schedule, no phase and no next-transition time.
+  `AT_WORK` stores no reference: it resolves through the workplace already on the occupation, which is
+  why clearing or re-roling somebody who is at work is refused rather than left naming nothing. A
+  person missing any of alive, a job with a workplace in their own settlement, or a household with a
+  home in it stays exactly where they are; the routine creates none of them. A worker whose home is
+  taken away falls back to their settlement, and death freezes `AT_WORK` like every other location.
+  Nothing else about a commute exists: no travel, duration, path, shift, meal, absence or output
+  ([ADR-0021](adr/0021-work-routine.md)).
 
 There is deliberately no stored age, wage, inventory, schedule, dialogue, AI, health simulation,
-migration or travel. Kinship is the one family fact that exists — parentage and one spouse, recorded
+migration or travel. The one cadence that moves a person is the daily work routine, and it is two
+phases wide: no commute, no travel time, no road, no path, no staggered or profession-specific shift,
+no meal, sleep, sickness absence, school, guild, market or military duty
+([ADR-0021](adr/0021-work-routine.md)). Kinship is the one family fact that exists — parentage and one spouse, recorded
 and nothing more — and there is no ceremony, divorce, inheritance or social behaviour behind it
 ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
 about growing up exists yet ([Temporal identity](#temporal-identity)). A birth is a deliberate
@@ -530,10 +545,10 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, shifts, wages, promotions, dialogue, AI or health. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, and an occupation deliberately carries no wage, shift, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)). |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
-| Movement of any kind | Nobody travels yet, so there is nothing to route; the two initial semantic placements are not a travel system. |
+| Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
 | A spatial index | V1 interest has one concrete access pattern: for each person, test current player snapshots against the person's resolved semantic anchor once per second. It is an O(players × people) adapter scan whose measured cost is recorded in [PERFORMANCE.md](PERFORMANCE.md). A chunk bucket or other index is deferred until that scan is a measured bottleneck or a second feature needs the same query. |
 | Networking | The simulation is server-authoritative with no client counterpart. |
@@ -542,10 +557,15 @@ Absent, with the reasoning recorded rather than forgotten:
 
 Recorded so they stay decisions:
 
-- **What location states and movement rules come next?** V0 supports only the persisted
-  `AT_SETTLEMENT` and `AT_HOME(householdId)` states. Travel, temporary destinations, `AT_WORK`,
-  schedules, shifts, multiple homes and finer-grained places need distinct semantics and transitions
-  rather than overloading these initial placements ([ADR-0019](adr/0019-semantic-person-location.md)).
+- **What location states and movement rules come next?** The persisted set is now
+  `AT_SETTLEMENT`, `AT_HOME(householdId)` and `AT_WORK` ([ADR-0019](adr/0019-semantic-person-location.md),
+  [ADR-0021](adr/0021-work-routine.md)). Travel, temporary destinations, a location that is a path
+  rather than a place, multiple homes, staggered or per-kind shifts and finer-grained places need
+  distinct semantics and transitions rather than overloading these.
+- **What does the routine become?** V0 has two phases, one boundary rule and no content: what a
+  person does at work, how long the commute takes, whether shifts differ by role or building, and
+  what happens to a worker whose building is destroyed are each separate decisions with their own use
+  cases ([ADR-0021](adr/0021-work-routine.md)).
 - **What does an occupation become?** V0 records one role and an optional workplace, and derives a
   settlement's labor from its living people; nothing produces, consumes, pays or schedules. Wages,
   taxes, skills, promotions, hiring, unemployment dynamics, production and a workplace AI are each a

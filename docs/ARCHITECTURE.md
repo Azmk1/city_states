@@ -30,7 +30,8 @@ has an argument attached.
                 ├── Subsystem          declares its own cadence
                 │     ├── PopulationSubsystem         every in-game day
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
-                │     └── ConstructionSubsystem      every in-game hour
+                │     ├── ConstructionSubsystem      every in-game hour
+                │     └── WorkRoutineSubsystem       twice a logical day, at the phase boundaries
                 ├── Settlements / Settlement         state, never ticked
                 ├── Persons / Person                 state, never ticked; location, occupation,
                 │                                     kinship, optional known birth (age is derived)
@@ -112,7 +113,7 @@ read them but not write them: every mutation goes through a domain operation on
 [ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
 [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
 [ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md),
-[ADR-0020](adr/0020-occupation.md)).
+[ADR-0020](adr/0020-occupation.md), [ADR-0021](adr/0021-work-routine.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -326,7 +327,11 @@ Not "planned" — absent, with an argument recorded:
   or health simulation behind any of it, and nothing
   creates a person on a cadence. An occupation is a label on a person — a role kind and an optional
   workplace building — from which a settlement's labor is counted; it schedules nobody, moves nobody,
-  produces nothing and pays nobody ([ADR-0020](adr/0020-occupation.md)). A death is the same shape: one deliberately invoked operation that
+  produces nothing and pays nobody ([ADR-0020](adr/0020-occupation.md)). The one thing that *does*
+  move a person on a cadence is the daily work routine, and it is the narrowest version of a schedule
+  that could exist: two phases, two boundaries, the phase derived from the tick, and no commute,
+  travel time, shift, meal, absence or work content of any kind
+  ([ADR-0021](adr/0021-work-routine.md)). A death is the same shape: one deliberately invoked operation that
   commits the terminal record and one fact, with no lifespan, mortality cadence, cause of death or
   any of the effects a death might eventually have ([ADR-0015](adr/0015-kinship.md),
   [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),

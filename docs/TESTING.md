@@ -36,6 +36,15 @@ Each of these has at least one test that fails if the property is broken.
 | Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest`, `PersonLifecycleTest` |
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
 | A person's semantic location is explicit: home requires membership and a valid home chain; old saves default only to settlement; physical readiness never changes it | `SemanticLocationTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
+| An `AT_WORK` person holds an occupation that names a workplace, the document rejects one that does not, and the workplace cannot be taken away while they are there | `WorkRoutineTest`, `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| The routine moves an eligible, abstract worker home to work and back on the exact phase boundaries, one tick either side of which changes nothing | `WorkRoutineTest` |
+| A missing occupation, a missing workplace, a missing home and a missing household each mean no routine, and the routine creates none of them | `WorkRoutineTest` |
+| The phase is derived from the tick, so the same time and state give the same result, a reload mid-phase needs no repair, and no person stores a schedule or a next-transition time | `WorkRoutineTest`, `MeasureWorkRoutineCostTest` |
+| Death freezes a work location, and a worker who loses their home is moved to the settlement rather than left at work | `WorkRoutineTest` |
+| A routine relocation ends the person's physical projection in the same commit, and no entity, chunk or game clock is consulted by any of it | `WorkRoutineTest`, `PersonLocationGameTest` |
+| A work location resolves to the workplace building's anchor, materializes there when observed, and neither an unloaded workplace nor an incomplete one force-loads a chunk or rewrite the location | `WorkRoutineTest`, `PersonLocationGameTest` |
+| A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
+| The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
 | Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
 | An at-home location resolves by identity to the home's logical anchor; unfinished, conflicted, unloaded or obstructed physical placement leaves it unchanged | `SemanticLocationTest`, `PersonInterestTest`, `PersonLocationGameTest` |
 | A person holds at most one occupation of a closed kind vocabulary, and it is stored on the person with no settlement id, no coordinate and no entity UUID | `OccupationTest`, `SimulationDataCodecTest` |
@@ -133,7 +142,7 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | Invariant | Why it is not testable yet |
 | --- | --- |
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
-| Labor availability is matched by demand, and work is bounded, resumable and server-authoritative | V0 derives only what exists today: an occupation label and the people who hold it. There is no labor demand, no production, no schedule and no physical work attached to a job, so the invariant has nothing to fail against yet. |
+| Labor availability is matched by demand, and work is bounded, resumable and server-authoritative | V0 derives only what exists today: an occupation label, the people who hold it, and a daily home/work alternation between two phases. There is no labor demand, no production, no work content and no physical work attached to a job, so the invariant has nothing to fail against yet. |
 | A logical transaction commits at most once beyond the founding/birth/death operations | Those three domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | **Now partly enforced for buildings**: an unexpected block is preserved and recorded rather than overwritten, and no operation can remove a block at all, because a blueprint cell may only name a placeable kind. Still unenforced for any future physical domain. |
@@ -172,6 +181,11 @@ The properties currently pinned:
 - **labor is derived, never stored**: a settlement's workers, its workers by kind and a building's
   workers are all scans of the creation-ordered people, the dead are excluded, and a person
   assigned in one world is assigned in the other after a save/reload;
+- **the daily routine is a function of the clock**: the phase comes from `tick % TICKS_PER_DAY`
+  against two named constants, an eligible abstract worker moves home to work and back on the exact
+  boundary ticks, each missing prerequisite means no movement, death freezes `AT_WORK`, a relocate
+  ends the person's projection, a work anchor resolves through the workplace without touching the
+  world, and a commute changes nothing but the location;
 - **a purely logical death reaches the same terminal state with nothing physical anywhere**: the
   world fixture throws if asked about game time or chunks, and an abstract person still becomes dead
   with exactly one fact at the current tick, keeps their birth time, kinship, household membership
@@ -449,6 +463,9 @@ What it pins:
   document with neither field loads every person `unassigned` with no workplace, while an unknown
   kind, a workplace on an `unassigned` person, a dangling workplace and a workplace in another
   settlement are all rejected rather than repaired;
+- schema 17 writes `at_work` as a location with no companion reference, a schema 16 document loads
+  every person exactly where they were, and a document claiming `at_work` for a person whose
+  occupation names no workplace is rejected rather than repaired;
 
 ## What the command tests cover, and what they cannot
 
@@ -1405,6 +1422,39 @@ truth this design refuses to keep. The save column is not comparable with the se
 above, because this fixture carries a building and a household per two people and that one carried
 none; no delta is claimed between them.
 
+### A daily routine: two boundaries a day, and a cohort commit
+
+Measured 2026-09-26 with the committed `MeasureWorkRoutineCostTest` (run with `--info`), at 1,000,
+10,000 and 100,000 people, one complete workplace building, households of four with their own homes,
+and every person employed: half `AT_WORK` and half `AT_HOME`, so a scan sees both kinds of location.
+Each round builds its own world outside the timer, because a pass mutates the population.
+
+| People | transition pass | no-transition scan | no-transition, memo warm | work anchor, each | transition allocation |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2.373 ms | 824.0 us | 2.9 us | 166.5 us | 0.38 MiB |
+| 10,000 | 3.670 ms | 744.0 us | 7.5 us | 2.353 ms | 2.47 MiB |
+| 100,000 | 29.755 ms | 6.112 ms | 11.1 us | 1.935 ms | 25.94 MiB |
+
+The number that matters is the one that is absent: the subsystem's interval is 8,000 ticks, so a pass
+runs three times per 24,000-tick day and the other 23,997 ticks call nothing at any population. The
+`memo warm` column is the day-rollover pass, where the phase has not changed and the memo returns
+before the scan — about eleven microseconds. The 1,000-person transition figure exceeds the 10,000
+one because it is the first round JIT sees; the band, not the ordering, is the result.
+
+**The batch commit is measured, not assumed.** Moving the same half-cohort one person at a time
+through the ordinary single-record path costs 34.249 ms at 1,000 people and 3,040.037 ms at 10,000,
+against 422.2 us and 1.910 ms for the batched commit: 81.1x and 1,592.1x. At 100,000 people the
+per-person path is tens of billions of element copies and is deliberately not measured. That is the
+measurement that earned the one new commit shape in the model, and the full figures are in
+[PERFORMANCE.md](PERFORMANCE.md).
+
+The same harness caught a **pre-existing** quadratic: `Households.householdOf` scanned every
+household's member list, and the routine is the first thing to call it per person per boundary. The
+first run against a fixture with two 50,000-member households took 7,066 ms for a 100,000-person
+pass; with the membership lookup it is 29.755 ms. The harness asserts what it measures — that a pass
+moves the whole population, that an anchor resolves for every worker, and that the batch moved
+exactly the cohort it was given.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1415,7 +1465,7 @@ tested" from "not testable yet"; this section is the former.
   split between focused core tests and dedicated-server verification;
 - no recurring scale measurement. The figures above are dated observations; committed cost harnesses
   are kept as invariant tests that print observations, but there is no benchmark task and no timing
-  threshold, so a regression in the daily or drift pass
+  threshold, so a regression in the daily, drift or work-routine pass
   would not be caught automatically. That is an accepted gap until a change makes it matter, and
   the candidates are recorded in [research/large-scale-simulation.md](research/large-scale-simulation.md);
 - no automated test that an arbitrary settlement-to-world relationship is correct. Semantic

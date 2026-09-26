@@ -17,18 +17,33 @@ import java.util.Optional;
  * duplicate id. A home stores only the household id; that existing record owns the optional building
  * id, and the building owns its logical anchor. Duplicating any of those references here would make
  * multiple values compete to say the same thing.
+ *
+ * <p>{@link AtWork} follows the same rule to its conclusion and stores <b>nothing at all</b>: the
+ * building a person works at is already the workplace on their {@link Occupation}, so the location
+ * is the claim "at the workplace my occupation names" and the reference to resolve it is one field
+ * away on the same record. A workplace stored here as well would be a second value free to disagree
+ * with the first, and the disagreement would be invisible: both would look valid on their own.
+ *
+ * <p>That makes {@code AT_WORK} the one location that is only valid alongside another field, so the
+ * invariant {@code AT_WORK} implies "holds an occupation with a workplace" is enforced wherever a
+ * person can be written: the saved document rejects a person who is at work without one, and the
+ * occupation operation refuses to take a workplace away from a person who is at it.
  */
-public sealed interface PersonLocation permits PersonLocation.AtSettlement, PersonLocation.AtHome {
+public sealed interface PersonLocation permits PersonLocation.AtSettlement, PersonLocation.AtHome,
+        PersonLocation.AtWork {
 
     String AT_SETTLEMENT = "at_settlement";
     String AT_HOME = "at_home";
+    String AT_WORK = "at_work";
     PersonLocation AT_SETTLEMENT_LOCATION = new AtSettlement();
+    PersonLocation AT_WORK_LOCATION = new AtWork();
 
     /** The persisted variant name. */
     default String persistedId() {
         return switch (this) {
             case AtSettlement ignored -> AT_SETTLEMENT;
             case AtHome ignored -> AT_HOME;
+            case AtWork ignored -> AT_WORK;
         };
     }
 
@@ -53,6 +68,12 @@ public sealed interface PersonLocation permits PersonLocation.AtSettlement, Pers
             return householdId.map(PersonLocation::atHome).orElseThrow(
                     () -> new IllegalArgumentException("at_home location must reference a household"));
         }
+        if (AT_WORK.equals(persistedId)) {
+            if (householdId.isPresent()) {
+                throw new IllegalArgumentException("at_work location must not reference a household");
+            }
+            return atWork();
+        }
         throw new IllegalArgumentException("unknown person location: " + persistedId);
     }
 
@@ -67,11 +88,26 @@ public sealed interface PersonLocation permits PersonLocation.AtSettlement, Pers
         }
     }
 
+    /**
+     * The person is at the workplace their occupation names.
+     *
+     * <p>Carries no reference by design: {@link Person#occupation()} owns the workplace
+     * {@link BuildingId}, and resolution follows that single owner. A variant with no fields is also
+     * why the persisted form is one discriminator word with no companion id, and why {@link
+     * #householdReference()} is empty for it.
+     */
+    record AtWork() implements PersonLocation {
+    }
+
     static PersonLocation atSettlement() {
         return AT_SETTLEMENT_LOCATION;
     }
 
     static PersonLocation atHome(HouseholdId householdId) {
         return new AtHome(householdId);
+    }
+
+    static PersonLocation atWork() {
+        return AT_WORK_LOCATION;
     }
 }

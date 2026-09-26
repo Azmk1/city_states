@@ -350,8 +350,35 @@ it either — `/citystates labor <settlement-id>` is the one place it can be rea
 
 That is a deliberate boundary rather than a missing piece. An occupation is logical state about what
 somebody *is*; the moment a role is given something to *do* — a destination, a shift, an output — the
-first honest question becomes where that person is, which is a location question, and the V0 location
-model does not have an `AT_WORK` answer yet.
+first honest question becomes where that person is, which is a location question. That question now
+has an answer, and it is the next section.
+
+## A work location is a home location one reference shorter
+
+`AT_WORK` resolves the way a home does and through the same adapter: person → occupation →
+workplace building → logical anchor, and the projection is placed there by the ordinary
+person-interest policy, with no work-specific code anywhere in the adapter. The differences from
+`AT_HOME` are the ones the smaller reference forces, and all three are deliberate:
+
+- **The building is a workplace, not a home, and a home building may be the same building.** What
+  a person stands at is the building their occupation names; that the same building may also be
+  somebody's home is a V0 limitation of there being one building type, not a rule
+  ([adr/0014-households.md](adr/0014-households.md), [adr/0020-occupation.md](adr/0020-occupation.md)).
+- **The same construction and projection gate applies.** A workplace that is still constructing, or
+  partially projected or conflicted, is not a place to stand: `materializationAnchor` answers empty
+  and the person is simply not physically represented yet. A complete but never-projected workplace
+  is allowed through, exactly as a home is, because the anchor is logical and the adapter resolves a
+  surface from it.
+- **Nothing about the routine is physical.** The routine moves a location, ends the stale projection
+  in the same commit, and then has nothing further to do. It does not build a road, spawn an entity,
+  request a chunk, or wait for one.
+
+An unloaded workplace behaves like an unloaded home, which is the whole point: the logical anchor
+resolves, the physical one defers, the chunk stays unloaded, and the location is unchanged in all
+three states. A worker's return home is the same event with the anchor on the other building — there
+is no travel, no path and no intermediate state, because `AT_WORK` and `AT_HOME` are two values of one
+field rather than two places somebody walks between
+([adr/0021-work-routine.md](adr/0021-work-routine.md)).
 
 Two properties from earlier decisions still constrain future expansion:
 

@@ -4,6 +4,7 @@ import com.citystates.neoforge.persistence.SavedSimulationState;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
+import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldSimulation;
@@ -120,14 +121,16 @@ public final class ServerSimulation {
 
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
         // coarse cadence: population once per simulated day, subsistence drift once every ten days,
-        // building construction once per in-game hour. No player action, no per-tick cost, and
-        // settlements and buildings themselves remain state that nothing ticks. Order is the order
-        // listed: population reacts to the capacity as of the previous drift on a shared boundary,
-        // which is a fixed, documented rule rather than an accident.
-        // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md and
-        // docs/adr/0012-logical-construction.md.
+        // building construction once per in-game hour, and the work routine once per daily phase
+        // boundary. No player action, no per-tick cost, and settlements, buildings and people
+        // themselves remain state that nothing ticks. Order is the order listed: population reacts
+        // to the capacity as of the previous drift on a shared boundary, which is a fixed, documented
+        // rule rather than an accident.
+        // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md,
+        // docs/adr/0012-logical-construction.md and docs/adr/0021-work-routine.md.
         WorldSimulation simulation = new WorldSimulation(context, List.of(
-                new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem()));
+                new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
+                new WorkRoutineSubsystem()));
         simulation.restoreTick(restored.tick());
         int invalidatedProjections = simulation.recoverPersonProjections();
 

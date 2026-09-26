@@ -92,9 +92,13 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       already-persisted settlement association.
      *   <li><b>16</b> — adds each person's occupation, defaulting legacy people to unassigned. No
      *       workplace is inferred for anybody, from a household home, a building or anything else.
+     *   <li><b>17</b> — adds the {@code at_work} person location, for a person whose occupation
+     *       names a workplace. Legacy people keep the location they had; none is put at work,
+     *       because employment plus a home is not evidence that anybody was at work when the file
+     *       was written.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 16;
+    public static final int CURRENT_VERSION = 17;
 
     public SimulationData {
         if (tick < 0L) {
@@ -205,6 +209,16 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
                 if (homeSettlement == null || !homeSettlement.equals(personOwners.get(person.id()))) {
                     throw new IllegalArgumentException("person " + person.id().value()
                             + " has a home location whose building is missing or in another settlement");
+                }
+                continue;
+            }
+            if (person.location() instanceof PersonLocation.AtWork) {
+                // AT_WORK stores no reference of its own; it resolves through the workplace on the
+                // occupation, so an AT_WORK person without one names nothing at all. The existence
+                // and settlement of that workplace are already checked by checkOccupations.
+                if (person.occupation().workplace().isEmpty()) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " is at work without an occupation that names a workplace");
                 }
                 continue;
             }

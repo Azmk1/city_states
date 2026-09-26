@@ -19,6 +19,7 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
+import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -317,12 +318,54 @@ public final class WorldSimulation {
     }
 
     /**
+     * Places one person at the workplace their occupation names.
+     *
+     * <p>The location itself stores no building: the workplace is the one on the occupation, so this
+     * operation validates that reference rather than accepting another one. Eligibility is the
+     * routine's own definition, reached through the same static check the daily pass uses — a
+     * person is only put at work if the routine would eventually put them there, so the two cannot
+     * disagree about who may be at work.
+     *
+     * <p>As with the other two placements, an active projection is refused rather than silently
+     * discarded, because an operator moving a visible person is a deliberate action. The routine,
+     * which is a logical authority rather than an operator, ends the projection in the same commit
+     * instead; see {@link Persons#relocateForRoutine}.
+     *
+     * @throws IllegalArgumentException if the person does not exist, or is not eligible for the
+     *     routine: no occupation, an occupation with no workplace, a workplace that is missing, in
+     *     another settlement or not a kind that may be worked in, or no household with a usable home
+     * @throws IllegalStateException if the person is dead or is materialized
+     */
+    public Person placePersonAtWork(PersonId personId) {
+        Person person = requirePerson(Objects.requireNonNull(personId, "personId"));
+        if (!WorkRoutineSubsystem.eligible(context, person)) {
+            throw new IllegalArgumentException("person " + personId.value() + " is not eligible to be at"
+                    + " work: the routine needs a living person with an occupation at a workplace in"
+                    + " their own settlement, and a household with a home in it");
+        }
+        return context.persons().placeAtWork(personId);
+    }
+
+    /**
+     * Whether this person takes part in the daily work routine, and therefore may be placed at
+     * work. A question, not an operation: it answers from the person's own records and asks the
+     * world nothing.
+     */
+    public boolean followsWorkRoutine(PersonId personId) {
+        return context.persons().find(Objects.requireNonNull(personId, "personId"))
+                .map(person -> WorkRoutineSubsystem.eligible(context, person))
+                .orElse(false);
+    }
+
+    /**
      * Resolves a stored semantic location to a physical-neutral horizontal anchor.
      *
      * <p>Settlement locations use their settlement anchor. Home locations follow the one canonical
-     * chain person → household → building → anchor; no scan, world query or loaded-state check is
-     * involved. Empty means the location references cannot currently be resolved, a state the
-     * persisted document constructor and the operations refuse.
+     * chain person → household → building → anchor. Work locations follow person → occupation →
+     * workplace building → anchor, which is the same number of hops through the same records and
+     * stores one fewer id. No scan, world query or loaded-state check is involved in any of them.
+     * Empty means the location references cannot currently be resolved, a state the persisted
+     * document constructor and the operations refuse.
      */
     public Optional<WorldPosition> locationAnchor(PersonId personId) {
         Person person = context.persons().find(Objects.requireNonNull(personId, "personId")).orElse(null);
@@ -340,6 +383,9 @@ public final class WorldSimulation {
         if (person.location() instanceof PersonLocation.AtSettlement) {
             return context.settlements().find(person.settlementId()).map(Settlement::location);
         }
+        if (person.location() instanceof PersonLocation.AtWork) {
+            return workplaceAnchorOf(person);
+        }
         if (person.location() instanceof PersonLocation.AtHome atHome) {
             Household household = context.households().find(atHome.householdId()).orElse(null);
             if (household == null || !household.isMember(person.id())
@@ -351,6 +397,27 @@ public final class WorldSimulation {
                     .map(Building::anchor);
         }
         throw new IllegalStateException("unknown person location " + person.location());
+    }
+
+    /**
+     * The workplace anchor of a person who is at work: the building their occupation names, if that
+     * building still exists, is still theirs and may still be worked in.
+     *
+     * <p>Every condition was already checked when the occupation was assigned and again by the saved
+     * document, so the empty case is a state those rules refuse to produce — and it is returned as
+     * empty rather than as a settlement anchor, because quietly standing a worker at the settlement
+     * would hide a broken reference behind a plausible position.
+     */
+    private Optional<WorldPosition> workplaceAnchorOf(Person person) {
+        return workplaceBuildingOf(person).map(Building::anchor);
+    }
+
+    /** The workplace building of a person who is at work, if it exists and is still theirs to work in. */
+    private Optional<Building> workplaceBuildingOf(Person person) {
+        return person.occupation().workplace()
+                .flatMap(context.buildings()::find)
+                .filter(building -> building.settlementId().equals(person.settlementId()))
+                .filter(building -> building.type().mayServeAsWorkplace());
     }
 
     /**
@@ -376,25 +443,41 @@ public final class WorldSimulation {
         if (person.location() instanceof PersonLocation.AtSettlement) {
             return locationAnchorForCurrent(person);
         }
+        if (person.location() instanceof PersonLocation.AtWork) {
+            return workplaceBuildingOf(person)
+                    .filter(WorldSimulation::isReadyToMaterializeAt)
+                    .map(Building::anchor);
+        }
         if (person.location() instanceof PersonLocation.AtHome atHome) {
             Household household = context.households().find(atHome.householdId()).orElse(null);
             if (household == null || !household.isMember(person.id())
                     || !person.settlementId().equals(household.settlementId())) {
                 return Optional.empty();
             }
-            Building building = household.home().flatMap(context.buildings()::find).orElse(null);
-            if (building == null || !building.settlementId().equals(person.settlementId())
-                    || !building.construction().isComplete()) {
-                return Optional.empty();
-            }
-            var status = building.projection().status();
-            if (status == BuildingProjection.Status.IN_PROGRESS
-                    || status == BuildingProjection.Status.CONFLICTED) {
-                return Optional.empty();
-            }
-            return Optional.of(building.anchor());
+            return household.home().flatMap(context.buildings()::find)
+                    .filter(building -> building.settlementId().equals(person.settlementId()))
+                    .filter(WorldSimulation::isReadyToMaterializeAt)
+                    .map(Building::anchor);
         }
         throw new IllegalStateException("unknown person location " + person.location());
+    }
+
+    /**
+     * Whether a person may be physically represented at this building now.
+     *
+     * <p>Construction must be logically complete and the projection must be neither partial nor
+     * conflicted, which is the same gate a home passes and for the same reason: a partly placed
+     * structure is not a place to stand, and refusing to place a person there defers their physical
+     * representation without touching their logical location. A complete but never-projected
+     * building is allowed through, because the anchor is logical and the adapter resolves a surface
+     * from it.
+     */
+    private static boolean isReadyToMaterializeAt(Building building) {
+        if (!building.construction().isComplete()) {
+            return false;
+        }
+        var status = building.projection().status();
+        return status != BuildingProjection.Status.IN_PROGRESS && status != BuildingProjection.Status.CONFLICTED;
     }
 
     /**

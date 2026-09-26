@@ -40,18 +40,21 @@ import java.util.Optional;
 public final class Households {
 
     private Map<HouseholdId, Household> byId;
+    private Map<PersonId, HouseholdId> householdOfMember;
     private List<Household> ordered;
     private long nextId;
 
-    private Households(Map<HouseholdId, Household> byId, List<Household> ordered, long nextId) {
+    private Households(Map<HouseholdId, Household> byId, Map<PersonId, HouseholdId> householdOfMember,
+            List<Household> ordered, long nextId) {
         this.byId = byId;
+        this.householdOfMember = householdOfMember;
         this.ordered = ordered;
         this.nextId = nextId;
     }
 
     /** A world with no households yet. */
     public static Households empty() {
-        return new Households(Map.of(), List.of(), 1L);
+        return new Households(Map.of(), Map.of(), List.of(), 1L);
     }
 
     /**
@@ -99,7 +102,8 @@ public final class Households {
             restoredInOrder.add(household);
             highestId = Math.max(highestId, household.id().value());
         }
-        return new Households(immutableSnapshot(restoredById), List.copyOf(restoredInOrder), highestId + 1L);
+        return new Households(immutableSnapshot(restoredById), Map.copyOf(memberOf),
+                List.copyOf(restoredInOrder), highestId + 1L);
     }
 
     /**
@@ -225,18 +229,21 @@ public final class Households {
     }
 
     /**
-     * The household this person belongs to, if any — derived from the household's canonical member
-     * lists. A second copy of this relationship is exactly the kind of state that can disagree with
-     * the first, and nothing needs it at these scales.
+     * The household this person belongs to, if any.
+     *
+     * <p>The household's own member list stays the canonical statement of who lives together; this
+     * answers from a lookup index over exactly that list rather than by scanning households, and the
+     * index is rebuilt from the members in the same commit that changes them, so the two cannot
+     * disagree. It is not a second copy of the relationship: it holds a person's household id and
+     * nothing else, and it exists because the daily work routine asks this question once per person
+     * per phase boundary, which is the first thing in the model to need the answer in a loop.
+     * Before that this was a linear scan whose cost nobody had a reason to notice — see
+     * {@code docs/PERFORMANCE.md} for the measurement that changed it.
      */
     public Optional<Household> householdOf(PersonId member) {
         Objects.requireNonNull(member, "member");
-        for (Household household : ordered) {
-            if (household.isMember(member)) {
-                return Optional.of(household);
-            }
-        }
-        return Optional.empty();
+        HouseholdId owner = householdOfMember.get(member);
+        return owner == null ? Optional.empty() : find(owner);
     }
 
     /**
@@ -281,6 +288,27 @@ public final class Households {
         }
         this.byId = immutableSnapshot(updatedById);
         this.ordered = List.copyOf(updatedInOrder);
+        this.householdOfMember = membershipIndex(updatedInOrder);
         return household;
+    }
+
+    /**
+     * The member-to-household lookup, rebuilt from the household records themselves.
+     *
+     * <p>Rebuilt rather than patched on every commit so the index cannot drift from the member lists
+     * it summarises, whatever changed. Only membership commits pay for it, and a membership commit
+     * already rebuilds the collection.
+     */
+    private static Map<PersonId, HouseholdId> membershipIndex(List<Household> households) {
+        if (households.isEmpty()) {
+            return Map.of();
+        }
+        Map<PersonId, HouseholdId> memberOf = new HashMap<>();
+        for (Household household : households) {
+            for (PersonId member : household.members()) {
+                memberOf.put(member, household.id());
+            }
+        }
+        return Map.copyOf(memberOf);
     }
 }

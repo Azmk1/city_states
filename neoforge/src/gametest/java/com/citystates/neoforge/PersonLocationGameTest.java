@@ -7,6 +7,7 @@ import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.household.Household;
+import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonLocation;
 import com.mojang.serialization.MapCodec;
@@ -27,7 +28,7 @@ import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
 import net.neoforged.neoforge.event.RegisterGameTestsEvent;
 
-/** The live adapter seam from persistent AT_HOME location to a real entity position. */
+/** The live adapter seam from a persistent semantic location to a real entity position. */
 @EventBusSubscriber(modid = CityStatesMod.MOD_ID)
 final class PersonLocationGameTest {
 
@@ -38,6 +39,7 @@ final class PersonLocationGameTest {
     private static final Identifier TEST =
             Identifier.fromNamespaceAndPath(CityStatesMod.MOD_ID, "person_home_anchor_materialization");
     private static final BlockPos LOCAL_HOME = new BlockPos(8, 2, 8);
+    private static final BlockPos LOCAL_WORKPLACE = new BlockPos(20, 2, 20);
     private static final BlockPos LOCAL_SETTLEMENT = new BlockPos(0, 2, 0);
     private static final int UNLOADED_OFFSET = 100_000;
 
@@ -126,6 +128,92 @@ final class PersonLocationGameTest {
             Person abstractAgain = simulation.persons().find(person.id()).orElseThrow();
             if (!abstractAgain.location().equals(semanticLocation)) {
                 throw new IllegalStateException("dematerialization rewrote semantic location");
+            }
+
+            // The same seam for a work location: an employed person's logical location resolves
+            // through the occupation to the workplace building, and the projection stands at that
+            // building's anchor. Nothing here is a work-specific path in the adapter; the anchor is
+            // the only thing that differs, which is the point of resolving it logically.
+            BlockPos workplacePosition = helper.absolutePos(LOCAL_WORKPLACE);
+            WorldPosition workplaceAnchor = new WorldPosition(dimension,
+                    workplacePosition.getX(), workplacePosition.getZ());
+            Person worker = simulation.createPerson("Worker", settlement.id());
+            Household workerHousehold = simulation.createHousehold(settlement.id());
+            simulation.addHouseholdMember(workerHousehold.id(), worker.id());
+            Building home2 = simulation.createBuilding(BuildingType.HALL, settlement.id(), homeAnchor,
+                    homePosition.getY());
+            simulation.assignHouseholdHome(workerHousehold.id(), home2.id());
+            Building workplace = simulation.createBuilding(BuildingType.HALL, settlement.id(), workplaceAnchor,
+                    workplacePosition.getY());
+            simulation.assignOccupation(worker.id(), Occupation.laborer(workplace.id()));
+            simulation.buildings().advanceConstruction(Construction.DEFAULT_REQUIRED_WORK);
+            simulation.placePersonAtWork(worker.id());
+            if (!simulation.locationAnchor(worker.id()).orElseThrow().equals(workplaceAnchor)) {
+                throw new IllegalStateException("AT_WORK did not resolve to the workplace's logical anchor");
+            }
+            if (!simulation.materializationAnchor(worker.id()).orElseThrow().equals(workplaceAnchor)) {
+                throw new IllegalStateException(
+                        "a complete unprojected workplace was not materializable by anchor");
+            }
+            Optional<BlockPos> readyWorkPosition = PersonInterest.readySurfacePosition(level, workplaceAnchor);
+            if (readyWorkPosition.isEmpty()) {
+                throw new IllegalStateException("the loaded workplace anchor did not resolve to a surface");
+            }
+            Person atWork = simulation.persons().find(worker.id()).orElseThrow();
+            if (!active.personInterest().materializeAtSemanticAnchor(active, level.getServer(), atWork)) {
+                throw new IllegalStateException("the interest adapter did not materialize the workplace");
+            }
+            PersonProjector.MaterializationResult atWorkProjection = active.personProjector()
+                    .loadedProjection(level.getServer(), worker.id())
+                    .map(entity -> new PersonProjector.MaterializationResult(
+                            simulation.persons().find(worker.id()).orElseThrow(), entity, false))
+                    .orElseThrow(() -> new IllegalStateException("a work anchor produced no person entity"));
+            assertClose(atWorkProjection.entity().getX(), workplacePosition.getX() + 0.5,
+                    "the entity X coordinate must derive from the workplace anchor");
+            assertClose(atWorkProjection.entity().getZ(), workplacePosition.getZ() + 0.5,
+                    "the entity Z coordinate must derive from the workplace anchor");
+            if (!(atWorkProjection.person().location() instanceof PersonLocation.AtWork)) {
+                throw new IllegalStateException("materializing at a work anchor rewrote the location");
+            }
+
+            // A workplace in an unloaded chunk resolves logically and defers physically, and neither
+            // resolution force-loads anything: the same policy a home has, one reference shorter.
+            WorldPosition farWorkAnchor = new WorldPosition(dimension,
+                    workplaceAnchor.x() + UNLOADED_OFFSET, workplaceAnchor.z());
+            Building farWorkplace = simulation.createBuilding(BuildingType.HALL, settlement.id(),
+                    farWorkAnchor, workplacePosition.getY());
+            Person farWorker = simulation.createPerson("Far Worker", settlement.id());
+            Household farWorkerHousehold = simulation.createHousehold(settlement.id());
+            simulation.addHouseholdMember(farWorkerHousehold.id(), farWorker.id());
+            // Its own home: one building is the home of at most one household.
+            Building farWorkerHome = simulation.createBuilding(BuildingType.HALL, settlement.id(),
+                    homeAnchor, homePosition.getY());
+            simulation.assignHouseholdHome(farWorkerHousehold.id(), farWorkerHome.id());
+            simulation.assignOccupation(farWorker.id(), Occupation.craftsman(farWorkplace.id()));
+            simulation.buildings().advanceConstruction(Construction.DEFAULT_REQUIRED_WORK);
+            simulation.placePersonAtWork(farWorker.id());
+            BlockPos farPhysical = new BlockPos(farWorkAnchor.x(), workplacePosition.getY(),
+                    farWorkAnchor.z());
+            if (level.isLoaded(farPhysical)) {
+                throw new IllegalStateException("the far workplace test chunk unexpectedly started loaded");
+            }
+            if (!simulation.locationAnchor(farWorker.id()).orElseThrow().equals(farWorkAnchor)) {
+                throw new IllegalStateException("an unloaded workplace did not resolve logically");
+            }
+            // The logical anchor exists regardless — the building is complete and unprojected, which
+            // is materializable by design. What defers is the physical resolution, and it defers in
+            // the adapter, from the same loaded heightmap the home case uses.
+            if (!simulation.materializationAnchor(farWorker.id()).orElseThrow().equals(farWorkAnchor)) {
+                throw new IllegalStateException("a complete unprojected workplace has no logical anchor");
+            }
+            if (PersonInterest.readySurfacePosition(level, farWorkAnchor).isPresent()) {
+                throw new IllegalStateException("an unloaded workplace unexpectedly resolved physically");
+            }
+            if (level.isLoaded(farPhysical)) {
+                throw new IllegalStateException("resolving an unloaded workplace force-loaded its chunk");
+            }
+            if (!(simulation.locationOf(farWorker.id()).orElseThrow() instanceof PersonLocation.AtWork)) {
+                throw new IllegalStateException("an unloaded workplace changed the worker's location");
             }
 
             WorldPosition farHomeAnchor = new WorldPosition(dimension,
