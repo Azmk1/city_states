@@ -55,6 +55,12 @@ public final class PersistedFields {
     /** Canonical spouse id stored only on the lower-id endpoint; absent when there is no pair. */
     public static final String PERSON_SPOUSE = "spouse";
 
+    /** Person's closed semantic-location discriminator. Added in schema 15. */
+    public static final String PERSON_LOCATION = "location";
+
+    /** Household id for an at-home person location; absent for at-settlement. */
+    public static final String PERSON_LOCATION_HOUSEHOLD = "location_household";
+
     /**
      * The simulation tick a person was born at; absent when the birth time is unknown.
      *

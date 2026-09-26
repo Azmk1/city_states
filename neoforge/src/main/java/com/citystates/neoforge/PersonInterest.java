@@ -3,7 +3,6 @@ package com.citystates.neoforge;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
-import com.citystates.simulation.settlement.Settlement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -23,10 +22,10 @@ import net.minecraft.world.level.levelgen.Heightmap;
 /**
  * The small V1 player-interest policy for logical people.
  *
- * <p>A person has no independent location in V0. For V1, the associated settlement's existing
- * {@link WorldPosition} is the person's interest anchor. This class is the only place that resolves
- * that semantic anchor to a physical surface position, and it does so only after the target chunk is
- * already fully loaded and entity-ticking. No chunk request here can load or generate a chunk.
+ * <p>The core's semantic location supplies the interest anchor: settlement affiliation for
+ * {@code AT_SETTLEMENT}, or household → home building for {@code AT_HOME}. This class resolves that
+ * logical anchor to a physical surface position only after the target chunk is already fully loaded
+ * and entity-ticking. No chunk request here can load or generate a chunk.
  *
  * <p>The check is deliberately a once-per-second server-side poll rather than a movement event or a
  * per-tick scan. It snapshots the small online-player list once, then visits people round-robin in
@@ -109,20 +108,24 @@ final class PersonInterest {
                 continue;
             }
 
-            Settlement settlement = active.simulation().settlements().find(person.settlementId()).orElse(null);
-            if (settlement == null) {
-                // SimulationData and WorldSimulation reject this state. Skipping is safer than
-                // allowing a malformed runtime state to crash the server tick.
+            Optional<WorldPosition> physicalAnchor = active.simulation().materializationAnchor(person);
+            Optional<WorldPosition> semanticAnchor = physicalAnchor.isPresent()
+                    ? physicalAnchor
+                    : active.simulation().locationAnchor(person);
+            if (semanticAnchor.isEmpty()) {
+                // SimulationData rejects unresolved references. Skipping remains the safe response
+                // if a malformed runtime state is ever assembled outside that load path.
                 continue;
             }
 
             boolean loaded = person.projectionActive()
                     && projector.loadedProjection(server, id).isPresent();
+            Relevance relevance = relevance(players, semanticAnchor.orElseThrow());
             ProjectionAction action = action(
                     person.alive(), person.projectionActive(), automatic, loaded,
-                    relevance(players, settlement.location()));
+                    relevance, physicalAnchor.isPresent());
             if (action == ProjectionAction.MATERIALIZE) {
-                if (materializeIfReady(active, server, id, settlement.location())) {
+                if (materializeAtSemanticAnchor(active, server, person)) {
                     physicalChanges++;
                 }
             } else if (action == ProjectionAction.DEMATERIALIZE) {
@@ -144,6 +147,13 @@ final class PersonInterest {
     static ProjectionAction action(
             boolean alive, boolean projectionActive, boolean automatic, boolean projectionLoaded,
             Relevance relevance) {
+        return action(alive, projectionActive, automatic, projectionLoaded, relevance, true);
+    }
+
+    /** The one transition, additionally gated on the semantic location having a safe physical anchor. */
+    static ProjectionAction action(
+            boolean alive, boolean projectionActive, boolean automatic, boolean projectionLoaded,
+            Relevance relevance, boolean physicalAnchorReady) {
         Objects.requireNonNull(relevance, "relevance");
         if (!alive) {
             return ProjectionAction.NONE;
@@ -152,15 +162,17 @@ final class PersonInterest {
             return ProjectionAction.NONE;
         }
         if (!projectionActive) {
-            return relevance.withinMaterializeRadius() ? ProjectionAction.MATERIALIZE : ProjectionAction.NONE;
+            return relevance.withinMaterializeRadius() && physicalAnchorReady
+                    ? ProjectionAction.MATERIALIZE : ProjectionAction.NONE;
         }
         if (!relevance.withinRetainRadius()) {
             return ProjectionAction.DEMATERIALIZE;
         }
-        return projectionLoaded ? ProjectionAction.NONE : ProjectionAction.MATERIALIZE;
+        return projectionLoaded || !physicalAnchorReady
+                ? ProjectionAction.NONE : ProjectionAction.MATERIALIZE;
     }
 
-    /** Computes whether any current player is inside each threshold for one settlement anchor. */
+    /** Computes whether any current player is inside each threshold for one semantic anchor. */
     static Relevance relevance(List<PlayerSnapshot> players, WorldPosition anchor) {
         Objects.requireNonNull(players, "players");
         Objects.requireNonNull(anchor, "anchor");
@@ -177,6 +189,16 @@ final class PersonInterest {
             withinRetain |= distanceSquared <= RETAIN_RADIUS_SQUARED;
         }
         return new Relevance(withinMaterialize, withinRetain);
+    }
+
+    /** The production materialization seam, shared with the in-world semantic-anchor test. */
+    boolean materializeAtSemanticAnchor(ServerSimulation active, MinecraftServer server, Person person) {
+        Objects.requireNonNull(active, "active");
+        Objects.requireNonNull(server, "server");
+        Objects.requireNonNull(person, "person");
+        Optional<WorldPosition> anchor = active.simulation().materializationAnchor(person);
+        return anchor.isPresent()
+                && materializeIfReady(active, server, person.id(), anchor.orElseThrow());
     }
 
     private boolean materializeIfReady(
@@ -233,7 +255,7 @@ final class PersonInterest {
      * Resolves only an already-loaded, entity-ticking target chunk. In particular, this deliberately
      * uses getChunkNow rather than getChunk/getChunkAt, whose loading overloads could force work.
      */
-    private static Optional<BlockPos> readySurfacePosition(ServerLevel level, WorldPosition anchor) {
+    static Optional<BlockPos> readySurfacePosition(ServerLevel level, WorldPosition anchor) {
         int chunkX = anchor.x() >> 4;
         int chunkZ = anchor.z() >> 4;
         LevelChunk chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);

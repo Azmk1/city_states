@@ -2,6 +2,7 @@ package com.citystates.simulation;
 
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
@@ -14,6 +15,7 @@ import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -233,6 +235,159 @@ public final class WorldSimulation {
     /** A person's current spouse, equally queryable from either endpoint. */
     public Optional<PersonId> spouseOf(PersonId personId) {
         return context.persons().spouseOf(personId);
+    }
+
+    /**
+     * The stored semantic location for an existing person, if that person exists.
+     *
+     * <p>The value is a closed discriminator plus, only for a home, a household id: the settlement
+     * variant names the settlement the person already belongs to, and duplicates nothing. Resolving
+     * it to a logical building anchor or a physical surface position is a separate query, and
+     * loadedness never changes this answer.
+     */
+    public Optional<PersonLocation> locationOf(PersonId personId) {
+        return context.persons().locationOf(personId);
+    }
+
+    /**
+     * Places one person at the settlement they already belong to.
+     *
+     * <p>The settlement id is taken from the person rather than accepted from the caller, so the
+     * operation cannot quietly place somebody in another settlement. It is idempotent; after death
+     * the last semantic location is terminal and cannot be changed.
+     *
+     * @throws IllegalArgumentException if the person does not exist
+     */
+    public Person placePersonAtSettlement(PersonId personId) {
+        Person person = requirePerson(Objects.requireNonNull(personId, "personId"));
+        if (context.settlements().find(person.settlementId()).isEmpty()) {
+            throw new IllegalArgumentException("person " + personId.value()
+                    + " references missing settlement " + person.settlementId().value());
+        }
+        return context.persons().placeAtSettlement(personId);
+    }
+
+    /**
+     * Places a person at the home of the one household they belong to.
+     *
+     * <p>The household is the canonical reference: its optional building id and the building's
+     * settlement/anchor are resolved from their owners. A person may not claim a home belonging to
+     * another settlement, no-home households do not provide a home location, and physical building
+     * completion, projection or chunk loadedness is irrelevant to this logical operation.
+     *
+     * @throws IllegalArgumentException if the person or household is unknown, the person is not a
+     *     member, the household has no home, or the household does not match the person's settlement
+     */
+    public Person placePersonAtHome(PersonId personId, HouseholdId householdId) {
+        Objects.requireNonNull(personId, "personId");
+        Objects.requireNonNull(householdId, "householdId");
+        Person person = requirePerson(personId);
+        Household household = requireHousehold(householdId);
+        if (!household.isMember(personId)) {
+            throw new IllegalArgumentException("person " + personId.value()
+                    + " is not a member of household " + householdId.value());
+        }
+        if (!person.settlementId().equals(household.settlementId())) {
+            throw new IllegalArgumentException("person " + personId.value() + " belongs to settlement "
+                    + person.settlementId().value() + " but household " + householdId.value()
+                    + " belongs to settlement " + household.settlementId().value());
+        }
+        BuildingId home = household.home().orElseThrow(() ->
+                new IllegalArgumentException("household " + householdId.value() + " has no home"));
+        Building building = context.buildings().find(home).orElseThrow(() ->
+                new IllegalArgumentException("household " + householdId.value()
+                        + " references missing building " + home.value()));
+        if (!building.type().mayServeAsHome()) {
+            throw new IllegalArgumentException("building " + home.value()
+                    + " cannot serve as a household home");
+        }
+        if (!person.settlementId().equals(building.settlementId())) {
+            throw new IllegalArgumentException("person " + personId.value() + " belongs to settlement "
+                    + person.settlementId().value() + " but home building " + home.value()
+                    + " belongs to settlement " + building.settlementId().value());
+        }
+        return context.persons().placeAtHome(personId, householdId);
+    }
+
+    /**
+     * Resolves a stored semantic location to a physical-neutral horizontal anchor.
+     *
+     * <p>Settlement locations use their settlement anchor. Home locations follow the one canonical
+     * chain person → household → building → anchor; no scan, world query or loaded-state check is
+     * involved. Empty means the location references cannot currently be resolved, a state the
+     * persisted document constructor and the operations refuse.
+     */
+    public Optional<WorldPosition> locationAnchor(PersonId personId) {
+        Person person = context.persons().find(Objects.requireNonNull(personId, "personId")).orElse(null);
+        return person == null ? Optional.empty() : locationAnchorForCurrent(person);
+    }
+
+    /** Resolves the semantic anchor for a person from a current ordered-person snapshot. */
+    public Optional<WorldPosition> locationAnchor(Person person) {
+        Objects.requireNonNull(person, "person");
+        requireCurrentPerson(person);
+        return locationAnchorForCurrent(person);
+    }
+
+    private Optional<WorldPosition> locationAnchorForCurrent(Person person) {
+        if (person.location() instanceof PersonLocation.AtSettlement) {
+            return context.settlements().find(person.settlementId()).map(Settlement::location);
+        }
+        if (person.location() instanceof PersonLocation.AtHome atHome) {
+            Household household = context.households().find(atHome.householdId()).orElse(null);
+            if (household == null || !household.isMember(person.id())
+                    || !person.settlementId().equals(household.settlementId())) {
+                return Optional.empty();
+            }
+            return household.home().flatMap(context.buildings()::find)
+                    .filter(building -> building.settlementId().equals(person.settlementId()))
+                    .map(Building::anchor);
+        }
+        throw new IllegalStateException("unknown person location " + person.location());
+    }
+
+    /**
+     * Resolves the anchor used for automatic materialization, or empty when an AT_HOME location's
+     * building is still constructing or has a partial/conflicted projection. A logically complete,
+     * never-projected home is allowed: the adapter resolves a safe surface position at its logical
+     * anchor without requiring its blocks to exist. The location itself remains valid in every one
+     * of these cases.
+     */
+    public Optional<WorldPosition> materializationAnchor(PersonId personId) {
+        Person person = context.persons().find(Objects.requireNonNull(personId, "personId")).orElse(null);
+        return person == null ? Optional.empty() : materializationAnchorForCurrent(person);
+    }
+
+    /** Resolves physical-safe anchor readiness from a current ordered-person snapshot. */
+    public Optional<WorldPosition> materializationAnchor(Person person) {
+        Objects.requireNonNull(person, "person");
+        requireCurrentPerson(person);
+        return materializationAnchorForCurrent(person);
+    }
+
+    private Optional<WorldPosition> materializationAnchorForCurrent(Person person) {
+        if (person.location() instanceof PersonLocation.AtSettlement) {
+            return locationAnchorForCurrent(person);
+        }
+        if (person.location() instanceof PersonLocation.AtHome atHome) {
+            Household household = context.households().find(atHome.householdId()).orElse(null);
+            if (household == null || !household.isMember(person.id())
+                    || !person.settlementId().equals(household.settlementId())) {
+                return Optional.empty();
+            }
+            Building building = household.home().flatMap(context.buildings()::find).orElse(null);
+            if (building == null || !building.settlementId().equals(person.settlementId())
+                    || !building.construction().isComplete()) {
+                return Optional.empty();
+            }
+            var status = building.projection().status();
+            if (status == BuildingProjection.Status.IN_PROGRESS
+                    || status == BuildingProjection.Status.CONFLICTED) {
+                return Optional.empty();
+            }
+            return Optional.of(building.anchor());
+        }
+        throw new IllegalStateException("unknown person location " + person.location());
     }
 
     /**
@@ -473,6 +628,10 @@ public final class WorldSimulation {
             throw new IllegalArgumentException("a building of type " + building.type()
                     + " cannot be a household's home");
         }
+        if (household.home().filter(buildingId::equals).isEmpty()) {
+            requireNoSemanticResidentsAtHome(household,
+                    "cannot replace household " + id.value() + " home");
+        }
         return context.households().assignHome(id, buildingId);
     }
 
@@ -482,6 +641,9 @@ public final class WorldSimulation {
      */
     public Household clearHouseholdHome(HouseholdId id) {
         Objects.requireNonNull(id, "id");
+        Household household = requireHousehold(id);
+        requireNoSemanticResidentsAtHome(household,
+                "cannot clear household " + id.value() + " home");
         return context.households().clearHome(id);
     }
 
@@ -498,6 +660,25 @@ public final class WorldSimulation {
     public Optional<Household> householdOf(PersonId personId) {
         Objects.requireNonNull(personId, "personId");
         return context.households().householdOf(personId);
+    }
+
+    private void requireCurrentPerson(Person person) {
+        Person current = context.persons().find(person.id()).orElse(null);
+        if (current != person) {
+            throw new IllegalArgumentException("person " + person.id().value()
+                    + " is not the current record in this simulation");
+        }
+    }
+
+    private void requireNoSemanticResidentsAtHome(Household household, String operation) {
+        for (PersonId memberId : household.members()) {
+            Person member = requirePerson(memberId);
+            if (member.location() instanceof PersonLocation.AtHome atHome
+                    && atHome.householdId().equals(household.id())) {
+                throw new IllegalArgumentException(operation + " while person " + memberId.value()
+                        + " is semantically at that home");
+            }
+        }
     }
 
     private Household requireHousehold(HouseholdId id) {

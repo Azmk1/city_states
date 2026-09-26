@@ -115,6 +115,7 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("spouse"));
         assertNotNull(person.getChild("birth"));
         assertNotNull(person.getChild("die"));
+        assertNotNull(person.getChild("place"));
         var building = root.getChild("building");
         assertNotNull(building);
         assertNotNull(building.getChild("create"));
@@ -127,7 +128,7 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
         assertEquals(7, root.getChildren().size());
-        assertEquals(8, person.getChildren().size());
+        assertEquals(9, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -403,6 +404,7 @@ class SimulationCommandsTest {
         assertTrue(active.contains("Person 1"), active);
         assertTrue(active.contains("name: Lucia"), active);
         assertTrue(active.contains("settlement: 1"), active);
+        assertTrue(active.contains("semantic location: at settlement"), active);
         assertTrue(active.contains("parents: none"), active);
         assertTrue(active.contains("children: none"), active);
         assertTrue(active.contains("spouse: none"), active);
@@ -416,6 +418,7 @@ class SimulationCommandsTest {
         simulation.dematerializePerson(created.id());
         String abstractPerson = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
         assertTrue(abstractPerson.contains("life: alive"), abstractPerson);
+        assertTrue(abstractPerson.contains("semantic location: at settlement"), abstractPerson);
         assertTrue(abstractPerson.contains("projection: none"), abstractPerson);
 
         simulation.materializePerson(created.id());
@@ -675,6 +678,68 @@ class SimulationCommandsTest {
         assertTrue(SimulationCommands.householdStateLine(housed)
                 .contains("has 1 member(s) and lives in building 1"),
                 SimulationCommands.householdStateLine(housed));
+    }
+
+    /**
+     * The two placement command lines an operator types have to parse, and the argument shape the
+     * handlers read.
+     *
+     * <p>Found on a dev server: the literals were first written as "at settlement" and "at home",
+     * and a Brigadier literal is matched as a single token, so a name containing a space is
+     * unreachable from a command line. The parse test is what a typed command has to satisfy, and
+     * the nodes are inspected for the argument names the handlers look up.
+     */
+    @Test
+    void thePlacementCommandsParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates person place settlement 1",
+                "citystates person place home 1 2")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+
+        var place = SimulationCommands.root().build().getChild("person").getChild("place");
+        assertNotNull(place.getChild("settlement").getChild("person"));
+        assertNotNull(place.getChild("home").getChild("person").getChild("household"),
+                "the household argument is the one after the person");
+    }
+
+    /**
+     * Placing a person states the new location and what it does not contain.
+     *
+     * <p>The reply is the only place an operator learns that the location stores no coordinates, so
+     * the two lines that say so are asserted rather than assumed: a placement that reports a
+     * position would be reporting a physical fact the model does not hold.
+     */
+    @Test
+    void placingAPersonRepliesWithTheLocationAndNoCoordinates() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+
+        Person atSettlement = simulation.placePersonAtSettlement(lucia.id());
+        String settlementReply = String.join("\n",
+                SimulationCommands.placedAtSettlementLines(atSettlement));
+        assertTrue(settlementReply.contains("Person 1 is at settlement 1"), settlementReply);
+        assertTrue(settlementReply.contains("semantic location: at settlement"), settlementReply);
+        assertTrue(settlementReply.contains("no coordinates"), settlementReply);
+
+        Person atHome = simulation.placePersonAtHome(lucia.id(), household.id());
+        String homeReply = String.join("\n", SimulationCommands.placedAtHomeLines(atHome));
+        assertTrue(homeReply.contains("Person 1 is at the home of household 1"), homeReply);
+        assertTrue(homeReply.contains("semantic location: at home (household 1)"), homeReply);
+        assertTrue(homeReply.contains("no building id and no"), homeReply);
+        // The anchor the chain would resolve to is the building's, and it is not part of the reply's
+        // claim about state: the location line mentions the household and nothing else.
+        assertFalse(homeReply.contains("building 1 is"), homeReply);
     }
 
     /**

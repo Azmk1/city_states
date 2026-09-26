@@ -50,10 +50,11 @@ The simulation figures below were measured 2026-09-25 on a pure-core world loade
 bulk `Settlements.restore` (the shape a real server load takes), best of three or five runs. Their
 throwaway `main` was compiled against the built core and run from a scratch directory. The V1
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
-with a 512 MiB test-worker heap, but no running world. The three newest harnesses — kinship,
-temporal identity and the birth transaction — are committed as tests (`MeasureKinshipCostTest`,
-`MeasureTemporalCostTest`, `MeasureBirthCostTest`) that assert the property they measure and print
-their figures through `--info`; the older throwaway methods are reproduced in
+with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
+identity, the birth transaction, the logical death and the semantic location — are committed as tests
+(`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
+`MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`) that assert the property they
+measure and print their figures through `--info`; the older throwaway methods are reproduced in
 [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
 ## Measured: the daily population pass
@@ -616,6 +617,60 @@ accepted death, one `PersonDied` fact at the harness's tick, a repeated request 
 count unchanged, the person retained at the same size, no projection involved (epoch 0), and the
 unknown-birth person still unknown. A timing harness that silently measured a refusal would be worse
 than no harness.
+
+## Measured: a semantic location is a field read and a three-hop resolve
+
+2026-09-26, same environment and the same committed-harness rule as the figures above:
+`MeasureSemanticLocationCostTest`, run with `--info`. The question was what a stored semantic location
+costs to read and to resolve, whether resolving `AT_HOME` through person → household → home building
+costs more than reading the settlement anchor did, and what that does to the interest poll and to
+save/restore. The fixture is one settlement of 1,000, 10,000 or 100,000 people, one household per ten
+people, one home building per household, ten percent of the people located at their household's home
+and the rest at the settlement, and 16 same-dimension players at deliberately out-of-range positions so
+every threshold comparison is evaluated. Best of five warmed rounds, 100,000 repetitions for the two
+per-operation figures, and a `WorldView` whose every method throws — a location that read the world
+would have failed the run rather than quietly costing a chunk lookup.
+
+| People | location read | `AT_HOME` → anchor | legacy interest scan | semantic interest scan | save + validate | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 32.9 ns | 75.6 ns | 0.192 ms | 0.310 ms | 1.732 ms / 0.34 MiB | 1.407 ms / 0.35 MiB |
+| 10,000 | 4.6 ns | 23.1 ns | 1.793 ms | 2.096 ms | 7.299 ms / 3.20 MiB | 8.753 ms / 3.21 MiB |
+| 100,000 | 32.1 ns | 22.8 ns | 5.744 ms | 5.753 ms | 37.246 ms / 31.85 MiB | 20.017 ms / 32.30 MiB |
+
+**Both per-operation figures are flat, and the read is one map lookup.** Reading a location is
+`Persons.find` plus a record accessor, so population size cannot appear in it; the 32.1 ns at
+100,000 against 4.6 ns at 10,000 is cache behaviour on a much larger map, not a change of complexity.
+Resolving a home is the household lookup, the `Optional` building reference, the building lookup and
+the projection-status guard — three map lookups and no allocation that reaches the result — which is
+why it lands in the same tens-of-nanoseconds band as the read at every size. The first two columns are
+per-operation costs and the next two are whole passes over the population, so they are not comparable
+with each other.
+
+**The interest scan stays O(players × people) and stays the same order of magnitude it already was.**
+The legacy and semantic columns are the same pass over the same people, differing only in how each
+person's anchor is obtained: a settlement lookup, or a location resolution. These numbers are not
+comparable with the V1 relevance table above, which deliberately excluded settlement lookup — this
+harness's legacy column includes one `Settlements.find` and one `Optional` per person, which is why
+10,000 people reads 1.793 ms here against 0.766 ms there. Read against each other they are the
+answer that matters: at 100,000 people the semantic path is within measurement noise of the legacy one
+(5.753 ms against 5.744 ms), because a 10% minority of people take three extra map lookups and the
+comparison loop dominates. The poll remains once per simulated second and remains the only O(players ×
+people) query in the project.
+
+**The bottleneck is still the poll and save/restore, and the location is not it.** The save cost is
+proportional to population with the two location fields riding the person record that already
+existed, and validation is one extra O(n) pass over the creation-ordered people inside the document
+check that was already there. Restore of a world whose people are located at homes is 20.017 ms at
+100,000 people; no baseline without locations was measured in this harness, so no saving is claimed
+for the field. A reverse household index — "which people are at this household" — was the one
+measured candidate, and the poll shows why it is not justified: the poll asks per person, not per
+household, so the index would not be read.
+
+**The composition is asserted, not assumed.** The harness asserts the identities it measured: the
+last household's first member still resolves to the same shared home anchor through the whole
+`person → household → home building` chain; after a full `Persons.restore` of the saved records that
+member's location is still `AT_HOME` with the same household id and the anchor still resolves without
+touching the world; and `WorldView` is never called during a resolution.
 
 ## What we know is fast, and why
 

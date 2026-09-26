@@ -1,6 +1,7 @@
 package com.citystates.simulation.person;
 
 import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -93,7 +94,7 @@ public final class Persons {
     private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt) {
         Objects.requireNonNull(settlementId, "settlementId");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
-                Optional.empty(), birthAt);
+                Optional.empty(), birthAt, PersonLocation.atSettlement());
         return commitNew(person);
     }
 
@@ -129,7 +130,7 @@ public final class Persons {
         Objects.requireNonNull(birthAt, "birthAt");
         Objects.requireNonNull(parents, "parents");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, parents,
-                Optional.empty(), Optional.of(birthAt));
+                Optional.empty(), Optional.of(birthAt), PersonLocation.atSettlement());
         for (PersonId parent : parents) {
             require(parent);
         }
@@ -163,6 +164,60 @@ public final class Persons {
     /** All people in creation order. */
     public List<Person> all() {
         return ordered;
+    }
+
+    /**
+     * The semantic location of one retained identity.
+     *
+     * <p>O(1), like {@link #find}: the location is part of the canonical person record, not a
+     * projection query and not a scan for a nearby household.
+     */
+    public Optional<PersonLocation> locationOf(PersonId id) {
+        Objects.requireNonNull(id, "id");
+        return find(id).map(Person::location);
+    }
+
+    /**
+     * Places a person at the settlement association their own record already carries.
+     *
+     * <p>The settlement is not an argument on purpose: taking one here would let a caller place a
+     * person in a settlement they do not belong to. {@link com.citystates.simulation.WorldSimulation}
+     * is the intended caller and is where the existence of that settlement is checked.
+     */
+    public Person placeAtSettlement(PersonId id) {
+        return locate(require(id), PersonLocation.atSettlement());
+    }
+
+    /**
+     * Places a person at a household home that has already been validated.
+     *
+     * <p>Membership, settlement agreement, the household's home and the building's eligibility as a
+     * home are domain rules, so they are checked by {@code WorldSimulation} before this is called:
+     * this method owns only the two person-level facts, that the person exists and that a location
+     * is a change a live person with no active projection may make.
+     */
+    public Person placeAtHome(PersonId id, HouseholdId householdId) {
+        Objects.requireNonNull(householdId, "householdId");
+        return locate(require(id), PersonLocation.atHome(householdId));
+    }
+
+    /**
+     * The one commit shape for a location change: idempotent, refused for a dead person whose last
+     * location is terminal, and refused while a projection is active so that an entity and a logical
+     * location can never disagree about whether the person is present.
+     */
+    private Person locate(Person person, PersonLocation location) {
+        if (person.location().equals(location)) {
+            return person;
+        }
+        if (!person.alive()) {
+            throw new IllegalStateException("a dead person's last semantic location is retained");
+        }
+        if (person.projectionActive()) {
+            throw new IllegalStateException("person " + person.id().value()
+                    + " must be dematerialized before changing semantic location");
+        }
+        return replace(person.atLocation(location));
     }
 
     public List<PersonId> ids() {

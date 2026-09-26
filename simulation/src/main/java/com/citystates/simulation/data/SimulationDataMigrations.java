@@ -51,7 +51,9 @@ import java.util.Objects;
  * {@code docs/adr/0016-temporal-identity.md}. And a world that predates the {@code person_born} fact
  * type gains no birth facts, even for people whose birth time is known: a known timestamp is not
  * evidence that the system recorded the birth, and history means "this was recorded" — see
- * {@code docs/adr/0017-birth-transaction.md}.
+ * {@code docs/adr/0017-birth-transaction.md}. Schema 15 adds semantic location; an older person's
+ * existing settlement association is enough to say {@code AT_SETTLEMENT}, but neither a household
+ * home nor a physical coordinate is inferred.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -94,7 +96,8 @@ public final class SimulationDataMigrations {
             Map.entry(10, data -> stampAs(11, data)),
             Map.entry(11, data -> stampAs(12, data)),
             Map.entry(12, data -> stampAs(13, data)),
-            Map.entry(13, data -> stampAs(14, data)));
+            Map.entry(13, data -> stampAs(14, data)),
+            Map.entry(14, data -> stampAs(15, data)));
 
     private SimulationDataMigrations() {
     }

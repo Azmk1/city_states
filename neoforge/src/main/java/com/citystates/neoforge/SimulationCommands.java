@@ -17,6 +17,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -142,6 +143,14 @@ public final class SimulationCommands {
                         .then(Commands.argument("first", LongArgumentType.longArg(1L))
                                 .then(Commands.argument("second", LongArgumentType.longArg(1L))
                                         .executes(SimulationCommands::establishSpouse))))
+                .then(Commands.literal("place")
+                        .then(Commands.literal("settlement")
+                                .then(Commands.argument("person", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::placePersonAtSettlement)))
+                        .then(Commands.literal("home")
+                                .then(Commands.argument("person", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("household", LongArgumentType.longArg(1L))
+                                                .executes(SimulationCommands::placePersonAtHome)))))
                 .then(Commands.literal("die")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::diePerson)))
@@ -409,6 +418,77 @@ public final class SimulationCommands {
      * physical entity, which is what makes `person die` usable on an operator-created person nobody
      * has ever materialized — and what keeps the entity-death path independently testable.
      */
+    /**
+     * The two commands that set one person's semantic location.
+     *
+     * <p>Both call the domain operation, which is where membership, settlement agreement, the
+     * household's home and the building's eligibility as a home are decided; a refusal is reported
+     * in the model's own words. Nothing here resolves a world position, asks about a chunk or
+     * touches an entity, so a person can be placed at a home whose chunk nobody has ever loaded,
+     * which is the point of a location being logical.
+     *
+     * <p>The two literals are single words on purpose. A Brigadier literal is matched as one token,
+     * so a name containing a space ("at home") is unreachable from a typed command line and only
+     * parses in a test that builds the context by hand — which is exactly the sort of command
+     * defect the dev server is here to find.
+     */
+    private static int placePersonAtSettlement(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "person"));
+        try {
+            Person person = simulation.placePersonAtSettlement(personId);
+            activeSave(source);
+            return reply(source, placedAtSettlementLines(person));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int placePersonAtHome(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "person"));
+        HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
+        try {
+            Person person = simulation.placePersonAtHome(personId, householdId);
+            activeSave(source);
+            return reply(source, placedAtHomeLines(person));
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    /** The lines {@code /citystates person place settlement} replies with. */
+    static List<String> placedAtSettlementLines(Person person) {
+        return List.of(
+                "Person " + person.id().value() + " is at settlement "
+                        + person.settlementId().value() + ".",
+                "semantic location: " + personLocationLine(person.location()),
+                "The location names no coordinates. A projection derives its placement from that"
+                        + " settlement's anchor, and the location is the same whether the anchor's"
+                        + " chunk is loaded or not.");
+    }
+
+    /** The lines {@code /citystates person place home} replies with. */
+    static List<String> placedAtHomeLines(Person person) {
+        return List.of(
+                "Person " + person.id().value() + " is at the home of household "
+                        + person.location().householdReference().orElseThrow().value() + ".",
+                "semantic location: " + personLocationLine(person.location()),
+                "The household owns the home building, so the location stores no building id and no"
+                        + " coordinates. A projection resolves the chain person, household, building,"
+                        + " anchor when it next needs a place to stand.");
+    }
+
     private static int diePerson(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
         WorldSimulation simulation = simulation(source);
@@ -779,6 +859,7 @@ public final class SimulationCommands {
                     "Person " + person.id().value(),
                     "  name: " + person.name(),
                     "  settlement: " + person.settlementId().value(),
+                    "  semantic location: " + personLocationLine(person.location()),
                     "  household: " + household,
                     "  parents: " + (parents.isEmpty() ? "none" : parents),
                     "  children: " + (children.isEmpty() ? "none" : children),
@@ -789,6 +870,13 @@ public final class SimulationCommands {
                     "  projection epoch: " + person.projectionEpoch(),
                     "  projection: " + (person.projectionActive() ? "active" : "none"));
         }).orElse(null);
+    }
+
+    private static String personLocationLine(PersonLocation location) {
+        return switch (location) {
+            case PersonLocation.AtSettlement ignored -> "at settlement";
+            case PersonLocation.AtHome atHome -> "at home (household " + atHome.householdId().value() + ")";
+        };
     }
 
     /**

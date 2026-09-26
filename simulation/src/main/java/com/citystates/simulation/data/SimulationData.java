@@ -10,6 +10,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -87,9 +88,11 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>12</b> — adds ordered parent ids and one canonical spouse link to each person.
      *   <li><b>13</b> — adds an optional known birth time to each person; absent means unknown.
      *   <li><b>14</b> — adds the {@code person_born} historical fact type.
+     *   <li><b>15</b> — adds each person's semantic location, defaulting legacy people to their
+     *       already-persisted settlement association.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 14;
+    public static final int CURRENT_VERSION = 15;
 
     public SimulationData {
         if (tick < 0L) {
@@ -149,8 +152,62 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
                 throw new IllegalArgumentException("duplicate building id: " + building.id().value());
             }
         }
-        checkHouseholds(households, settlementIds, personOwners, buildingOwners);
+        Map<PersonId, HouseholdId> memberOf = checkHouseholds(
+                households, settlementIds, personOwners, buildingOwners);
+        Map<HouseholdId, Household> householdsById = new HashMap<>();
+        for (Household household : households) {
+            householdsById.put(household.id(), household);
+        }
+        checkPersonLocations(people, personOwners, householdsById, memberOf, buildingOwners);
         checkHistory(history, peopleById);
+    }
+
+    /**
+     * Rejects semantic locations whose references are not justified by the same document.
+     *
+     * <p>The location owns no duplicate settlement or building id: {@code AT_SETTLEMENT} uses the
+     * person's settlement field, and {@code AT_HOME} names a household whose one home building is
+     * then resolved against the building list. Membership and settlement compatibility are checked
+     * here along with the household's own constraints, so no loaded file can make a person claim a
+     * home they do not belong to or that belongs to another settlement.
+     */
+    private static void checkPersonLocations(List<Person> people,
+            Map<PersonId, SettlementId> personOwners, Map<HouseholdId, Household> householdsById,
+            Map<PersonId, HouseholdId> memberOf, Map<BuildingId, SettlementId> buildingOwners) {
+        for (Person person : people) {
+            if (person.location() instanceof PersonLocation.AtSettlement) {
+                continue;
+            }
+            if (person.location() instanceof PersonLocation.AtHome atHome) {
+                Household household = householdsById.get(atHome.householdId());
+                if (household == null) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " references missing location household " + atHome.householdId().value());
+                }
+                if (!household.id().equals(memberOf.get(person.id()))) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " is at the home of household " + household.id().value()
+                            + " but is not a member");
+                }
+                if (!personOwners.get(person.id()).equals(household.settlementId())) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " and location household " + household.id().value()
+                            + " belong to different settlements");
+                }
+                BuildingId home = household.home().orElseThrow(() ->
+                        new IllegalArgumentException("person " + person.id().value()
+                                + " claims AT_HOME for household " + household.id().value()
+                                + " without a home"));
+                SettlementId homeSettlement = buildingOwners.get(home);
+                if (homeSettlement == null || !homeSettlement.equals(personOwners.get(person.id()))) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " has a home location whose building is missing or in another settlement");
+                }
+                continue;
+            }
+            throw new IllegalArgumentException("person " + person.id().value()
+                    + " has unknown semantic location " + person.location());
+        }
     }
 
     /**
@@ -220,8 +277,9 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      * assigns it, and a save file is not the place to re-litigate it — a world that holds such a
      * home must keep loading even if a later build answers the question differently.
      */
-    private static void checkHouseholds(List<Household> households, Set<SettlementId> settlementIds,
-            Map<PersonId, SettlementId> personOwners, Map<BuildingId, SettlementId> buildingOwners) {
+    private static Map<PersonId, HouseholdId> checkHouseholds(List<Household> households,
+            Set<SettlementId> settlementIds, Map<PersonId, SettlementId> personOwners,
+            Map<BuildingId, SettlementId> buildingOwners) {
         Set<HouseholdId> householdIds = new HashSet<>();
         Map<PersonId, HouseholdId> memberOf = new HashMap<>();
         Map<BuildingId, HouseholdId> homeOf = new HashMap<>();
@@ -274,6 +332,7 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
                         + household.id().value());
             }
         }
+        return memberOf;
     }
 
     /** Compatibility constructor for pre-household data; it creates no households. */

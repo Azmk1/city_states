@@ -96,6 +96,12 @@ class PersonInterestTest {
                 PersonInterest.action(true, true, true, false, stillInRange));
         assertEquals(ProjectionAction.NONE,
                 PersonInterest.action(true, true, true, true, stillInRange));
+        assertEquals(ProjectionAction.NONE,
+                PersonInterest.action(true, false, false, false, stillInRange, false),
+                "a semantically valid but not-yet-materializable home waits without changing location");
+        assertEquals(ProjectionAction.NONE,
+                PersonInterest.action(true, true, true, false, stillInRange, false),
+                "an obstructed/unready physical anchor does not trigger a location rewrite");
     }
 
     @Test

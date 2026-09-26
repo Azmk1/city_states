@@ -13,10 +13,12 @@ deterministic: the same world always evolves the same way, and a restart continu
 off. Everything persists, survives a restart and validates itself. The drift is deliberately
 artificial — a placeholder until farming, resources, weather and trade give the number a real
 cause. A minimal persistent `Person` now proves the next boundary: the logical person exists without
-an entity, materializes as a villager when nearby server-side player interest makes it relevant,
-remains projected through a hysteresis band, dematerializes when nobody is relevant, and can
-materialize again with the same `PersonId` even if the entity UUID changes. Its V1 interest anchor is
-the associated settlement's existing dimension/x/z location. A logical `Building` exists with no
+an entity, carries one of two semantic locations (its settlement or its household's home building),
+and materializes as a villager when nearby server-side player interest makes that anchor relevant.
+It remains projected through a hysteresis band, dematerializes when nobody is relevant, and can
+materialize again with the same `PersonId` even if the entity UUID changes. A home location survives
+unprojected, unloaded or obstructed terrain; only the physical projection waits for a ready chunk.
+A logical `Building` exists with no
 blocks at all and can be finished *constructing* on simulated time alone, in a chunk nobody has
 ever loaded, with its physical projection left as separate, bounded, optional catch-up work. A
 `Household` then gives the model its first relation between persistent things: a group of people in
@@ -55,7 +57,8 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
-  .../person/       Person, PersonId, Persons; projection lifecycle, kinship, birth time, death
+  .../person/       Person, PersonId, PersonLocation, Persons; projection lifecycle, semantic
+                    location, kinship, birth time, death
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
@@ -70,7 +73,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
               0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
-              0018 logical death)
+              0018 logical death, 0019 semantic person location)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -180,6 +183,11 @@ expensive to retrofit later.
     notification cannot add a second one, kinship and household facts survive, and a known birth
     time survives with the lifetime at death derivable from it. See
     [docs/adr/0018-logical-death.md](docs/adr/0018-logical-death.md).
+17. **A person's location is semantic, closed and independent of projection.** `AT_SETTLEMENT` uses
+    the person's existing settlement association; `AT_HOME` carries only a household id and resolves
+    through its home building to the logical anchor. Membership does not imply residence, a schema
+    14 or older person migrates without invented whereabouts, and terrain readiness cannot rewrite
+    the logical claim. See [docs/adr/0019-semantic-person-location.md](docs/adr/0019-semantic-person-location.md).
 
 ## Build, test, run
 
@@ -209,6 +217,8 @@ level. Not gameplay, and deliberately not a framework.
 /citystates person info <id>                   including household, parents, children, spouse, birth and lifetime
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
+/citystates person place settlement <id>
+/citystates person place home <id> <household-id>  the semantic location, which stores no coordinates
 /citystates person die <id>                    a logical death: no entity, chunk or player is involved
 /citystates person materialize <id> <x> <y> <z>
 /citystates person dematerialize <id>
@@ -225,10 +235,16 @@ level. Not gameplay, and deliberately not a framework.
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
-renaming, moving or editing a settlement, because the simulation has no such operation to call.The eight `person` subcommands remain the explicit debugging surface; `person birth` is the one that
+renaming, moving or editing a settlement, because the simulation has no such operation to call.
+
+The nine `person` subcommands remain the explicit debugging surface; `person birth` is the one that
 runs the birth transaction, so the identity, both parent links, the household membership and the fact
 are committed by the model together, and a refused birth reports the model's own reason and changes
-nothing at all. `person die` is the command that records a logical death: it calls the model's own
+nothing at all. `person place` is how an operator sets a semantic location: the settlement one is the
+person's own association, and the home one names a household the person must belong to and that must
+have a home, so a refused placement says which rule refused it and the reply states that the location
+holds no coordinates. Nothing is loaded, projected or moved to do it. `person die` is the command
+that records a logical death: it calls the model's own
 operation, so a person nobody has ever materialized can die, a materialized one has its projection
 invalidated by the same commit instead of being killed, and a repeated command answers "already
 dead" without appending a second fact. Materialization uses an
@@ -285,12 +301,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 14` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 15` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v14, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v15, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -307,11 +323,12 @@ from who shares a settlement. Schema 11 worlds have no kinship fields, so they l
 and no spouse; schema 12 worlds have no birth-time field, so they load with an *unknown* birth —
 neither is deduced from a settlement, a household or the world's start — and schema 13 worlds have
 no birth facts, so they load with none even for people whose birth time is known: a timestamp is not
-a recorded birth, and no fact is manufactured for a birth nobody recorded. Every field is written
-back out on the next save:
+a recorded birth, and no fact is manufactured for a birth nobody recorded. Schema 14 worlds have no
+person location: they load at the already-recorded settlement, never at a home inferred from
+membership. Every field is written back out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v14
+Upgraded simulation data from schema v9 to v15
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -319,13 +336,10 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 
 ## Open decisions
 
-- **A real semantic location for people.** V1 uses the associated settlement's x/z anchor solely as
-  an interest and surface-resolution rule. Independent travel, territory, buildings or multiple places
-  need a deliberate location model; they should not silently overload the settlement anchor.
-  Households narrowed this without settling it: `person → household → home → anchor` is now
-  expressible and persisted, so a future interest rule can ask where somebody lives instead of only
-  which settlement they belong to, but nothing reads it yet and no person's own record gained a
-  location ([ADR-0014](docs/adr/0014-households.md)).
+- **What location states come after V0?** A person can be `AT_SETTLEMENT` or `AT_HOME` through one
+  household and its home building. Travel, temporary destinations, jobs, schedules, multiple homes
+  and finer-grained places need explicit states and transitions rather than overloading either
+  starting placement ([ADR-0019](docs/adr/0019-semantic-person-location.md)).
 - **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
   a real answer before anyone else contributes, and it constrains which projects we can copy from
   (see [docs/provenance.md](docs/provenance.md)).

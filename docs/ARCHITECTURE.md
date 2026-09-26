@@ -32,8 +32,8 @@ has an argument attached.
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     └── ConstructionSubsystem      every in-game hour
                 ├── Settlements / Settlement         state, never ticked
-                ├── Persons / Person                 state, never ticked; parents, one spouse,
-                │                                     an optional known birth (age is derived)
+                ├── Persons / Person                 state, never ticked; location, kinship,
+                │                                     optional known birth (age is derived)
                 ├── Buildings / Building             state, never ticked
                 │     └── Construction / projection  two progress records, in that order
                 ├── Households / Household           state, never ticked; members + optional home
@@ -44,7 +44,7 @@ has an argument attached.
                     | implementation dependency
 :neoforge    glue: the only module that knows Minecraft exists
               ServerSimulation   decides when a tick happens and when data is written
-              PersonInterest     bounded server-side player relevance policy
+              PersonInterest     bounded server-side relevance at each person's semantic anchor
               PersonProjector     one explicit/automatic villager projection lifecycle
               BuildingProjector   bounded, additive block projection for buildings, gated on
                                   the building's construction being complete, and one
@@ -85,9 +85,10 @@ shortcut.
 
 **Current for the narrow person V1 slice; north star for broader fidelity changes.** A logical
 person can exist with no entity, acquire a villager projection from current server-side player
-interest, lose that entity, and acquire it again with the same `PersonId`. The V1 interest rule
-derives its semantic anchor from the settlement, not from entity state. Broader fidelity changes are
-still unbuilt, and the intended model remains:
+interest, lose that entity, and acquire it again with the same `PersonId`. Its semantic anchor is
+`AT_SETTLEMENT` through the person's settlement, or `AT_HOME` through the household's home
+building. Physical readiness gates only the projection, not the logical location. Broader fidelity
+changes are still unbuilt, and the intended model remains:
 
 - a settlement is always simulated, always persisted, always authoritative;
 - when its chunk is loaded, the world *shows* a faithful projection of it;
@@ -110,7 +111,7 @@ read them but not write them: every mutation goes through a domain operation on
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
 [ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
 [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
-[ADR-0018](adr/0018-logical-death.md)).
+[ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -201,7 +202,9 @@ the entity may be *stale*. The person entity has no whole-record writeback path:
 logical id and projection epoch. Death is a typed delta that the core accepts only for that exact
 current epoch; an old epoch, inactive projection or duplicate notification is a no-op. Restart
 invalidates restored projection epochs before any loaded entity is accepted. V1 player coordinates
-remain an observation for fidelity only, not a person-location writeback.
+remain an observation for fidelity only, not a person-location writeback. A person's persisted
+location is the closed logical choice `AT_SETTLEMENT` or `AT_HOME(householdId)`, and an entity's
+physical position never rewrites it ([ADR-0019](adr/0019-semantic-person-location.md)).
 
 The broader intended protections are:
 
@@ -255,7 +258,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 14. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 15. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -310,7 +313,8 @@ Not "planned" — absent, with an argument recorded:
 - **No person demographics or society.** `Person` proves identity, lifecycle, relations and one
   point in time: parentage, one spouse and an optional known birth, all recorded as ids and ticks and
   nothing more. An age is derived from the clock rather than stored, so there is no aging pass, no
-  age field and no age category. A birth exists as one deliberately invoked transaction — create the
+  age field and no age category. A person has one closed semantic location, settlement or household
+  home, but that does not imply movement or travel. A birth exists as one deliberately invoked transaction — create the
   identity, record both parents, join a household, append one fact — and not as a growth rule, so
   there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance, job,
   inventory, personality, dialogue, AI, migration or health simulation behind any of it, and nothing
@@ -318,7 +322,8 @@ Not "planned" — absent, with an argument recorded:
   commits the terminal record and one fact, with no lifespan, mortality cadence, cause of death or
   any of the effects a death might eventually have ([ADR-0015](adr/0015-kinship.md),
   [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
-  [ADR-0018](adr/0018-logical-death.md)). No resources, food, economy, trade, territory, kingdoms,
+  [ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md)). No
+  resources, food, economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature

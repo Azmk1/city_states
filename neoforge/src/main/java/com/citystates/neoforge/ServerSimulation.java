@@ -237,6 +237,11 @@ public final class ServerSimulation {
         return personProjector;
     }
 
+    /** The feature-specific player-interest policy, exposed to the in-game boundary test. */
+    PersonInterest personInterest() {
+        return personInterest;
+    }
+
     /** The feature-specific physical building projection adapter for this server. */
     BuildingProjector buildingProjector() {
         return buildingProjector;

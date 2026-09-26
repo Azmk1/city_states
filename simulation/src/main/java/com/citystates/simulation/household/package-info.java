@@ -8,8 +8,9 @@
  *
  * <p>The relationship is stored in one direction only — a household names its members and its home —
  * and every other question ("which household is this person in", "who lives here") is derived by
- * scanning the collection. There is deliberately no reverse index, no residence location type and no
- * household system that ticks: this package exists to prove that the relationship can be modelled
- * and persisted without a physical world, not to simulate family life.
+ * scanning the collection. A person's semantic location may name a household id when at home, but
+ * it does not duplicate this record's building reference. There is deliberately no household system
+ * that ticks: this package exists to prove that the relationship can be modelled and persisted
+ * without a physical world, not to simulate family life.
  */
 package com.citystates.simulation.household;

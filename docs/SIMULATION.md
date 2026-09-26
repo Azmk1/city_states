@@ -124,11 +124,17 @@ record Person(
     PersonId id, String name, SettlementId settlementId, boolean alive,
     long projectionEpoch, boolean projectionActive,
     List<PersonId> parents, Optional<PersonId> canonicalSpouse,
-    Optional<SimulationTime> birthAt)
+    Optional<SimulationTime> birthAt, PersonLocation location)
 ```
 
+`PersonLocation` currently has only two states: `AT_SETTLEMENT`, which uses the existing
+`settlementId`, and `AT_HOME(householdId)`, which resolves through that household's home building.
+No physical coordinates or loaded-state are part of the person.
+
 - `PersonId` is a deterministic `max(existing) + 1`, independent of entity UUIDs.
-- A person belongs to an existing settlement and is persistent state, not a system.
+- A person belongs to an existing settlement and is persistent state, not a system. Their semantic
+  location is a separate closed value: `AT_SETTLEMENT`, or `AT_HOME(householdId)` through a household
+  home building. Membership alone does not assert `AT_HOME`.
 - The kinship fields are the whole of kinship: up to two parent ids in assignment order, and a
   spouse id stored only on the lower-id endpoint of a pair. Neither depends on life state, a
   household, an entity or a location ([Kinship](#kinship)).
@@ -152,9 +158,22 @@ record Person(
   every condition first, then creates the identity at the current tick, assigns both parents, joins
   the household and appends one `PersonBorn` fact — or changes nothing. `createPerson` still produces
   a birth-unknown person and records nothing ([Birth](#birth)).
-- V1 does **not** add a location to `Person`. For interest only, the glue derives the person's
-  semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
-  not logical state, is not persisted on the person, and cannot write a physical position back.
+- Semantic location is logical persisted state, separate from physical placement. A new or migrated
+  person starts `AT_SETTLEMENT`, anchored by its existing settlement association. An explicit pure-core
+  operation may place a household member `AT_HOME(householdId)` only if the household exists, the
+  person is its member, it has a same-settlement home building, and the building can serve as a home.
+  The physical building may be unfinished, unprojected or unloaded; that affects only whether the
+  person can be represented now.
+- `locationAnchor` follows the logical chain without reading world state. Automatic materialization
+  additionally waits for logical construction completion and a non-partial/non-conflicted building
+  projection; a complete but never-projected home uses its logical anchor. The adapter resolves the
+  terrain surface only from an already loaded entity-ticking chunk. A failed, obstructed or unloaded
+  placement leaves semantic location alone. Materialize/dematerialize and death also retain it.
+- A schema v14 person migrates honestly to `AT_SETTLEMENT`; an existing household or home does not
+  prove historical residence. Persistence rejects dangling, non-member, homeless or cross-settlement
+  `AT_HOME` references. The operator commands `person place settlement <id>` and
+  `person place home <id> <household-id>` call those same operations and add no placement of their
+  own; nothing moves a person on a cadence ([ADR-0019](adr/0019-semantic-person-location.md)).
 
 There is deliberately no stored age, job, inventory, schedule, dialogue, AI, health simulation,
 migration or travel. Kinship is the one family fact that exists — parentage and one spouse, recorded
@@ -394,10 +413,9 @@ record Household(HouseholdId id, SettlementId settlementId, List<PersonId> membe
   household enumerates the same way in every process because the list is carried explicitly rather
   than rebuilt from a set.
 - The home is a **building id**, not a position. Where the building stands is the building's own
-  record, so residence is `person → household → building → anchor` and no x/z is duplicated into the
-  person or the household. This is what the open question below calls a semantic location, taken
-  exactly one step: the goal is not "a person is at (x, z)" but "a person is in a household, and the
-  household is in a building".
+  record, so an `AT_HOME` person's anchor resolves through `person → household → building → anchor`;
+  no x/z is duplicated into the person or the household. Membership and home assignment alone do not
+  mean a member is currently at home ([ADR-0019](adr/0019-semantic-person-location.md)).
 - **Nothing in the record can be materialized, loaded or unloaded.** A household whose every member
   is abstract, whose home has never been projected and whose chunks have never been loaded is a
   complete, normal household. This is the slice's whole claim, and it is the same claim the building
@@ -489,9 +507,8 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
-contract, the model is
-free to refactor. Schema is at version 14. See [PERSISTENCE.md](PERSISTENCE.md) and
-[ADR-0003](adr/0003-persistence.md).
+contract, the model is free to refactor. Schema is at version 15. See [PERSISTENCE.md](PERSISTENCE.md)
+and [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
 
@@ -502,23 +519,19 @@ Absent, with the reasoning recorded rather than forgotten:
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, jobs, schedules, dialogue, AI or health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
-| Movement of any kind | Nobody travels yet, so there is nothing to route. |
+| Movement of any kind | Nobody travels yet, so there is nothing to route; the two initial semantic placements are not a travel system. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
-| A spatial index | V1 interest has one concrete access pattern: for each person, test the current player snapshots against that person's settlement anchor once per second. It is an O(players × people) adapter scan whose measured cost is recorded in [PERFORMANCE.md](PERFORMANCE.md). A chunk bucket or other index is deferred until that scan is a measured bottleneck or a second feature needs the same query. |
+| A spatial index | V1 interest has one concrete access pattern: for each person, test current player snapshots against the person's resolved semantic anchor once per second. It is an O(players × people) adapter scan whose measured cost is recorded in [PERFORMANCE.md](PERFORMANCE.md). A chunk bucket or other index is deferred until that scan is a measured bottleneck or a second feature needs the same query. |
 | Networking | The simulation is server-authoritative with no client counterpart. |
 
 ## Open questions
 
 Recorded so they stay decisions:
 
-- **When should person V1 graduate from a settlement anchor to a real semantic location?** The
-  current rule is intentionally the smallest one that supports interest: a person is relevant at its
-  settlement's x/z anchor, and height is resolved from ready Minecraft terrain only at projection
-  time. Independent travel, territory, buildings or multiple places require a deliberately different
-  location model rather than silently overloading the anchor. Households narrow this question without
-  answering it: `person → household → home building → anchor` is now expressible and persisted, so a
-  future interest rule can ask where somebody lives rather than only which settlement they belong to,
-  but nothing reads it yet and no person's own record gained a location.
+- **What location states and movement rules come next?** V0 supports only the persisted
+  `AT_SETTLEMENT` and `AT_HOME(householdId)` states. Travel, temporary destinations, jobs, schedules,
+  multiple homes and finer-grained places need distinct semantics and transitions rather than
+  overloading these initial placements ([ADR-0019](adr/0019-semantic-person-location.md)).
 - **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
   population and capacity are their subsystems. Rename, move, merge and destruction have no owner
   and need one explicitly.
@@ -537,4 +550,5 @@ Recorded so they stay decisions:
   model, a war, a famine — owns that decision, and the operation it would call already exists
   ([ADR-0018](adr/0018-logical-death.md)). So do the effects of a death: widowhood, household
   restructuring, inheritance and succession are all still undecided.
-- **Is the location model right?** An (x, z) anchor with no height and no notion of extent.
+- **What should `WorldPosition` represent as the world grows?** It is still only a dimension and
+  horizontal anchor, without height or extent; a semantic location does not change that.

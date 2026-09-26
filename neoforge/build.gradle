@@ -38,7 +38,7 @@ sourceSets {
 // machine, before any test body runs. Each test therefore states its own starting blocks, which
 // it would have to do anyway to be independent of whatever the framework leaves behind.
 def gameTestResources = layout.buildDirectory.dir('generated/gameTestResources')
-def gameTestStructures = ['person_projection_death', 'building_projection', 'building_construction']
+def gameTestStructures = ['person_projection_death', 'person_location', 'building_projection', 'building_construction']
 def generateGameTestStructures = tasks.register('generateGameTestStructures') {
     outputs.dir(gameTestResources)
     inputs.property('structures', gameTestStructures)

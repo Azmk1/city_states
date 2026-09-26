@@ -11,7 +11,10 @@ import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -268,6 +271,47 @@ class SimulationDataMigrationsTest {
         assertEquals(List.of(born, mother), migrated.people());
         assertTrue(migrated.history().isEmpty(),
                 "a timestamp predating the fact type is not a recorded birth");
+    }
+
+    /**
+     * A v14 record has settlement affiliation but no semantic location. Its exact settlements,
+     * household/building relations, kinship, known birth times and history are retained, while each
+     * person is honestly located only at their existing settlement; household homes do not invent
+     * historical residence.
+     */
+    @Test
+    void migratesVersionFourteenWithSettlementLocationsAndAllOtherStateUnchanged() {
+        Settlement settlement = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        Person first = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 2L, false,
+                List.of(), Optional.of(PersonId.of(2L)), Optional.of(SimulationTime.of(400L)));
+        Person second = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false,
+                List.of(PersonId.of(1L)), Optional.empty(), Optional.empty());
+        Building home = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70,
+                new Construction(Construction.DEFAULT_REQUIRED_WORK, Construction.DEFAULT_REQUIRED_WORK),
+                BuildingProjection.notStarted());
+        Household household = new Household(HouseholdId.of(1L),
+                SettlementId.of(1L), List.of(first.id(), second.id()), Optional.of(home.id()));
+        SimulationData versionFourteen = new SimulationData(14, 4800L, 4242L,
+                List.of(settlement), List.of(first, second), List.of(home), List.of(household), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionFourteen);
+
+        assertEquals(15, migrated.dataVersion());
+        assertEquals(versionFourteen.tick(), migrated.tick());
+        assertEquals(versionFourteen.seed(), migrated.seed());
+        assertEquals(versionFourteen.settlements(), migrated.settlements());
+        assertEquals(versionFourteen.buildings(), migrated.buildings());
+        assertEquals(versionFourteen.households(), migrated.households());
+        assertEquals(versionFourteen.history(), migrated.history());
+        assertEquals(List.of(first.id(), second.id()), migrated.people().stream().map(Person::id).toList());
+        assertTrue(migrated.people().stream().allMatch(person ->
+                person.location().equals(PersonLocation.atSettlement())));
+        assertTrue(migrated.people().stream().noneMatch(person ->
+                person.location() instanceof PersonLocation.AtHome));
+        assertEquals(first.parents(), migrated.people().get(0).parents());
+        assertEquals(first.canonicalSpouse(), migrated.people().get(0).canonicalSpouse());
+        assertEquals(first.birthAt(), migrated.people().get(0).birthAt());
     }
 
     @Test

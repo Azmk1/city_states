@@ -36,6 +36,7 @@ import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
@@ -99,6 +100,102 @@ class SimulationDataCodecTest {
         assertEquals(4L, person.projectionEpoch());
         assertTrue(person.alive());
         assertTrue(person.projectionActive());
+    }
+
+    @Test
+    void roundTripsSemanticLocationReferencesThroughNbt() {
+        SimulationData data = dataWithHouseholds();
+        Person resident = data.people().get(0);
+        Person atHome = new Person(resident.id(), resident.name(), resident.settlementId(), resident.alive(),
+                resident.projectionEpoch(), resident.projectionActive(), resident.parents(),
+                resident.canonicalSpouse(), resident.birthAt(), PersonLocation.atHome(HouseholdId.of(1L)));
+        List<Person> people = List.of(atHome, data.people().get(1));
+        SimulationData located = new SimulationData(SimulationData.CURRENT_VERSION, data.tick(), data.seed(),
+                data.settlements(), people, data.buildings(), data.households(), data.history());
+
+        CompoundTag encoded = encode(located);
+        CompoundTag person = person(encoded, 0);
+        assertEquals(PersonLocation.AT_HOME,
+                person.getString(PersistedFields.PERSON_LOCATION).orElseThrow());
+        assertEquals(1L, person.getLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD).orElseThrow());
+        CompoundTag atSettlement = person(encoded, 1);
+        assertEquals(PersonLocation.AT_SETTLEMENT,
+                atSettlement.getString(PersistedFields.PERSON_LOCATION).orElseThrow());
+        assertFalse(atSettlement.contains(PersistedFields.PERSON_LOCATION_HOUSEHOLD));
+
+        SimulationData decoded = decode(encoded);
+        assertEquals(located, decoded);
+        assertEquals(PersonLocation.atHome(HouseholdId.of(1L)), decoded.people().get(0).location());
+        assertEquals(PersonLocation.atSettlement(), decoded.people().get(1).location());
+    }
+
+    @Test
+    void schemaFourteenPeopleDefaultToTheirSettlementWithoutInferringHouseholdHome() {
+        CompoundTag writtenByVersionFourteen = encode(dataWithHouseholds());
+        writtenByVersionFourteen.putInt(PersistedFields.DATA_VERSION, 14);
+        for (Tag tag : writtenByVersionFourteen.getList(PersistedFields.PEOPLE).orElseThrow()) {
+            ((CompoundTag) tag).remove(PersistedFields.PERSON_LOCATION);
+            ((CompoundTag) tag).remove(PersistedFields.PERSON_LOCATION_HOUSEHOLD);
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionFourteen));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertTrue(migrated.people().stream().allMatch(person ->
+                person.location().equals(PersonLocation.atSettlement())));
+        assertEquals(2, migrated.households().get(0).members().size());
+        assertTrue(migrated.people().stream().noneMatch(person -> person.location() instanceof PersonLocation.AtHome),
+                "legacy household membership/home does not prove the person's whereabouts");
+        CompoundTag rewritten = person(encode(migrated), 0);
+        assertEquals(PersonLocation.AT_SETTLEMENT,
+                rewritten.getString(PersistedFields.PERSON_LOCATION).orElseThrow());
+    }
+
+    @Test
+    void rejectsUnknownOrStructurallyContradictorySemanticLocationEncoding() {
+        CompoundTag unknown = encode(dataWithPeople());
+        person(unknown, 0).putString(PersistedFields.PERSON_LOCATION, "traveling");
+        assertUndecodable(unknown, "an unsupported future location variant");
+
+        CompoundTag homeWithoutReference = encode(dataWithPeople());
+        person(homeWithoutReference, 0).putString(PersistedFields.PERSON_LOCATION, PersonLocation.AT_HOME);
+        assertUndecodable(homeWithoutReference, "AT_HOME without a household reference");
+
+        CompoundTag settlementWithReference = encode(dataWithPeople());
+        person(settlementWithReference, 0).putLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD, 1L);
+        assertUndecodable(settlementWithReference, "AT_SETTLEMENT with a duplicate household reference");
+    }
+
+    @Test
+    void rejectsMissingNoHomeNonMemberAndCrossSettlementLocationReferences() {
+        CompoundTag missingHousehold = encode(dataWithHouseholds());
+        person(missingHousehold, 0).putString(PersistedFields.PERSON_LOCATION, PersonLocation.AT_HOME);
+        person(missingHousehold, 0).putLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD, 99L);
+        assertUndecodable(missingHousehold, "an AT_HOME reference to a missing household");
+
+        CompoundTag homeless = encode(dataWithHouseholds());
+        household(homeless, 0).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow().remove(1);
+        household(homeless, 1).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(1L));
+        person(homeless, 0).putString(PersistedFields.PERSON_LOCATION, PersonLocation.AT_HOME);
+        person(homeless, 0).putLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD, 2L);
+        assertUndecodable(homeless, "AT_HOME for a household without a home");
+
+        CompoundTag nonMember = encode(dataWithHouseholds());
+        household(nonMember, 0).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow().remove(0);
+        person(nonMember, 1).putString(PersistedFields.PERSON_LOCATION, PersonLocation.AT_HOME);
+        person(nonMember, 1).putLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD, 1L);
+        assertUndecodable(nonMember, "a person not in the referenced household");
+
+        CompoundTag crossSettlement = encode(dataWithHouseholds());
+        household(crossSettlement, 0).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow().remove(1);
+        household(crossSettlement, 1).putLong(PersistedFields.HOUSEHOLD_SETTLEMENT, 2L);
+        household(crossSettlement, 1).putLong(PersistedFields.HOUSEHOLD_HOME, 2L);
+        household(crossSettlement, 1).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(1L));
+        person(crossSettlement, 0).putString(PersistedFields.PERSON_LOCATION, PersonLocation.AT_HOME);
+        person(crossSettlement, 0).putLong(PersistedFields.PERSON_LOCATION_HOUSEHOLD, 2L);
+        assertUndecodable(crossSettlement, "an AT_HOME reference through a cross-settlement household");
     }
 
     @Test

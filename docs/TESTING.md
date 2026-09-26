@@ -35,6 +35,8 @@ Each of these has at least one test that fails if the property is broken.
 | --- | --- |
 | Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest`, `PersonLifecycleTest` |
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
+| A person's semantic location is explicit: home requires membership and a valid home chain; old saves default only to settlement; physical readiness never changes it | `SemanticLocationTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
+| An at-home location resolves by identity to the home's logical anchor; unfinished, conflicted, unloaded or obstructed physical placement leaves it unchanged | `SemanticLocationTest`, `PersonInterestTest`, `PersonLocationGameTest` |
 | An abstract person does not block simulation progression | `PersonLifecycleTest` |
 | Only the current active projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
 | Actual projection death changes only the exact current person; stale, inactive and duplicate notifications are harmless | `PersonLifecycleTest`, `PersonDeathGameTest` |
@@ -73,6 +75,7 @@ Each of these has at least one test that fails if the property is broken.
 | A household's members and its home belong to its own settlement, every reference exists and restore rejects duplicate identities or reverse relations | `HouseholdsTest`, `SimulationDataCodecTest` |
 | One building is the home of at most one household, and clearing a home releases it without touching the building | `HouseholdsTest` |
 | A household names its members and its home; the reverse questions are derived, never stored | `HouseholdsTest` |
+| Clearing or replacing a home is refused while a member semantically resides there; active projections cannot change semantic location | `SemanticLocationTest` |
 | A dead person stays a household member, and a dead person cannot join one | `HouseholdsTest` |
 | A pre-household file loads with zero households, and no member, home or household is manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | The reported household breakdown always covers every household and every member | `HouseholdSummaryTest` |
@@ -147,6 +150,10 @@ The properties currently pinned:
   no-ops, and dematerialization is not death;
 - one accepted death retains the same id/name/settlement/epoch, appends one `PersonDied` snapshot,
   blocks every later materialization and remains dead through save/reload;
+- **semantic location is explicit and physical-neutral**: a home location is accepted only for a
+  member of a household with a same-settlement home building; a household member without that state
+  remains `AT_SETTLEMENT`; and neither an unloaded chunk nor a projection state changes the saved
+  location;
 - **a purely logical death reaches the same terminal state with nothing physical anywhere**: the
   world fixture throws if asked about game time or chunks, and an abstract person still becomes dead
   with exactly one fact at the current tick, keeps their birth time, kinship, household membership
@@ -384,7 +391,7 @@ What it pins:
 - **two independently built worlds, each simulated a year, encode to byte-identical documents** —
   the determinism claim asserted at the bytes rather than argued in prose;
 - person interest is a pure decision over one immutable player snapshot and each creation-ordered
-  person's settlement anchor: dead people are always excluded, while living people retain
+  person's semantic anchor: dead people are always excluded, while living people retain
   same-dimension 32-block acquisition, 48-block retention, any-player multiplayer semantics,
   hysteresis, teleport/dimension/disconnect irrelevance, explicit ownership, unloaded-projection
   retry intent, the 20-tick cadence and the 16-change cap;
@@ -416,6 +423,10 @@ What it pins:
   dead person, whose time disagrees with the person it carries, an unknown fact type, or two birth
   facts for one person are all rejected rather than repaired, and a real schema 13 document with no
   birth facts loads with the birth times it had and gains none;
+- schema 15 writes the closed person location discriminator, with a household id only for `at_home`;
+  schema 14 people default to `at_settlement` without inferring residence, while unknown variants,
+  dangling/non-member/homeless/cross-settlement chains and contradictory optional references are
+  rejected;
 
 ## What the command tests cover, and what they cannot
 
@@ -430,12 +441,17 @@ The command surface is tested in the glue, without a server, in three groups:
   Brigadier's own parser, and the arguments are read back. This exists because a dev server run
   found that Brigadier's `word()` argument type cannot parse `minecraft:the_nether`, and because the
   obvious future "simplification" back to `word()` would otherwise be invisible until someone
-  typed the command.
+  typed the command. A second dev-server finding is pinned the same way: a literal whose name
+  contains a space (`person place at home`) parses in a test that builds the context by hand and is
+  unreachable from a command line, so `thePlacementCommandsParse` parses the typed string and the
+  commands are `person place settlement` and `person place home`.
 - **What the commands report.** Every line of output is asserted: the status block (including the
   read-only warning), the list, and an inspection with its own history and *not* another's. A birth
   shows up the same way: `person info` reports the birth tick, both parents in order and the
   household the person joined, the newborn's settlement lists the birth in its history, and the other
-  settlement's history does not. A logical death is reported the same way, which is the point: the
+  settlement's history does not. A placement is reported the same way: the reply names the new
+  semantic location and says what it does not contain, so a reply that quoted a coordinate would
+  fail the test. A logical death is reported the same way, which is the point: the
   person reads `life: dead` with no projection, the settlement gains the same `person N died at
   tick T` line an entity death would write, and running the operation again leaves both outputs
   exactly as they were. These are static functions over a `WorldSimulation`, which is why they need
@@ -454,7 +470,7 @@ core, so the codec test is checking a translation table rather than a schema.
 ## In-game tests: the physical person-death boundary
 
 The first simulation behaviour that genuinely crosses into Minecraft now has a real GameTest. In
-26.2 the old annotation API is gone: `PersonDeathGameTest` registers its own namespaced
+26.2 the old annotation API is gone: `PersonDeathGameTest` and `PersonLocationGameTest` register their own namespaced
 `TestEnvironmentDefinition` and `TestInstance` through `RegisterGameTestsEvent`, and
 `:neoforge:runGameTestServer` loads the production mod plus the isolated test source set.
 
@@ -473,6 +489,16 @@ reviewable Gradle task rather than committed as an opaque binary fixture. Unit t
 stale-epoch, inactive-projection and save/reload cases; the GameTest earns its cost by proving that
 Minecraft's real death event reaches the adapter and the typed operation, which no pure JUnit test
 can establish.
+
+## In-game tests: semantic home projection
+
+`PersonLocationGameTest` crosses the boundary that the pure-core location test cannot: it resolves
+an `AT_HOME` person through a real household and building, materializes the existing person
+projection at that anchor using loaded terrain, and checks that the physical Y comes from the ready
+heightmap rather than persisted state. It also checks the separation in the other direction: a far
+home remains unloaded after the adapter declines it, and a blocked home keeps its semantic location
+and abstract life state when physical placement is refused. Materialize and dematerialize preserve the
+same semantic location.
 
 ## In-game tests: the physical building projection
 
@@ -563,9 +589,13 @@ two directly, and shows that the same cycle run forwards and backwards leaves id
 that the poll places blocks for both buildings from a single call, and that its budget is still eight
 per building inside it.
 
-The required total is nine: `./gradlew :neoforge:runGameTestServer` reports
-`All 9 required tests passed :)` — one vanilla, the person-death boundary, the three projection
-tests, the three construction tests and this one.
+The required total was nine before semantic home coverage was added: one vanilla, the person-death
+boundary, the four projection tests and the three construction tests. The semantic-home test is
+registered as one additional required test, and `./gradlew :neoforge:runGameTestServer` on
+2026-09-26 reported `10 tests are now running` and `All 10 required tests passed :)`. That run is
+also what found the stale-record defect recorded under dev-server verification step 9: the first
+version of the test passed the person record returned by `createPerson` to the adapter seam after
+`placePersonAtHome` had committed a newer one, and the model refused it.
 
 ## Dev-server verification
 
@@ -577,7 +607,8 @@ The fixtures are hand-written NBT, not files this mod produced, so the loader is
 bytes it must interpret rather than bytes it can assume. Last performed on 2026-09-24:
 
 1. **Migration of a real older schema.** A schema v1 file (clock only) was loaded and logged
-   `Upgraded simulation data from schema v1 to v2`, with the file coming back as `data_version: 2`.
+   `Upgraded simulation data from schema v1 to v2`, with the file coming back as `  data_version: 2`.
+
 2. **Migration of the previous schema, with content.** A hand-written schema v2 file — two
    settlements, no `dimension`, no `history` — loaded as `Upgraded simulation data from schema v2 to
    v3` and `2 settlement(s), 0 historical fact(s)`. Zero facts invented, and the next save wrote a v3
@@ -639,6 +670,43 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
 
    This layer is also the one that proves the admin output is readable over RCON: the capacity pair
    and the seed line survive the console's ASCII, which is why the format is plain ASCII.
+
+9. **Semantic location: migration, placement, restart, projection.** Three dedicated-server runs on
+   2026-09-26, against a copy of the previous slice's own world rather than a hand-written file, so
+   the fixture is a real v14 document with two settlements, 34 people, one three-person household and
+   nine facts:
+   - **Migration of the previous schema, with content.** The first start logged
+     `Upgraded simulation data from schema v14 to v15` and
+     `2 settlement(s), 34 person(s), 0 building(s), 1 household(s), 9 historical fact(s)` with seed
+     `424242` intact. After a save the file carried `location: at_settlement` on every person record.
+   - **Placement, and its refusals, over RCON.** `person place home 32 1` answered *Person 32 is at
+     the home of household 1* plus *semantic location: at home (household 1)*, and `person info 32`
+     reported the same line. Four refusals each named their own rule: a dead member
+     (*a dead person's last semantic location is retained*), a non-member (*person 1 is not a member of
+     household 1*), an unknown household (*no household with id 2*), and clearing a home somebody is
+     semantically at (*cannot clear household 1 home while person 32 is semantically at that home*).
+   - **Restart.** The next start logged no upgrade and resumed `data schema v15, 2 settlement(s), 34
+     person(s), 1 building(s), 1 household(s)`; the file held one `at_home` and one
+     `location_household`, and `person info 32` still read `at home (household 1)` with the household's
+     home still resolved to `building 1 (hall)`. The projection epoch survived at 2 with
+     `invalidated projection(s)=1` and `projection: none` — the entity is gone, the location is not.
+   - **Materialization from the location.** With the home's chunk unloaded,
+     `person materialize 32 5000 64 5000` answered *That position is not loaded* and loaded nothing;
+     after an operator `forceload add 4992 4992` the same command answered *Materialized person 32
+     "Giulia", projection epoch 2, entity UUID … at 5000, 64, 5000* — the home building's anchor,
+     reached through the household — while `person info 32` still reported
+     `semantic location: at home (household 1)`.
+   - All three runs stopped cleanly and logged **zero** error, exception or severe lines.
+
+   This step earned its keep twice, and both were defects no unit test could have found. The first
+   `person place at home 32 1` was answered *Incorrect argument for command* — a Brigadier literal is
+   matched as a single token, so a literal whose name contains a space is unreachable from a typed
+   command line and only parses in a test that builds the context by hand; the commands are now
+   `person place settlement <id>` and `person place home <id> <household-id>`, with the typed-line
+   parse pinned. The second was the GameTest below, which passed a person record captured before the
+   placement that replaced it and was refused by the model with *person 1 is not the current record in
+   this simulation* — a correct refusal of a stale record, found only because the test runs on a real
+   server.
 
 This layer earned its keep on the first run. Loading a real v2 world is what revealed that an empty
 `history` was being omitted from every file the mod wrote, because DFU's `optionalFieldOf(name,
@@ -1250,6 +1318,44 @@ not the third digit. Nothing was changed for it: one death is one deliberate ope
 where a second person's death joins the same commit is the point a bulk operation would earn its own
 measurement.
 
+### One semantic location: a field read, a three-hop resolve
+
+Measured 2026-09-26 with the committed `MeasureSemanticLocationCostTest` (run with `--info`), at
+1,000, 10,000 and 100,000 people in one settlement, one household per ten people with one home
+building each, ten percent of the people at their household's home and the rest at the settlement,
+and 16 same-dimension players placed outside every threshold so each comparison is evaluated. The
+per-operation figures are 100,000 repetitions, best of five warmed rounds. The `WorldView` handed to
+the world throws from both methods, so a resolution that reached for game time or a chunk would have
+failed the run rather than quietly cost a lookup.
+
+| People | location read | `AT_HOME` → anchor | legacy interest scan | semantic interest scan | save + validate | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 32.9 ns | 75.6 ns | 0.192 ms | 0.310 ms | 1.732 ms / 0.34 MiB | 1.407 ms / 0.35 MiB |
+| 10,000 | 4.6 ns | 23.1 ns | 1.793 ms | 2.096 ms | 7.299 ms / 3.20 MiB | 8.753 ms / 3.21 MiB |
+| 100,000 | 32.1 ns | 22.8 ns | 5.744 ms | 5.753 ms | 37.246 ms / 31.85 MiB | 20.017 ms / 32.30 MiB |
+
+Reading a location is a `Persons.find` plus a record accessor, so it cannot grow with population; the
+32.1 ns at 100,000 against 4.6 ns at 10,000 is cache behaviour on a larger map, not a change of
+complexity. Resolving a home is the household lookup, the optional building reference, the building
+lookup and the projection-status guard — three map lookups over maps that already existed — which is
+why it stays in the same tens-of-nanoseconds band at every size. The first two columns are
+per-operation costs and the next two are whole passes over the population, so they are not comparable
+with each other.
+
+The scan columns are the same pass with the same comparison loop and differ only in where each
+person's anchor comes from, which is the comparison that matters: at 100,000 people the semantic path
+is indistinguishable from the legacy one (5.753 ms against 5.744 ms) because a 10% minority take
+three extra lookups. They are *not* comparable with the V1 relevance table above, which excluded
+settlement lookup by design; this harness's legacy column includes one `Settlements.find` and one
+`Optional` per person, which is why its 10,000-person figure reads higher.
+
+Save and restore stay proportional to population with the two location fields riding the person
+record, and the new `checkPersonLocations` pass is one extra traversal inside the document validation
+that was already there. No restore-without-locations baseline was measured, so no saving is claimed
+for the field. The harness asserts what it measured: the home chain still resolves to the same
+building anchor after a full abstract restore from the saved records, the restored member's location
+is still `AT_HOME` with the same household id, and no resolution touched the world.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1258,14 +1364,15 @@ tested" from "not testable yet"; this section is the former.
 - no automated GameTest for chunk unloading or restart while a projection entity is loaded; the
   person death GameTest covers actual death, while dematerialization, chunk unload and restart are
   split between focused core tests and dedicated-server verification;
-- no recurring scale measurement. The figures above are dated observations from a throwaway harness;
-  there is no benchmark task and no timing threshold, so a regression in the daily or drift pass
+- no recurring scale measurement. The figures above are dated observations; committed cost harnesses
+  are kept as invariant tests that print observations, but there is no benchmark task and no timing
+  threshold, so a regression in the daily or drift pass
   would not be caught automatically. That is an accepted gap until a change makes it matter, and
   the candidates are recorded in [research/large-scale-simulation.md](research/large-scale-simulation.md);
-- no automated test that an arbitrary settlement-to-world relationship is correct. V1 uses a
-  person's existing settlement anchor only for player interest and surface resolution; population and
-  logical location still do not consult terrain, and `WorldPosition` is not an extent or building
-  footprint;
+- no automated test that an arbitrary settlement-to-world relationship is correct. Semantic
+  location uses the person's settlement or home-building anchor only for interest and surface
+  resolution; population and logical location do not consult terrain, and `WorldPosition` is not an
+  extent or building footprint;
 - no test that history stays chronological under *concurrent* appends, because there is one thread
   and no concurrency to test;
 - nothing checks the file's growth as history accumulates, because there is not yet enough history

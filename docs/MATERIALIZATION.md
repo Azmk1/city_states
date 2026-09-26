@@ -1,6 +1,7 @@
 # Materialization (person V1 slice, building V0 slice and north star)
 
-> **Two narrow slices are implemented.** A logical `Person` can exist with no entity, materialize as a
+> **Two narrow slices are implemented.** A logical `Person` has a closed semantic location — the
+> person's settlement or a household's home building — and can exist with no entity, materialize as a
 > villager when a server-side player-interest check finds it relevant, remain projected through a
 > hysteresis band, dematerialize when nobody remains relevant, and later materialize again with the
 > same `PersonId`. If that projection actually dies, one epoch-fenced operation retains the logical
@@ -47,13 +48,14 @@ its id, and does not alter its trajectory. See
 
 ### Current V1: one player-interest person projection
 
-- `Person` still lives in `:simulation` and contains only a deterministic `PersonId`, name,
-  settlement id, alive/dead state, projection epoch and active flag. It remains saved in
-  `SimulationData`, unchanged by the building slice. No person coordinate, dimension, travel state
-  or persisted interest field is added.
-- A person's V1 interest anchor is its associated settlement's existing `WorldPosition`: a dimension
-  plus horizontal x/z. This is a rule for deciding when to show the person, not a claim that the
-  person has an exact physical position.
+- `Person` lives in `:simulation` and contains a deterministic `PersonId`, name, settlement id,
+  semantic location, alive/dead state, projection epoch and active flag. `AT_SETTLEMENT` resolves
+  through the person's settlement; `AT_HOME(householdId)` resolves through the household's home
+  building. The location is logical state and is persisted. No person coordinate, travel state or
+  persisted interest field is added.
+- The current person's semantic anchor is the settlement or home building's existing `WorldPosition`:
+  a dimension plus horizontal x/z. It is a rule for deciding relevance and a physical-neutral anchor,
+  not a claim that the person has an exact physical position.
 - Every 20 simulation ticks (about one second), `ServerSimulation` takes one server-side snapshot of
   online players and visits people in creation order with a resumable cursor. No client participates
   and no world entity or chunk collection is scanned.
@@ -65,7 +67,7 @@ its id, and does not alter its trajectory. See
   epoch/map lifecycle still permits at most one current valid entity. One player leaving does not
   dematerialize while another remains relevant; a teleport, dimension change or disconnect is just
   a new server-side snapshot and therefore needs no permanent per-player ownership record.
-- Automatic materialization resolves the settlement anchor to the first surface position above a
+- Automatic materialization resolves the semantic anchor to the first surface position above a
   primed `MOTION_BLOCKING_NO_LEAVES` heightmap only when `getChunkNow` returns the already-loaded
   FULL chunk, that chunk is entity-ticking, and the height is in bounds. Otherwise it leaves logical
   state alone and retries on a later poll. It never calls a loading chunk API or adds a forceload
@@ -324,24 +326,24 @@ could later grow its own queue.
 
 A settlement's `WorldPosition` today is a dimension plus an (x, z) anchor: a point, with no height
 and no extent ([ADR-0004](adr/0004-settlements.md), [ADR-0005](adr/0005-dimension-aware-locations.md)).
-Person V1 deliberately reuses that existing anchor for interest and resolves height only in the
-Minecraft adapter when a ready chunk can answer. The person does not gain a duplicate location
-field.
+A person's closed semantic location is either `AT_SETTLEMENT`, using that existing association, or
+`AT_HOME(householdId)`, following the household's home building to its anchor. This is intentionally
+smaller than a movement or general-purpose location model: it records no coordinates on the person
+and does not infer home from membership. See [ADR-0019](adr/0019-semantic-person-location.md).
 
-When things get built, a point is not a place. The broader intended direction is a **semantic
-location**: a logical region with identity, extent and maybe a kind — a site, a territory, a route
-node — that a
-projection can resolve to a physical position at the moment it needs one, and that the model can
-reason about without any block coordinate in hand.
+The core resolves that logical chain to a physical-neutral `WorldPosition` without inspecting the
+world. The adapter applies the separate physical-readiness rule: a complete, non-conflicted home can
+be used at its logical anchor even before its blocks are projected, but surface Y is resolved only
+from an already-loaded, entity-ticking chunk. Unloaded or obstructed placement defers the projection
+without changing canonical person location.
 
-Two properties are already fixed by existing decisions and constrain the design:
+Two properties from earlier decisions still constrain future expansion:
 
 - **Height cannot be defaulted.** A pre-height save file does not contain terrain height at an
-  anchor, so when height is eventually modelled it has to be genuinely optional, not assumed. This
-  is recorded in [ADR-0004](adr/0004-settlements.md) precisely so it is not discovered later.
-- **Resolution is the glue's job.** The core defines the semantic location; the glue maps it to a
-  `BlockPos`. The core never holds a `BlockPos`, because it cannot hold a `BlockPos`
-  ([ADR-0002](adr/0002-module-boundaries.md)).
+  anchor, so durable height has to be genuinely optional, not assumed. This is recorded in
+  [ADR-0004](adr/0004-settlements.md).
+- **Resolution is the glue's job.** The core defines semantic identity and logical anchors; the glue
+  maps those anchors to a `BlockPos`. The core never holds a `BlockPos` ([ADR-0002](adr/0002-module-boundaries.md)).
 
 ## Abstract caravans and armies
 
@@ -386,9 +388,11 @@ important process note on this page, and it is the project's established positio
 one ([ADR-0004](adr/0004-settlements.md), [ADR-0006](adr/0006-world-history.md)).
 
 A vertical slice means: one logical thing, one projection, proven end to end, with its invariants
-tested. The first slice established the explicit person lifecycle; V1 added only the smallest
-server-side player-interest trigger around that same projection; this checkpoint adds one physical
-observation at that existing boundary. There is still no generalized reconciliation framework or
+tested.The first slice established the explicit person lifecycle; V1 added a bounded server-side
+player-interest trigger around that same projection; the semantic-location slice lets the existing
+policy follow a person's persisted home when present. No second projection type or generalized
+reconciliation framework is added.
+ There is still no generalized reconciliation framework or
 second projection type.
 
 The failure mode to avoid is a `MaterializationService` with entity factories, reconcilers,
@@ -403,8 +407,8 @@ That is the whole method.
 ## Summary of the constraints
 
 Everything above reduces to a short list. The person V1 slice meets the identity, authority, epoch,
-idempotence and bounded-work constraints; the remaining items are still north-star obligations for
-future types:
+idempotence and bounded-work constraints; semantic location stays physical-neutral, and the remaining
+items are still north-star obligations for future types:
 
 1. The model decides; the world is told, except for an explicitly typed physical event that must
    re-enter through a domain operation.

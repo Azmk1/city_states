@@ -19,6 +19,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.datafixers.util.Pair;
@@ -153,6 +154,24 @@ final class SimulationDataCodec {
             .optionalFieldOf(PersistedFields.PERSON_BIRTH_TICK)
             .xmap(optional -> optional.map(SimulationTime::of),
                     birth -> birth.map(SimulationTime::tick));
+
+    /**
+     * Semantic location added in schema 15. Older people are associated with their existing
+     * settlement, which is the strongest location the older schema can honestly justify. The
+     * household reference is present only for {@code at_home}; constructor validation below rejects
+     * a missing reference or one attached to {@code at_settlement}.
+     */
+    private static final MapCodec<PersonLocation> PERSON_LOCATION_CODEC =
+            RecordCodecBuilder.<PersonLocation>mapCodec(instance -> instance.group(
+                            Codec.STRING.optionalFieldOf(PersistedFields.PERSON_LOCATION)
+                                    .xmap(kind -> kind.orElse(PersonLocation.AT_SETTLEMENT), Optional::of)
+                                    .forGetter(PersonLocation::persistedId),
+                            Codec.LONG.optionalFieldOf(PersistedFields.PERSON_LOCATION_HOUSEHOLD)
+                                    .xmap(household -> household.map(HouseholdId::of),
+                                            household -> household.map(HouseholdId::value))
+                                    .forGetter(PersonLocation::householdReference))
+                    .apply(instance, (kind, household) ->
+                            PersonLocation.fromPersisted(kind, household)));
 
     private static MapCodec<List<PersonId>> personParentsCodec() {
         return PARENTS_CODEC.xmap(ids -> ids, ids -> ids);
@@ -340,10 +359,11 @@ final class SimulationDataCodec {
                             .forGetter(Person::projectionActive),
                     personParentsCodec().forGetter(Person::parents),
                     SPOUSE_CODEC.forGetter(Person::canonicalSpouse),
-                    BIRTH_TIME_CODEC.forGetter(Person::birthAt))
-            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt) ->
+                    BIRTH_TIME_CODEC.forGetter(Person::birthAt),
+                    PERSON_LOCATION_CODEC.forGetter(Person::location))
+            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt, location) ->
                     new Person(PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
-                            parents, spouse, birthAt)));
+                            parents, spouse, birthAt, location)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

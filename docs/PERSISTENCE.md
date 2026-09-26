@@ -9,8 +9,11 @@ For the principles it serves, see [ARCHITECTURE.md](ARCHITECTURE.md).
 Decisions behind this document: [adr/0003-persistence.md](adr/0003-persistence.md), with schema
 shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
 [adr/0006-world-history.md](adr/0006-world-history.md), [adr/0007-population.md](adr/0007-population.md),
-[adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md) and
-[adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md).
+[adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md),
+[adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md),
+[adr/0016-temporal-identity.md](adr/0016-temporal-identity.md),
+[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md) and
+[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md).
 
 ## The rules this runbook serves
 
@@ -45,7 +48,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `14`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `15`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -60,6 +63,8 @@ payload is `SimulationData`:
 | `people[].id` | long | Stable `PersonId`, `>= 1`; never an entity UUID. |
 | `people[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
 | `people[].settlement` | long | Existing settlement id the person belongs to. |
+| `people[].location` | string | `at_settlement` or `at_home`. Absent before schema 15; it means `at_settlement` because settlement affiliation is existing canonical truth. |
+| `people[].location_household` | long | Household id for `at_home`; absent for `at_settlement`. The home's building id and anchor are derived through the household record. |
 | `people[].life_state` | bool | Logical life state. Absent before schema 8, where it means alive. |
 | `people[].projection_epoch` | long | Monotonic projection generation, `>= 0`. |
 | `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
@@ -104,11 +109,16 @@ scalar fields are explicit too: every person has `life_state` and an explicit `p
 every history fact has `type`. Two fields are deliberately written only when they have a value,
 because their **absence** is their meaning: `people[].spouse` is one canonical link per pair and
 absent on everybody else, and `people[].birth_tick` is absent for a person whose birth time is
-unknown. Writing either as a default would invent a distinction the model does not have.
+unknown; `people[].location_household` is absent for `at_settlement`, because that state carries
+no household reference. Writing these absent references as defaults would invent distinctions the
+model does not have.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
 missing" silently dropped an empty `history` from every file this build wrote. The codec uses the
 `Optional`-returning overload and applies the default itself; there is a test that pins it.
+Semantic location has one always-written discriminator. For `at_settlement`, the optional
+`location_household` reference is omitted; for `at_home`, it is mandatory. Derived `WorldPosition`
+values and any physical Y are never serialized as person location.
 
 Each fact's `at` must agree with the event it carries: a founding fact's `at` equals its settlement's
 `founded_at`. They are separate fields because a fact settles what was true at the time and must not
@@ -128,6 +138,12 @@ the model, because the only thing that writes a birth fact creates the identity 
 second one is a document that cannot have been produced. A death fact's person must exist in
 `people` for the same reason. What is deliberately **not** checked: whether the newborn's parents
 still exist as they were — a parent may have died, and history is a snapshot, not a join.
+
+A person's semantic location is pure simulation state, not a projection coordinate. `at_settlement`
+uses `people[].settlement`; `at_home` names one household, then resolves through its home building
+and logical anchor. The `SimulationData` constructor rejects a missing household, non-membership,
+no household home, a missing building or any cross-settlement reference. No Minecraft position,
+loaded-state value or entity UUID is written. Death snapshots keep the final semantic location.
 
 This is **not** a public format. Only `SimulationData`, its migration chain and `PersistedFields` are
 contractual; the layout of anything else may change.
@@ -151,13 +167,12 @@ by a player loads back as complete, because the model was never updated to say o
 the trade the slice makes in exchange for a building existing independently of its blocks, and it is
 why a conflicted projection is persisted rather than resolved.
 
-A household is the same kind of record one level further out. It persists its identity, its
-settlement, an ordered list of member ids and one optional building id, and **nothing about where
-anyone or anything is**: no coordinate, no bed, no block, no entity and no chunk. That is what makes
-`household → home building → anchor` the whole of residence, and it is why a household survives its
-home never having been projected, its members never having been materialized and its chunks never
-having been loaded. It also means a home whose blocks were demolished by a player loads back
-unchanged, for exactly the reason a demolished building loads back complete.
+A household persists its identity, its settlement, an ordered list of member ids and one optional
+building id. A person's `at_home` state references only the household; `household → home building
+→ anchor` resolves the location without copying a building id or coordinates onto that person.
+These are separate claims: household membership and a household's home do not by themselves assert
+that any particular member is currently at home. A home may never have been projected and chunks
+may never have been loaded; the logical location still survives unchanged.
 
 Kinship is one level further in, and it is the smallest relation in the file. A person's parents are
 a list on the child — the order is the order they were assigned in — and a spouse pair is **one**
@@ -186,6 +201,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 12 | + `parents` and `spouse` on each person | the kinship build |
 | 13 | + an optional `birth_tick` on each person | the temporal-identity build |
 | 14 | + `person_born` as a third `history[].type`, carrying the newborn snapshot | the birth-transaction build |
+| 15 | + each person's closed semantic location (`at_settlement` or `at_home` via household id) | the semantic-person-location build |
 
 ## When it is written
 
@@ -221,8 +237,11 @@ most a hard crash can lose is a few minutes of simulation.
    world's start, a settlement's founding and the person's creation tick are all knowable and none
    of them is a birth, so an older world is never given one ([ADR-0016](adr/0016-temporal-identity.md)).
    A file written before schema 14 contains no `person_born` fact and gains none: a known `birth_tick`
-   is a stored point in time, not evidence that a birth was ever recorded, and history means "this was
-   recorded" ([ADR-0017](adr/0017-birth-transaction.md)).
+   is a stored point in time, not evidence that a birth was ever recorded, and history means "this was   recorded" ([ADR-0017](adr/0017-birth-transaction.md)). Missing location fields on schema 14 and
+   older people become `at_settlement` from their persisted settlement affiliation only; even if the
+   file has a household home, migration does not claim the person was at home
+
+   ([ADR-0019](adr/0019-semantic-person-location.md)).
 
    A building with no `construction_work` is **finished constructing**, and a missing
    `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
@@ -251,7 +270,8 @@ most a hard crash can lose is a few minutes of simulation.
    persisted spouse link on one person, a person claimed by two spouse pairs, and a cycle in the
    stored parent links — one iterative traversal that also builds the derived spouse index;
    `Households.restore(...)` rebuilds households in persisted order, rejecting duplicate
-   household ids, people claimed by two households, or a building claimed as two homes.
+   household ids, people claimed by two households, or a building claimed as two homes; membership
+   and home resolution indexes are derived from these canonical records and are not persisted.
    Both before and after that, `SimulationData`'s own constructor checks every household and every
    kinship reference against the settlements, people and buildings in the same document: an unknown
    settlement, an unknown member, an unknown home, a member or home from a different settlement, a
@@ -263,9 +283,12 @@ most a hard crash can lose is a few minutes of simulation.
    cannot describe their world — a missing person, a birth time that disagrees with the person's
    stored one, or a second birth fact for one person.
 6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
-   loaded entity with an older epoch is stale and discards itself; no entity UUID or V1 automatic
-   ownership marker is restored. A currently connected relevant player can acquire a new generation
-   at the next once-per-second poll, but only when the settlement anchor's chunk is already ready.
+   loaded entity with an older epoch is stale and discards itself; no entity UUID or automatic
+   ownership marker is restored. A relevant player may acquire a new generation at the next
+   once-per-second poll, using the semantic location's anchor and only when its chunk is already ready.
+   An `at_home` person uses the household home's logical building anchor, even if that building's blocks
+   were never projected; unloaded or obstructed placement defers representation without changing the
+   person.
 7. The upgraded data is written back on the next save, so an old file is normalised once rather than
    migrated on every start. A migrated world gains no people, deaths or historical facts it never
    recorded.
@@ -294,6 +317,7 @@ most a hard crash can lose is a few minutes of simulation.
 | A household member or home from a different settlement than the household | Same as above. The same rule as a person's settlement, one level further out. |
 | A person who is a member of two households, or a building that is the home of two | Same as above. Membership and residence are single facts, and a file holding two answers is not silently resolved by keeping the first. |
 | A duplicate household id | Same as above. Two households sharing an id would shadow each other in any index. |
+| A person at home through a missing household, non-member household, household without a home, missing building or cross-settlement chain | Same as above. The semantic reference is invalid and is rejected rather than redirected. |
 | A parent or spouse id that names no person | Same as above. A reference to nobody is not a relationship with somebody unknown. |
 | A person holding two persisted spouse links, or two pairs claiming one person | Same as above. A spouse is one fact held one way; a file with two answers is not resolved by keeping either. |
 | A cycle in the persisted parent links | Same as above. Kinship is acyclic by construction, and a file that is not is corrupt rather than reordered or truncated. |
@@ -335,8 +359,8 @@ Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (popula
 (subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), version 7 → 8 (life state
 and typed history), version 8 → 9 (buildings with per-cell projection progress), version 9 → 10
 (construction progress), version 10 → 11 (households), version 11 → 12 (parents and one canonical
-spouse), version 12 → 13 (an optional known birth time) and version 13 → 14 (the `person_born` fact
-type) are the same shape for the same reason,
+spouse), version 12 → 13 (an optional known birth time), version 13 → 14 (the `person_born` fact
+type) and version 14 → 15 (semantic person location) are the same shape for the same reason,
 plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
@@ -344,10 +368,11 @@ settlements, no dimension meant the overworld, no history meant nothing recorded
 capacity meant the founding baseline, no seed meant the documented legacy default, no people list
 meant no people, no person life state meant alive, no fact type meant the sole founding type, no
 building list meant no buildings, no household list meant no households, no `parents` or `spouse`
-meant no kinship, no `birth_tick` meant an unknown birth, and a history written before schema 14 has
-no birth facts because a timestamp is not a recorded birth — so
-by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
-world with settlements and no history migrates to a v3 world with settlements and **no history**,
+meant no kinship, no `birth_tick` meant an unknown birth, a history written before schema 14 has
+no birth facts because a timestamp is not a recorded birth, and a person location absent beforeschema 15 means the person's existing settlement association only — so by the time a step runs the
+payload already has the current shape. The consequence worth stating plainly: a v2 world with
+settlements and no history migrates to a v3 world with settlements and **no history**,
+
 even though every founding time is known and a fact could be reconstructed from it. History means
 "this was recorded", not "this can be deduced". The same sentence is why a pre-schema-11 world gains
 no households: they would have to be deduced from who shares a settlement. It is also why a
@@ -363,8 +388,9 @@ create, even if the old schema looks like it could not have contained it. See
 [adr/0011-building-projection.md](adr/0011-building-projection.md),
 [adr/0012-logical-construction.md](adr/0012-logical-construction.md),
 [adr/0014-households.md](adr/0014-households.md),
-[adr/0015-kinship.md](adr/0015-kinship.md) and
-[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md).
+[adr/0015-kinship.md](adr/0015-kinship.md),
+[adr/0017-birth-transaction.md](adr/0017-birth-transaction.md) and
+[adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md).
 
 **Renaming or restructuring a field.** Bump the version and migrate. The field names in
 `PersistedFields` are contract, not implementation detail.
@@ -403,7 +429,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 528843 (data schema v14, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 528843 (data schema v15, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real

@@ -30,13 +30,9 @@ import java.util.Optional;
  * nothing removes a person from a household, because V0 has no reason to and inventing that
  * transition would mean deciding what happens to a home and to the record of who lived where.
  *
- * <p><b>Reverse lookups are derived.</b> A household names its members and its home; nothing stores
- * the other direction. {@link #householdOf} and {@link #householdAtHome} answer those questions by
- * scanning, which is what keeps one canonical direction and no index to keep in step. The scan is
- * linear in the number of households, and so is the copy-on-write commit every mutation performs —
- * the same shape as {@link com.citystates.simulation.settlement.Settlements} and
- * {@link com.citystates.simulation.person.Persons} — which makes bulk creation quadratic. That was
- * measured rather than assumed; see {@code docs/PERFORMANCE.md}.
+ * <p><b>Reverse lookups are derived.</b> Membership and home remain canonically stored on ordered
+ * household records. Private maps rebuilt atomically beside the list are derived lookup indexes only;
+ * they are never persisted and can be discarded and reconstructed from the records on restore.
  *
  * <p><b>Not thread-safe</b>, like the rest of the simulation, and only ever called from the server
  * thread.
@@ -116,7 +112,6 @@ public final class Households {
     public Household create(SettlementId settlementId) {
         Objects.requireNonNull(settlementId, "settlementId");
         Household household = Household.empty(HouseholdId.of(nextId), settlementId);
-
         Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);
         updatedById.put(household.id(), household);
         List<Household> updatedInOrder = new ArrayList<>(ordered.size() + 1);
@@ -230,11 +225,9 @@ public final class Households {
     }
 
     /**
-     * The household this person belongs to, if any — derived by scanning, never stored.
-     *
-     * <p>Linear in the number of households, and derived from the one canonical direction: a
-     * household names its members. A second copy of this relationship is exactly the kind of state
-     * that can disagree with the first, and nothing needs it at these scales.
+     * The household this person belongs to, if any — derived from the household's canonical member
+     * lists. A second copy of this relationship is exactly the kind of state that can disagree with
+     * the first, and nothing needs it at these scales.
      */
     public Optional<Household> householdOf(PersonId member) {
         Objects.requireNonNull(member, "member");
@@ -274,12 +267,10 @@ public final class Households {
     }
 
     /**
-     * Replaces one household in both collections, rebuilding each exactly once.
+     * Replaces one household in all canonical and derived snapshots exactly once.
      *
-     * <p>Copy-on-write, in the same shape as the world's other collections: the lookup snapshot keeps
-     * insertion order, and the creation-ordered list keeps its order and keeps the same instance for
-     * every household that did not change. O(n) per mutation, which is a deliberate, measured
-     * property of these collections rather than an oversight — see {@code docs/PERFORMANCE.md}.
+     * <p>Copy-on-write, in the same shape as the world's other collections: lookup maps keep their
+     * derived order and the creation-ordered list never changes order.
      */
     private Household replace(Household household) {
         Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);

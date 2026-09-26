@@ -88,6 +88,13 @@ final class PersonProjector {
         }
 
         npc.snapTo(position, 0.0F, 0.0F);
+        if (!level.noCollision(npc, npc.getBoundingBox())) {
+            npc.discard();
+            active.simulation().dematerializePerson(id);
+            active.save();
+            throw new IllegalStateException("Minecraft position " + position.toShortString()
+                    + " is obstructed; person " + id.value() + " remains at the same semantic location");
+        }
         npc.setNoAi(true);
         npc.setNoGravity(true);
         npc.setSilent(true);

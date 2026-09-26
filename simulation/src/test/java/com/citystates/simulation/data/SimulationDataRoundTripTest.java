@@ -1,6 +1,7 @@
 package com.citystates.simulation.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -8,6 +9,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
+import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.PersonLocation;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
@@ -49,6 +63,43 @@ class SimulationDataRoundTripTest {
             return false;
         }
     };
+
+    @Test
+    void atHomeAndAtSettlementLocationsSurviveAnAbstractSaveReloadAndRemainResolvable() {
+        SettlementId settlementId = SettlementId.of(1L);
+        Settlement settlement = new Settlement(settlementId, "Aquileia", SimulationTime.ZERO,
+                WorldPosition.overworld(16, 16));
+        Person atHome = new Person(PersonId.of(1L), "Lucia", settlementId, true, 0L, false,
+                List.of(), java.util.Optional.empty(), java.util.Optional.empty(),
+                PersonLocation.atHome(HouseholdId.of(1L)));
+        Person atSettlement = new Person(PersonId.of(2L), "Marco", settlementId, true, 0L, false);
+        Building home = new Building(BuildingId.of(1L), BuildingType.HALL, settlementId,
+                WorldPosition.overworld(96, 112), 64,
+                new Construction(Construction.DEFAULT_REQUIRED_WORK, Construction.DEFAULT_REQUIRED_WORK),
+                BuildingProjection.notStarted());
+        Household household = new Household(HouseholdId.of(1L), settlementId,
+                List.of(atHome.id()), java.util.Optional.of(home.id()));
+        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
+                List.of(settlement), List.of(atHome, atSettlement), List.of(home), List.of(household), List.of());
+
+        SimulationData loaded = SimulationDataMigrations.migrate(saved);
+        Persons persons = Persons.restore(loaded.people());
+        Buildings buildings = Buildings.restore(loaded.buildings());
+        Households households = Households.restore(loaded.households());
+        WorldSimulation reloaded = new WorldSimulation(new SimulationContext(SimulationTime.of(loaded.tick()),
+                NO_WORLD, Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history()),
+                new SimulationRandom(loaded.seed()), persons, buildings, households), List.of());
+
+        assertEquals(PersonLocation.atHome(household.id()),
+                reloaded.locationOf(atHome.id()).orElseThrow());
+        assertEquals(PersonLocation.atSettlement(), reloaded.locationOf(atSettlement.id()).orElseThrow());
+        assertEquals(home.anchor(), reloaded.locationAnchor(atHome.id()).orElseThrow());
+        assertEquals(home.anchor(), reloaded.materializationAnchor(atHome.id()).orElseThrow());
+        assertEquals(settlement.location(), reloaded.locationAnchor(atSettlement.id()).orElseThrow());
+        assertFalse(atHome.projectionActive(), "the saved person remains fully abstract");
+        assertEquals(saved, new SimulationData(loaded.dataVersion(), loaded.tick(), loaded.seed(),
+                loaded.settlements(), persons.all(), buildings.all(), households.all(), loaded.history()));
+    }
 
     @Test
     void settlementsSurviveSavingAndReloadingUnchanged() {
