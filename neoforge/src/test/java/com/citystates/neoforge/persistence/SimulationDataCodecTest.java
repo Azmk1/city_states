@@ -147,9 +147,9 @@ class SimulationDataCodecTest {
         SimulationData decoded = decode(writtenByVersionEleven);
         SimulationData migrated = SimulationDataMigrations.migrate(decoded);
 
-        assertEquals(12, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertTrue(migrated.people().stream().allMatch(person -> person.parents().isEmpty()
-                && person.canonicalSpouse().isEmpty()));
+                && person.canonicalSpouse().isEmpty() && person.birthAt().isEmpty()));
         assertEquals(dataWithKinship().settlements(), migrated.settlements());
         assertEquals(dataWithKinship().buildings(), migrated.buildings());
         assertEquals(dataWithKinship().households(), migrated.households());
@@ -183,6 +183,54 @@ class SimulationDataCodecTest {
         person(ambiguousSpouse, 0).putLong(PersistedFields.PERSON_SPOUSE, 3L);
         person(ambiguousSpouse, 1).putLong(PersistedFields.PERSON_SPOUSE, 3L);
         assertUndecodable(ambiguousSpouse, "one person claimed by two canonical spouse pairs");
+    }
+
+    @Test
+    void roundTripsKnownBirthTimesThroughNbtAndWritesUnknownOnesAsAbsence() {
+        SimulationData data = dataWithBirthTime();
+
+        CompoundTag encoded = encode(data);
+
+        assertEquals(2_400L, person(encoded, 0).getLong(PersistedFields.PERSON_BIRTH_TICK).orElseThrow(),
+                "a known birth is written as an explicit tick");
+        assertFalse(person(encoded, 1).contains(PersistedFields.PERSON_BIRTH_TICK),
+                "an unknown birth is structural absence, not a default written out");
+
+        SimulationData decoded = decode(encoded);
+
+        assertEquals(data, decoded);
+        assertEquals(Optional.of(SimulationTime.of(2_400L)), decoded.people().get(0).birthAt());
+        assertTrue(decoded.people().get(1).birthAt().isEmpty());
+    }
+
+    /**
+     * The v12-to-v13 link through real NBT: people load with unknown birth times, and every fact
+     * they did have — kinship included — comes back exactly.
+     */
+    @Test
+    void schemaTwelvePeopleLoadWithUnknownBirthTimesAndAllTheirKinship() {
+        CompoundTag writtenByVersionTwelve = encode(dataWithKinship());
+        writtenByVersionTwelve.putInt(PersistedFields.DATA_VERSION, 12);
+        ListTag people = writtenByVersionTwelve.getList(PersistedFields.PEOPLE).orElseThrow();
+        for (Tag tag : people) {
+            ((CompoundTag) tag).remove(PersistedFields.PERSON_BIRTH_TICK);
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionTwelve));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertTrue(migrated.people().stream().allMatch(person -> person.birthAt().isEmpty()),
+                "a pre-schema-13 person has no historically valid birth time");
+        assertEquals(dataWithKinship().people(), migrated.people(),
+                "the migration changes no person, including every kinship fact");
+    }
+
+    @Test
+    void rejectsAKnownBirthTimeAfterTheClockTheDocumentWasWrittenAt() {
+        CompoundTag futureBirth = encode(dataWithBirthTime());
+        person(futureBirth, 1).putLong(PersistedFields.PERSON_BIRTH_TICK, 1_000_000L);
+
+        assertUndecodable(futureBirth, "a birth later than the document's clock");
     }
 
     @Test
@@ -750,6 +798,17 @@ class SimulationDataCodecTest {
                 List.of(PersonId.of(3L)), Optional.empty());
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
                 List.of(lowerSpouse, higherSpouse, child, grandchild), List.of(), List.of(), List.of());
+    }
+
+    /** Two people: one with a known birth, one whose birth time is structurally unknown. */
+    private static SimulationData dataWithBirthTime() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Person born = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 4L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_400L)));
+        Person unknown = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false);
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(born, unknown), List.of(), List.of(), List.of());
     }
 
     private static SimulationData dataWithTwoSettlements() {

@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `12`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `13`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -65,6 +65,7 @@ payload is `SimulationData`:
 | `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
 | `people[].parents` | list of long | Parent ids, in the order they were assigned; at most two. **Always written**, including when empty. Absent before schema 12, where it means no parents were recorded. |
 | `people[].spouse` | long | The spouse's id, present only on the pair's **lower-id endpoint**; the other endpoint stores nothing. **Absent** when the person has no spouse. |
+| `people[].birth_tick` | long | The simulation tick the person was born at. **Absent** when the birth time is unknown, which is permanent: a person that predates this field has no valid birth time, and neither the world's start nor a settlement's founding is one. |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
 | `history[].type` | string | Closed-union discriminator: `settlement_founded` or `person_died`. Absent before schema 8, where it means `settlement_founded`. |
 | `history[].at` | long | Simulation tick the fact became true at. |
@@ -100,9 +101,10 @@ them, so a reader
 learns the schema's shape from the file rather than from the version number plus an assumption.
 Defaultable
 scalar fields are explicit too: every person has `life_state` and an explicit `parents` list, and
-every history fact has `type`. The one deliberate exception is `people[].spouse`, whose **absence**
-is its meaning — one canonical link per pair, absent on everybody else — so writing it as an empty
-value would be inventing a distinction the model does not have.
+every history fact has `type`. Two fields are deliberately written only when they have a value,
+because their **absence** is their meaning: `people[].spouse` is one canonical link per pair and
+absent on everybody else, and `people[].birth_tick` is absent for a person whose birth time is
+unknown. Writing either as a default would invent a distinction the model does not have.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
 missing" silently dropped an empty `history` from every file this build wrote. The codec uses the
@@ -169,6 +171,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 10 | + `construction_work` / `construction_required` on each building | the logical-construction build |
 | 11 | + `households`, with an ordered member list and an optional home building | the household build |
 | 12 | + `parents` and `spouse` on each person | the kinship build |
+| 13 | + an optional `birth_tick` on each person | the temporal-identity build |
 
 ## When it is written
 
@@ -200,7 +203,9 @@ most a hard crash can lose is a few minutes of simulation.
    `settlement_founded` because schemas 3–7 had only that fact type. A missing person `parents` list
    means no parents and a missing `spouse` means no spouse, because a pre-schema-12 file recorded no
    kinship in any form: parentage is not readable from a settlement and a household is not a
-   marriage.
+   marriage. A missing `birth_tick` means the birth time is **unknown**, and it stays unknown: the
+   world's start, a settlement's founding and the person's creation tick are all knowable and none
+   of them is a birth, so an older world is never given one ([ADR-0016](adr/0016-temporal-identity.md)).
 
    A building with no `construction_work` is **finished constructing**, and a missing
    `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
@@ -273,6 +278,7 @@ most a hard crash can lose is a few minutes of simulation.
 | A parent or spouse id that names no person | Same as above. A reference to nobody is not a relationship with somebody unknown. |
 | A person holding two persisted spouse links, or two pairs claiming one person | Same as above. A spouse is one fact held one way; a file with two answers is not resolved by keeping either. |
 | A cycle in the persisted parent links | Same as above. Kinship is acyclic by construction, and a file that is not is corrupt rather than reordered or truncated. |
+| A known birth later than the tick the document was written at | Same as above. A birth after the clock is a contradiction rather than a lifetime, and it is the one temporal inconsistency the document can see. A birth in the past relative to a settlement's founding is *not* invalid and is not checked — people can predate settlements. |
 
 The common rule: a file we do not fully understand is never written over. The cost is one session of
 simulation progress and a log line for the operator; the alternative is silently replacing a
@@ -306,8 +312,8 @@ migration that has to transform data. **A step always produces the literal versi
 Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population), version 4 → 5
 (subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), version 7 → 8 (life state
 and typed history), version 8 → 9 (buildings with per-cell projection progress), version 9 → 10
-(construction progress), version 10 → 11 (households) and version 11 → 12 (parents and one
-canonical spouse) are the same shape for the same reason,
+(construction progress), version 10 → 11 (households), version 11 → 12 (parents and one canonical
+spouse) and version 12 → 13 (an optional known birth time) are the same shape for the same reason,
 plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
@@ -315,7 +321,7 @@ settlements, no dimension meant the overworld, no history meant nothing recorded
 capacity meant the founding baseline, no seed meant the documented legacy default, no people list
 meant no people, no person life state meant alive, no fact type meant the sole founding type, no
 building list meant no buildings, no household list meant no households and no `parents` or `spouse`
-meant no kinship — so
+meant no kinship and no `birth_tick` meant an unknown birth — so
 by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
 world with settlements and no history migrates to a v3 world with settlements and **no history**,
 even though every founding time is known and a fact could be reconstructed from it. History means
@@ -372,7 +378,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 526800 (data schema v12, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 528843 (data schema v13, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -398,4 +404,9 @@ world holding 2 settlements, 31 people and 3 historical facts logged
 check on 2026-09-25 exercised the newest link against that same real world: it logged
 `Upgraded simulation data from schema v9 to v12` — the whole chain in one load — reported its 31
 people with no parents and no spouse invented, and wrote both fields back out on the next save. A
-v11 file should behave identically: no kinship appears until a domain operation establishes it.
+v11 file should behave identically: no kinship appears until a domain operation establishes it. The
+temporal field was checked the same way on 2026-09-25, against that same world at schema 12: the
+real server logged `Upgraded simulation data from schema v12 to v13`, all 31 people came back
+`birth: unknown`, and a `birth_tick` written into one person by hand then loaded as
+`birth: tick 240000` with an elapsed lifetime derived from the clock — surviving the server's own
+save and a restart unchanged, while every other person stayed unknown.

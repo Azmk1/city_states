@@ -76,6 +76,11 @@ Each of these has at least one test that fails if the property is broken.
 | An ancestry cycle is refused on assignment and rejected again on restore, whatever created it | `KinshipTest`, `SimulationDataCodecTest` |
 | Death retains parents and spouse; a kinship operation leaves households untouched and a household operation leaves kinship untouched | `KinshipTest` |
 | A pre-kinship file loads with no parents and no spouse, and a missing reference, a double claim or a persisted cycle is rejected rather than repaired | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| A birth time is an optional point on the logical clock; a person that predates it has none, and never acquires one | `TemporalIdentityTest`, `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| An age is derived — the clock minus the birth, monotone, refused before birth — and never stored | `TemporalIdentityTest` |
+| Advancing time does no per-person work: a large population is not rewritten, and no aging subsystem exists | `TemporalIdentityTest`, `MeasureTemporalCostTest` |
+| Death preserves the birth time, and a dead person still has an age at any past tick | `TemporalIdentityTest` |
+| A schema 12 file loads with unknown birth times, and a known birth later than the document's clock is rejected | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -272,10 +277,28 @@ slice is that one relation holds under every way it can be attacked:
   one person and a persisted ancestry cycle, and a schema 11 document loads with no parents and no
   spouse at all — the encoded form of "recorded, not deduced".
 
+The temporal rules ([ADR-0016](adr/0016-temporal-identity.md)) are pinned as a group, because the
+claim is not that time is stored but that **nothing has to happen** for a person to get older:
+
+- a known birth time survives save/reload exactly, and an unknown one stays unknown forever — as the
+  clock advances, as the world is saved, and across the migration that introduced the field;
+- a person's lifetime at a time is the clock minus the birth, so it changes only because time moved;
+  asking about a time before the birth is refused instead of answered with a negative age, and the
+  answer is monotone in the time asked about;
+- **advancing a large population does no per-person work**: 20,000 people cross day boundaries with
+  every one of them still the same object afterwards, and no subsystem anywhere in the tick visits
+  them;
+- death keeps the birth time, and a dead person still has an age at any past tick, with the death
+  snapshot carrying the exact birth;
+- a birth later than the clock the document was written at is rejected at the document boundary,
+  while a birth before a settlement's founding is accepted, because people can predate settlements;
+- advancing time leaves kinship, household membership, projection state and history identical.
+
 There is no GameTest for kinship, for the same reason there is none for households: an abstract
 relation reaches no level. It has no block, no entity and no chunk, so there is no seam between the
 core and the world for an in-game test to cross. What the adapter contributes is the codec and the
-command surface, and both are covered in the glue below.
+command surface, and both are covered in the glue below. Neither is there a GameTest for temporal
+identity, which is one more field on that same abstract record.
 
 There is no GameTest for households, and the reason is worth stating rather than implying: a
 household reaches no level. It has no block, no entity and no chunk, so there is no seam between the
@@ -337,6 +360,10 @@ What it pins:
   no parents and no spouse and writes both back out, while a document with a missing parent or spouse
   reference, a person holding two spouse links, a person claimed by two pairs or a persisted ancestry
   cycle is rejected rather than repaired;
+- schema 13 writes `birth_tick` only for a person who has a known birth and omits it entirely
+  otherwise, so absence is the encoding of "unknown" rather than a default; a real schema 12 document
+  with no such field loads every person with an unknown birth time, and a document whose known birth
+  is later than the tick it was written at is rejected rather than repaired;
 
 ## What the command tests cover, and what they cannot
 
@@ -736,6 +763,29 @@ exercising the whole migration chain in one load:
   possible to produce because the file stores one field and the reverse direction is derived from
   it. Both sessions ended with zero error, exception or severe lines.
 
+A seventh dedicated-server pass on 2026-09-25 covered the temporal slice, on that same development
+world now holding v12 kinship:
+
+- **The real v12 → v13 migration, with nothing invented.** The server logged `Upgraded simulation
+  data from schema v12 to v13` and reported the same `2 settlement(s), 31 person(s), 3 historical
+  fact(s)`. `/citystates person info 2` returned `birth: unknown` and `elapsed lifetime: unknown`,
+  and so did person 3, whose kinship was intact beside it: a world that recorded no birth time came
+  back with none.
+- **A known birth time, loaded by the real server.** No command can create one yet, so one was
+  written into the v13 file by hand — with a throwaway NBT round-trip tool that first proved it
+  re-encoded the untouched document byte for byte, then set `birth_tick` on person 2 alone. The real
+  server loaded it as `birth: tick 240000` with `elapsed lifetime: 288899 tick(s)` derived from its
+  own clock, while person 3 still reported `birth: unknown`.
+- **Save, restart, and the same birth.** `save-all flush` and `stop` wrote a v13 file containing
+  exactly one `birth_tick`; the next start logged no upgrade and reported `birth: tick 240000` with
+  an elapsed lifetime that had grown with the clock (`289145 tick(s)`). The three sessions ended with
+  zero error, exception or severe lines.
+
+**What this pass could not reach** is a birth time created by gameplay, because the operation that
+would do that is deliberately not in this slice: the debug `createPerson` keeps producing an
+unknown-birth person, and Birth V0 owns the real one. The known-birth path through the real codec is
+covered by `SimulationDataCodecTest`, which round-trips it through real NBT.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -995,6 +1045,33 @@ lookup was never slow — it is a field read. And the load column is dominated b
 how the reverse direction is answered), so it is recorded as "tens of milliseconds at a hundred
 thousand people", not as a precise regression.
 
+### The temporal field: a stored tick and a free clock
+
+Measured 2026-09-25 with the committed `MeasureTemporalCostTest` (run with `--info`), at 1,000,
+10,000 and 100,000 people, all with a known birth, plus 4,000 ticks of the real tick loop with no
+subsystem registered so that any per-person work would be the only thing in it:
+
+| People | `restore` | document validation | `lifetimeAt` per call | 4,000 ticks | per tick |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 10.692 ms | 14.238 ms | 359.8 ns | 1.143 ms | 285.8 ns |
+| 10,000 | 36.160 ms | 31.794 ms | 38.8 ns | 0.471 ms | 117.6 ns |
+| 100,000 | 184.455 ms | 336.008 ms | 81.7 ns | 0.167 ms | 41.7 ns |
+
+**This is the measurement that says aging needs no subsystem, and the harness asserts the same
+thing rather than only timing it.** Advancing a hundred thousand people through four thousand ticks
+costs 0.167 ms in total, and afterwards every single person is the *same object*: a person becomes
+older because the clock moved, and nothing visited them. The per-tick figures fall down the table
+because the JIT warms up as the rows run, not because a bigger world is faster; the property the
+numbers support is that the cost does not follow the population at all. The query is a hash-map
+lookup plus one comparison and one subtraction, so it is flat in the world's size.
+
+The document-validation column is deliberately not this feature's cost, and the honest reading is
+worth writing down: validating a hundred-thousand-person document costs 336 ms because it re-checks
+the whole person graph the kinship slice introduced, not because of the birth comparison (one per
+person). It happens once per save and once per load at a scale no operation can reach, so nothing
+was changed for it; full figures and that argument are in
+[PERFORMANCE.md](PERFORMANCE.md#measured-temporal-identity-is-one-subtraction).
+
 **The measurement lesson repeats itself.** The earlier projection figure was a poll in which every
 building was finished, so it never paid for writing a cell and reported 0.012 µs per building. That
 was true and it was the wrong shape to generalise from, exactly as the first drift comparison was
@@ -1030,5 +1107,9 @@ tested" from "not testable yet"; this section is the former.
 - no test for *removing or replacing* a kinship relation, because there is no such operation either:
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred
-  with the rest of the relationship lifecycle ([ADR-0015](adr/0015-kinship.md)).
+  with the rest of the relationship lifecycle ([ADR-0015](adr/0015-kinship.md));
+- no test for *creating* a person with a real birth time, because no operation does that yet: the
+  model can hold and derive from a known birth, and Birth V0 is the slice that will establish one.
+  Until then the only known births in the repository are test and hand-written fixtures, which is why
+  the dev-server pass above had to write one into the file by hand.
 

@@ -55,6 +55,17 @@ public final class PersistedFields {
     /** Canonical spouse id stored only on the lower-id endpoint; absent when there is no pair. */
     public static final String PERSON_SPOUSE = "spouse";
 
+    /**
+     * The simulation tick a person was born at; absent when the birth time is unknown.
+     *
+     * <p>Absence is not a default and cannot be filled in later. Every person that predates schema
+     * 13 has no historically valid birth time, and there is nothing in such a file to recover one
+     * from: assuming the world's start, a settlement's founding or the person's creation tick would
+     * all be inventing history. A known birth is written as an explicit tick, and an unknown one is
+     * written by omitting the field — see {@code docs/adr/0016-temporal-identity.md}.
+     */
+    public static final String PERSON_BIRTH_TICK = "birth_tick";
+
     /** The logical-building list. Absent before schema 9, where it meant no buildings existed. */
     public static final String BUILDINGS = "buildings";
 

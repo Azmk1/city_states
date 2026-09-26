@@ -18,6 +18,7 @@ import com.citystates.simulation.settlement.SettlementId;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class SimulationDataMigrationsTest {
@@ -198,7 +199,7 @@ class SimulationDataMigrationsTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionEleven);
 
-        assertEquals(12, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(versionEleven.tick(), migrated.tick());
         assertEquals(versionEleven.seed(), migrated.seed());
         assertEquals(versionEleven.settlements(), migrated.settlements());
@@ -207,7 +208,39 @@ class SimulationDataMigrationsTest {
         assertEquals(versionEleven.households(), migrated.households());
         assertEquals(versionEleven.history(), migrated.history());
         assertTrue(migrated.people().stream().allMatch(person -> person.parents().isEmpty()
-                && person.canonicalSpouse().isEmpty()), "old saves acquire no fabricated kinship");
+                && person.canonicalSpouse().isEmpty() && person.birthAt().isEmpty()),
+                "old saves acquire no fabricated kinship and no fabricated birth time");
+    }
+
+    /**
+     * The v12-to-v13 link: a v12 world keeps every recorded kinship fact and gains no birth time.
+     *
+     * <p>A birth time is not recoverable from an older file. The world's start, a settlement's
+     * founding and a person's creation tick are all knowable facts, and none of them is a birth:
+     * using any of them would put a confidently wrong age on a person whose birth was never
+     * recorded. So absence is carried forward as "unknown" rather than defaulted.
+     */
+    @Test
+    void migratesVersionTwelveKeepingKinshipExactlyAndInventingNoBirthTime() {
+        Settlement settlement = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        Person parent = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 2L, false,
+                List.of(), Optional.of(PersonId.of(2L)));
+        Person child = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false,
+                List.of(PersonId.of(1L)), Optional.empty());
+        SimulationData versionTwelve = new SimulationData(12, 4800L, 4242L, List.of(settlement),
+                List.of(parent, child), List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwelve);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(versionTwelve.tick(), migrated.tick());
+        assertEquals(versionTwelve.settlements(), migrated.settlements());
+        assertEquals(List.of(parent, child), migrated.people(),
+                "every persisted kinship fact is carried forward exactly");
+        assertEquals(Optional.of(PersonId.of(2L)), migrated.people().get(0).canonicalSpouse());
+        assertEquals(List.of(PersonId.of(1L)), migrated.people().get(1).parents());
+        assertTrue(migrated.people().stream().allMatch(person -> person.birthAt().isEmpty()),
+                "no birth time is manufactured for people who never had one");
     }
 
     @Test

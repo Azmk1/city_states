@@ -460,6 +460,43 @@ reverse lookups. Nothing was added for parent lookup: it is a field read on a re
 already has. No graph index, closure cache or relationship framework was introduced, and the derived
 spouse index is a cache over one persisted field built at load, not a second source of truth.
 
+## Measured: temporal identity is one subtraction
+
+2026-09-25, same environment and the same committed-harness rule as the kinship figures above:
+`MeasureTemporalCostTest`, run with `--info`. The question was whether an age could be derived
+cheaply enough that nobody would ever want to store one. The population is 1,000, 10,000 and 100,000
+people, every one of them with a known birth at tick 1,000, a world at tick 2,000; `advanceTicks` is
+4,000 ticks of the real tick loop with no subsystem registered at all, so any per-person work would
+be the only thing in the measurement.
+
+| People | `restore` | document validation | `lifetimeAt` per call | 4,000 ticks | per tick |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 10.692 ms | 14.238 ms | 359.8 ns | 1.143 ms | 285.8 ns |
+| 10,000 | 36.160 ms | 31.794 ms | 38.8 ns | 0.471 ms | 117.6 ns |
+| 100,000 | 184.455 ms | 336.008 ms | 81.7 ns | 0.167 ms | 41.7 ns |
+
+**The number that matters is the last one, and it is the wrong way round on purpose.** Advancing
+100,000 people through 4,000 ticks costs **0.167 ms in total** — about 42 ns per tick — and the
+harness asserts the stronger property beside it: every person is the *same object* afterwards. The
+per-tick figures fall as the rows run because the JIT warms up, not because a larger world is
+faster; what the table shows is that the cost does not follow the population at all. If aging were a
+sweep, this is the measurement that would have found it, and there is nothing to find: a person
+becomes older because the clock moved.
+
+**The query is a field read plus a subtraction.** Tens of nanoseconds per call, and it does not
+grow with the world for the same reason `find` by id does not — the person is a hash-map lookup away
+and the arithmetic is one comparison and one subtraction. Nothing was added for it: no cache, no
+index, no stored duration, no primitive collections.
+
+**The document-validation column is not this feature's cost, and it is worth being explicit about
+that.** It measures `new SimulationData(...)` — the shape a save builds — which copies five lists and
+re-validates the whole person graph (references, spouse claims, ancestry). At 100,000 people that is
+336 ms, and it is dominated by the schema-12 graph validation the kinship slice already owned, not
+by the birth check, which is one comparison per person. It is once per save and once per load, at a
+scale no operation in this project can reach (a hundred thousand people would be a hundred thousand
+creation commands), so nothing was changed for it. It is recorded because it is the largest single
+pass on the save path, and the next person who needs the save path to be faster should start here.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -491,6 +528,11 @@ Not a benchmark — a list of properties the code has by construction, each with
   state that exists with no chunk, entity or block.** No subsystem reads them, so their whole cost
   is the operator commands that change them and the one-pass load
   ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
+- **Age is a subtraction, not a system.** A person's birth is one optional tick and their lifetime
+  at any time is one comparison and one subtraction; there is no aging subsystem, no stored age and
+  no sweep, so advancing a hundred thousand people through thousands of ticks costs 0.167 ms and
+  replaces nobody
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-temporal-identity-is-one-subtraction)).
 - **Kinship is a field read and one bounded walk, never a graph query.** A person's parents are ids
   on the record and their spouse is one canonical link, so both directions are lookups whose cost
   does not follow the world's size; the only derived index in the project is the spouse reverse map,

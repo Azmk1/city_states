@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
@@ -18,13 +19,19 @@ import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
+import com.citystates.simulation.settlement.Settlements;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -33,6 +40,7 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.tree.LiteralCommandNode;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.permissions.LevelBasedPermissionSet;
@@ -385,6 +393,8 @@ class SimulationCommandsTest {
         assertTrue(active.contains("parents: none"), active);
         assertTrue(active.contains("children: none"), active);
         assertTrue(active.contains("spouse: none"), active);
+        assertTrue(active.contains("birth: unknown"), active);
+        assertTrue(active.contains("elapsed lifetime: unknown"), active);
         assertTrue(active.contains("life: alive"), active);
         assertTrue(active.contains("projection epoch: " + materialized.projectionEpoch()), active);
         assertTrue(active.contains("projection: active"), active);
@@ -420,6 +430,32 @@ class SimulationCommandsTest {
         assertTrue(childInfo.contains("parents: " + parent.id().value()), childInfo);
         assertTrue(childInfo.contains("spouse: none"), childInfo);
         assertTrue(spouseInfo.contains("spouse: " + parent.id().value()), spouseInfo);
+    }
+
+    /**
+     * A known birth is reported as the tick it happened at, and the elapsed lifetime beside it is
+     * derived from the clock — never stored, never an age field.
+     */
+    @Test
+    void personInfoReportsAKnownBirthAndElapsedLifetimeDerivedFromTheClock() {
+        SettlementId aquileia = SettlementId.of(1L);
+        Person born = new Person(PersonId.of(1L), "Lucia", aquileia, true, 0L, false, List.of(),
+                Optional.empty(), Optional.of(SimulationTime.of(2_000L)));
+        Person unknown = new Person(PersonId.of(2L), "Marco", aquileia, true, 0L, false);
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.of(5_000L), NO_WORLD, Settlements.empty(),
+                        WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
+                        Persons.restore(List.of(born, unknown)), Buildings.empty(), Households.empty()),
+                List.of());
+        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+
+        String bornInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
+        String unknownInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, unknown.id()));
+
+        assertTrue(bornInfo.contains("birth: tick 2000"), bornInfo);
+        assertTrue(bornInfo.contains("elapsed lifetime: 3000 tick(s)"), bornInfo);
+        assertTrue(unknownInfo.contains("birth: unknown"), unknownInfo);
+        assertTrue(unknownInfo.contains("elapsed lifetime: unknown"), unknownInfo);
     }
 
     /**

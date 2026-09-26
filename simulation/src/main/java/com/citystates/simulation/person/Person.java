@@ -1,5 +1,6 @@
 package com.citystates.simulation.person;
 
+import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.List;
 import java.util.Objects;
@@ -18,9 +19,17 @@ import java.util.Optional;
  * same spouse from either endpoint. Neither relation depends on life state, household membership,
  * a physical entity or a location.
  *
+ * <p>Temporal identity is the last piece of logical state: a person may have a known
+ * {@code birthAt}, a point on the simulation clock. Nothing stores an age and nothing ages a
+ * person — {@link Persons#lifetimeAt(PersonId, SimulationTime)} subtracts the birth from the
+ * clock on demand — so a person with a known birth becomes older exactly because time moved. An
+ * unknown birth is a permanent, structural state, not a missing value to be filled in later: a
+ * person that predates the field has no historically valid birth time.
+ *
  * <p>The only life state is whether the person is alive. A dead person remains a permanent logical
- * identity but cannot have an active projection. There is deliberately no age, family simulation,
- * job, inventory, schedule, dialogue or AI state.
+ * identity but cannot have an active projection. There is deliberately no stored age — an age is
+ * derived from {@code birthAt} and the clock — no job, inventory, schedule, dialogue or AI state,
+ * and no lifecycle stage: kinship is the only family fact there is.
  *
  * @param id stable logical identity
  * @param name display name; stripped on construction
@@ -30,11 +39,12 @@ import java.util.Optional;
  * @param projectionActive whether the current projection generation may be materialized
  * @param parents parent ids, in the order assigned; at most two
  * @param canonicalSpouse the spouse id only when this person has the lower id in the pair
+ * @param birthAt the logical time this person was born, when it is known; never an age
  */
 public record Person(
         PersonId id, String name, SettlementId settlementId, boolean alive,
         long projectionEpoch, boolean projectionActive, List<PersonId> parents,
-        Optional<PersonId> canonicalSpouse) {
+        Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt) {
 
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
@@ -48,6 +58,7 @@ public record Person(
         name = validateName(name);
         Objects.requireNonNull(parents, "parents");
         Objects.requireNonNull(canonicalSpouse, "canonicalSpouse");
+        Objects.requireNonNull(birthAt, "birthAt");
         if (projectionEpoch < 0L) {
             throw new IllegalArgumentException("projection epoch must not be negative but was " + projectionEpoch);
         }
@@ -83,13 +94,23 @@ public record Person(
     /** Compatibility constructor for living pre-life-state simulation values. */
     public Person(PersonId id, String name, SettlementId settlementId,
             long projectionEpoch, boolean projectionActive) {
-        this(id, name, settlementId, true, projectionEpoch, projectionActive, List.of(), Optional.empty());
+        this(id, name, settlementId, true, projectionEpoch, projectionActive, List.of(), Optional.empty(),
+                Optional.empty());
     }
 
     /** Compatibility constructor for person values before kinship was persisted. */
     public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
             long projectionEpoch, boolean projectionActive) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, List.of(), Optional.empty());
+        this(id, name, settlementId, alive, projectionEpoch, projectionActive, List.of(), Optional.empty(),
+                Optional.empty());
+    }
+
+    /** Compatibility constructor for person values before a birth time could be recorded. */
+    public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
+            long projectionEpoch, boolean projectionActive, List<PersonId> parents,
+            Optional<PersonId> canonicalSpouse) {
+        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+                Optional.empty());
     }
 
     /** Starts a new projection generation. Package-private; only {@link Persons} exposes the operation. */
@@ -100,20 +121,26 @@ public record Person(
         if (projectionEpoch == Long.MAX_VALUE) {
             throw new IllegalStateException("projection epoch exhausted for person " + id);
         }
-        return new Person(id, name, settlementId, true, projectionEpoch + 1L, true, parents, canonicalSpouse);
+        return new Person(id, name, settlementId, true, projectionEpoch + 1L, true, parents, canonicalSpouse,
+                birthAt);
     }
 
     /** Invalidates the current physical generation without changing the logical person. */
     Person endMaterialization() {
         return projectionActive
-                ? new Person(id, name, settlementId, alive, projectionEpoch, false, parents, canonicalSpouse)
+                ? new Person(id, name, settlementId, alive, projectionEpoch, false, parents, canonicalSpouse,
+                        birthAt)
                 : this;
     }
 
-    /** Records death while retaining identity, projection history and all kinship facts. */
+    /**
+     * Records death while retaining identity, projection history, all kinship facts and the known
+     * birth time: a dead person still has an answer for how old they were at any past tick.
+     */
     Person die() {
         return alive
-                ? new Person(id, name, settlementId, false, projectionEpoch, false, parents, canonicalSpouse)
+                ? new Person(id, name, settlementId, false, projectionEpoch, false, parents, canonicalSpouse,
+                        birthAt)
                 : this;
     }
 
@@ -124,14 +151,14 @@ public record Person(
         updatedParents.addAll(parents);
         updatedParents.add(parent);
         return new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                updatedParents, canonicalSpouse);
+                updatedParents, canonicalSpouse, birthAt);
     }
 
     /** Stores the spouse link on the lower-id endpoint only. */
     Person withCanonicalSpouse(PersonId spouse) {
         Objects.requireNonNull(spouse, "spouse");
         return new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                parents, Optional.of(spouse));
+                parents, Optional.of(spouse), birthAt);
     }
 
     /**

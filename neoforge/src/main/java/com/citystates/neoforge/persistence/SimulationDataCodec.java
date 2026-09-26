@@ -44,9 +44,10 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
- *       location and no history, schema 3 files have no population, schema 4 files have no     * subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
+ *       location and no history, schema 3 files have no population, schema 4 files have no *        subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
      * files have no buildings, schema 9 files have no construction progress on a building, schema
-     * 10 files have no households, and schema 11 files have no kinship; all of them must still
+     * 10 files have no households, schema 11 files have no kinship, and schema 12 files have no
+     * birth time; all of them must still
      * decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
@@ -139,6 +140,17 @@ final class SimulationDataCodec {
             .optionalFieldOf(PersistedFields.PERSON_SPOUSE)
             .xmap(optional -> optional.map(PersonId::of),
                     spouse -> spouse.map(PersonId::value));
+
+    /**
+     * Temporal identity added in schema 13. Absence means the birth time is unknown — a permanent
+     * state, not a default — so unlike a defaultable field this one is written only when it has a
+     * value, exactly like the canonical spouse link next to it. See
+     * {@code docs/adr/0016-temporal-identity.md}.
+     */
+    private static final MapCodec<Optional<SimulationTime>> BIRTH_TIME_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.PERSON_BIRTH_TICK)
+            .xmap(optional -> optional.map(SimulationTime::of),
+                    birth -> birth.map(SimulationTime::tick));
 
     private static MapCodec<List<PersonId>> personParentsCodec() {
         return PARENTS_CODEC.xmap(ids -> ids, ids -> ids);
@@ -325,10 +337,11 @@ final class SimulationDataCodec {
                     Codec.BOOL.fieldOf(PersistedFields.PERSON_PROJECTION_ACTIVE)
                             .forGetter(Person::projectionActive),
                     personParentsCodec().forGetter(Person::parents),
-                    SPOUSE_CODEC.forGetter(Person::canonicalSpouse))
-            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse) -> new Person(
-                    PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
-                    parents, spouse)));
+                    SPOUSE_CODEC.forGetter(Person::canonicalSpouse),
+                    BIRTH_TIME_CODEC.forGetter(Person::birthAt))
+            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt) ->
+                    new Person(PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
+                            parents, spouse, birthAt)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

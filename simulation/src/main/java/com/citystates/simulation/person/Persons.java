@@ -1,5 +1,6 @@
 package com.citystates.simulation.person;
 
+import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -9,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 
 /**
  * The world's people: deterministic creation, lookup, enumeration, projection lifecycle and kinship.
@@ -20,6 +22,9 @@ import java.util.Optional;
  * <p>Parent ids are stored on the child. A spouse id is stored only on the lower-id endpoint, and the
  * reverse query is derived from that canonical link. Restore validates references, uniqueness,
  * parent limits and cycles, and that no person is claimed by more than one spouse pair.
+ *
+ * <p>Temporal identity is derived the same way: a person's birth time is a stored point on the
+ * clock, and their lifetime at any time is a subtraction, so no aging pass exists to run.
  */
 public final class Persons {
 
@@ -196,6 +201,36 @@ public final class Persons {
             }
         }
         return Optional.of(List.copyOf(children));
+    }
+
+    /**
+     * How many ticks this person has lived at the given simulation time.
+     *
+     * <p>Derived on demand from the person's known birth time and a point on the clock: nothing is
+     * stored, nothing is advanced, and nobody is ever rewritten to be a tick older. The answer to
+     * this query changes only because time moved, which is what makes aging free at any population
+     * size. Empty means the person's birth time is unknown — a permanent, structural state rather
+     * than an error.
+     *
+     * <p>A time before a known birth is refused rather than answered with a negative lifetime, and
+     * the arithmetic is a plain subtraction of two non-negative ticks after that comparison, so it
+     * cannot underflow or overflow.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known
+     *     birth
+     */
+    public OptionalLong lifetimeAt(PersonId id, SimulationTime at) {
+        Objects.requireNonNull(at, "at");
+        Person person = require(id);
+        if (person.birthAt().isEmpty()) {
+            return OptionalLong.empty();
+        }
+        long birth = person.birthAt().orElseThrow().tick();
+        if (at.tick() < birth) {
+            throw new IllegalArgumentException("person " + id.value() + " has a known birth at tick "
+                    + birth + ", so a lifetime at tick " + at.tick() + " is not a fact about them");
+        }
+        return OptionalLong.of(at.tick() - birth);
     }
 
     /**

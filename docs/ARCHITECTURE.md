@@ -32,7 +32,8 @@ has an argument attached.
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     └── ConstructionSubsystem      every in-game hour
                 ├── Settlements / Settlement         state, never ticked
-                ├── Persons / Person                 state, never ticked; parents and one spouse
+                ├── Persons / Person                 state, never ticked; parents, one spouse,
+                │                                     an optional known birth (age is derived)
                 ├── Buildings / Building             state, never ticked
                 │     └── Construction / projection  two progress records, in that order
                 ├── Households / Household           state, never ticked; members + optional home
@@ -107,7 +108,8 @@ history, and the glue can
 read them but not write them: every mutation goes through a domain operation on
 `WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
-[ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md)).
+[ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
+[ADR-0016](adr/0016-temporal-identity.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -241,7 +243,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 12. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 13. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -293,11 +295,13 @@ Not "planned" — absent, with an argument recorded:
   decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
   queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
   universal discrete-event engine remains out of scope.
-- **No person demographics or society.** `Person` proves identity, lifecycle and one relation —
-  parentage and one spouse, recorded as ids and nothing more — with no age, birth, fertility,
-  genetics, ceremony, divorce, inheritance, job, inventory, personality, dialogue, AI, migration or
-  health simulation behind it ([ADR-0015](adr/0015-kinship.md)). No resources, food, economy, trade,
-  territory, kingdoms, politics, war, weather or disasters exist either.
+- **No person demographics or society.** `Person` proves identity, lifecycle, one relation and one
+  point in time: parentage, one spouse and an optional known birth, all recorded as ids and ticks and
+  nothing more. An age is derived from the clock rather than stored, so there is no aging pass, no
+  age field and no age category, and there is no birth rule, fertility, genetics, ceremony, divorce,
+  inheritance, job, inventory, personality, dialogue, AI, migration or health simulation behind any
+  of it ([ADR-0015](adr/0015-kinship.md), [ADR-0016](adr/0016-temporal-identity.md)). No resources,
+  food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally

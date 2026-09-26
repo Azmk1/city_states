@@ -44,7 +44,11 @@ import java.util.Objects;
  * with no {@code households} list predates logical households and takes an empty list: nobody
  * is married into a household, made a member of one, or moved into a building by an upgrade,
  * because a household is something that was recorded and not something that can be deduced
- * from who lives in the same settlement — see {@code docs/adr/0014-households.md}.
+ * from who lives in the same settlement — see {@code docs/adr/0014-households.md}. And a person
+ * with no {@code birth_tick} has an <b>unknown</b> birth time, permanently: no world start, no
+ * settlement founding and no person-creation tick is a valid stand-in for a birth that was never
+ * recorded, so a pre-schema-13 person is not given one — see
+ * {@code docs/adr/0016-temporal-identity.md}.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -70,32 +74,30 @@ public final class SimulationDataMigrations {
      * <p>A step must always produce the literal version it is responsible for, never
      * {@link SimulationData#CURRENT_VERSION}: when a later version is added, the step below must
      * still turn v1 into v2, not into the new current version.
+     *
+     * <p>Assembled with {@link Map#ofEntries} rather than {@link Map#of}, because the chain has
+     * outgrown the ten-pair limit and will keep growing: one entry per schema, one line each.
      */
-    private static final Map<Integer, Step> STEPS = Map.of(
-            1, data -> stampAs(2, data),
-            2, data -> stampAs(3, data),
-            3, data -> stampAs(4, data),
-            4, data -> stampAs(5, data),
-            5, data -> stampAs(6, data),
-            6, data -> stampAs(7, data),
-            7, data -> stampAs(8, data),
-            8, data -> stampAs(9, data),
-            9, data -> stampAs(10, data),
-            10, data -> stampAs(11, data));
-    private static final Map<Integer, Step> KINSHIP_STEP = Map.of(11, data -> stampAs(12, data));
-
-    private static Map<Integer, Step> steps() {
-        java.util.HashMap<Integer, Step> steps = new java.util.HashMap<>(STEPS);
-        steps.putAll(KINSHIP_STEP);
-        return Map.copyOf(steps);
-    }
+    private static final Map<Integer, Step> STEPS = Map.ofEntries(
+            Map.entry(1, data -> stampAs(2, data)),
+            Map.entry(2, data -> stampAs(3, data)),
+            Map.entry(3, data -> stampAs(4, data)),
+            Map.entry(4, data -> stampAs(5, data)),
+            Map.entry(5, data -> stampAs(6, data)),
+            Map.entry(6, data -> stampAs(7, data)),
+            Map.entry(7, data -> stampAs(8, data)),
+            Map.entry(8, data -> stampAs(9, data)),
+            Map.entry(9, data -> stampAs(10, data)),
+            Map.entry(10, data -> stampAs(11, data)),
+            Map.entry(11, data -> stampAs(12, data)),
+            Map.entry(12, data -> stampAs(13, data)));
 
     private SimulationDataMigrations() {
     }
 
     /** Upgrades data to {@link SimulationData#CURRENT_VERSION}. */
     public static SimulationData migrate(SimulationData data) {
-        return migrate(data, steps(), SimulationData.CURRENT_VERSION);
+        return migrate(data, STEPS, SimulationData.CURRENT_VERSION);
     }
 
     /** Records that the document is now written in {@code version}, changing nothing else. */

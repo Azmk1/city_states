@@ -22,6 +22,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 
 /**
@@ -161,6 +162,22 @@ public final class WorldSimulation {
     /** A person's current spouse, equally queryable from either endpoint. */
     public Optional<PersonId> spouseOf(PersonId personId) {
         return context.persons().spouseOf(personId);
+    }
+
+    /**
+     * How many ticks a person has lived at a given simulation time; empty when their birth time is
+     * unknown.
+     *
+     * <p>This is a query, not an operation: it reads the person's stored birth and subtracts it from
+     * the supplied time. Nothing in the simulation ages anybody, and no subsystem visits people to
+     * make them older — a person with a known birth becomes older because time moved, at any
+     * population size and with no per-tick work.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known
+     *     birth
+     */
+    public OptionalLong lifetimeAt(PersonId id, SimulationTime at) {
+        return context.persons().lifetimeAt(id, at);
     }
 
     /**

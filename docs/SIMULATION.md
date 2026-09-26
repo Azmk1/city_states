@@ -123,14 +123,17 @@ A deliberately tiny logical record exists to prove that identity survives materi
 record Person(
     PersonId id, String name, SettlementId settlementId, boolean alive,
     long projectionEpoch, boolean projectionActive,
-    List<PersonId> parents, Optional<PersonId> canonicalSpouse)
+    List<PersonId> parents, Optional<PersonId> canonicalSpouse,
+    Optional<SimulationTime> birthAt)
 ```
 
 - `PersonId` is a deterministic `max(existing) + 1`, independent of entity UUIDs.
 - A person belongs to an existing settlement and is persistent state, not a system.
-- The last two fields are the whole of kinship: up to two parent ids in assignment order, and a
+- The kinship fields are the whole of kinship: up to two parent ids in assignment order, and a
   spouse id stored only on the lower-id endpoint of a pair. Neither depends on life state, a
   household, an entity or a location ([Kinship](#kinship)).
+- `birthAt` is a known point on the simulation clock or nothing at all, and a person's age is
+  derived from it on demand. Nothing stores an age ([Temporal identity](#temporal-identity)).
 - `projectionEpoch` advances on every materialization, whether V1 player-interest or explicit
   operator driven. A physical entity is valid only when its metadata carries the same id and current
   epoch.
@@ -146,11 +149,37 @@ record Person(
   semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
   not logical state, is not persisted on the person, and cannot write a physical position back.
 
-There is deliberately no age, job, inventory, schedule, dialogue, AI, health simulation, migration or
-travel. Kinship is the one family fact that exists — parentage and one spouse, recorded and nothing
-more — and there is no birth, ceremony, divorce, inheritance or social behaviour behind it
-([Kinship](#kinship)). The Minecraft-side projection and its one physical death observation are
-described in [MATERIALIZATION.md](MATERIALIZATION.md).
+There is deliberately no stored age, job, inventory, schedule, dialogue, AI, health simulation,
+migration or travel. Kinship is the one family fact that exists — parentage and one spouse, recorded
+and nothing more — and there is no birth, ceremony, divorce, inheritance or social behaviour behind
+it ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
+about growing up exists yet ([Temporal identity](#temporal-identity)). The Minecraft-side projection
+and its one physical death observation are described in [MATERIALIZATION.md](MATERIALIZATION.md).
+
+## Temporal identity
+
+A person may have a known birth time, and their age is derived from the clock rather than stored.
+
+```java
+Optional<SimulationTime> birthAt   // a point on the same logical clock as everything else
+```
+
+- **An age is a subtraction.** `WorldSimulation.lifetimeAt(id, at)` returns the ticks lived at the
+  time asked about, or empty when the birth is unknown. Nothing stores an age and nothing ages a
+  person: somebody with a known birth becomes older exactly because time moved.
+- **Unknown is structural.** `birthAt` is empty for every person that predates the field, and it
+  stays empty: no world start, settlement founding or creation tick is a birth, so an old world is
+  never given one ([ADR-0016](adr/0016-temporal-identity.md)).
+- **The query refuses a time before birth.** A negative lifetime is not a fact about anybody, so the
+  comparison happens first and the request is refused rather than answered.
+- **There is no aging system.** No subsystem reads or advances people, a person is never rewritten
+  to be older, and advancing a hundred thousand of them through thousands of ticks does no per-person
+  work at all
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-temporal-identity-is-one-subtraction)).
+- **Death keeps it**, and a dead person still has an age at any past tick; the death snapshot
+  carries their exact birth time.
+- **No interpretation is stored.** Elapsed time is ticks. Days, years, eras and age categories are
+  policy that does not exist yet, and adding one later rewrites no person record.
 
 ## Kinship
 
@@ -372,7 +401,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
 contract, the model is
-free to refactor. Schema is at version 12. See [PERSISTENCE.md](PERSISTENCE.md) and
+free to refactor. Schema is at version 13. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -381,7 +410,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death, a minimal `Household` proves persistent membership and residence, and kinship records parentage and one spouse. Everything *behind* those facts remains absent: age, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI and health. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, terminal death and a known birth time, a minimal `Household` proves persistent membership and residence, and kinship records parentage and one spouse. Everything *behind* those facts remains absent: the rule that creates a person with a real birth time, age categories, aging effects, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI and health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |

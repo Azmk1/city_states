@@ -678,6 +678,19 @@ public final class SimulationCommands {
                     .collect(java.util.stream.Collectors.joining(", "));
             String spouse = simulation.spouseOf(id).map(spouseId -> Long.toString(spouseId.value()))
                     .orElse("none");
+            String birth = person.birthAt().map(bornAt -> "tick " + bornAt.tick())
+                    .orElse("unknown");
+            long now = simulation.tickCount();
+            String lifetime;
+            if (person.birthAt().isEmpty()) {
+                lifetime = "unknown";
+            } else if (person.birthAt().orElseThrow().tick() > now) {
+                // A birth after the clock is a contradiction the loader would have refused; reporting
+                // it as such beats both a negative age and a crash in an inspection command.
+                lifetime = "not yet at tick " + person.birthAt().orElseThrow().tick();
+            } else {
+                lifetime = simulation.lifetimeAt(id, SimulationTime.of(now)).orElseThrow() + " tick(s)";
+            }
             return List.of(
                     "Person " + person.id().value(),
                     "  name: " + person.name(),
@@ -685,6 +698,8 @@ public final class SimulationCommands {
                     "  parents: " + (parents.isEmpty() ? "none" : parents),
                     "  children: " + (children.isEmpty() ? "none" : children),
                     "  spouse: " + spouse,
+                    "  birth: " + birth,
+                    "  elapsed lifetime: " + lifetime,
                     "  life: " + (person.alive() ? "alive" : "dead"),
                     "  projection epoch: " + person.projectionEpoch(),
                     "  projection: " + (person.projectionActive() ? "active" : "none"));

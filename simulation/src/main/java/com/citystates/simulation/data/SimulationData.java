@@ -82,9 +82,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>10</b> — adds logical construction progress to each building.
      *   <li><b>11</b> — adds logical households: membership and an optional home building.
      *   <li><b>12</b> — adds ordered parent ids and one canonical spouse link to each person.
+     *   <li><b>13</b> — adds an optional known birth time to each person; absent means unknown.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 12;
+    public static final int CURRENT_VERSION = 13;
 
     public SimulationData {
         if (tick < 0L) {
@@ -118,6 +119,16 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             if (previousOwner != null) {
                 throw new IllegalArgumentException("duplicate person id: " + person.id().value());
             }
+            // A known birth can be checked against the one thing this document knows about time:
+            // the clock it was written at. A birth after that tick is a contradiction, and the
+            // file is refused rather than repaired. An unknown birth is not a defect.
+            person.birthAt().ifPresent(birth -> {
+                if (birth.tick() > tick) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " has a known birth at tick " + birth.tick()
+                            + " which is after the document's tick " + tick);
+                }
+            });
             peopleById.put(person.id(), person);
         }
         Persons.validateKinship(peopleById, people);
