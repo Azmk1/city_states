@@ -287,6 +287,88 @@ public final class Settlements {
     }
 
     /**
+     * Credits several settlements at once, rebuilding both immutable snapshots exactly once.
+     *
+     * <p>This exists because of a measurement, not a hunch. A whole-world pass that called
+     * {@link #creditResource} once per settlement costs 64.7 ms at 1,000 settlements and 6.4 s at
+     * 10,000, allocating 10.6 GiB at the latter — quadratic, because every call copies the whole
+     * collection. Extrapolated to 100,000 settlements that is roughly ten minutes and a terabyte per
+     * simulated day for the daily food-production pass alone, so the naive loop is not a slow path
+     * but an unusable one. See {@code docs/PERFORMANCE.md}.
+     *
+     * <p><b>Whole-batch atomic.</b> Every credit is applied to a working copy of the ledgers first,
+     * and neither snapshot is replaced until all of them have succeeded. A refusal anywhere — an
+     * unknown settlement, a non-positive amount, an overflow, a duplicate that cannot arise here —
+     * therefore leaves <i>every</i> settlement exactly as it was, not just the ones credited before
+     * the bad one. That is a deliberate choice over per-settlement atomicity, and it is the right one
+     * for this workload: a daily production pass is one deterministic event, so half the world
+     * harvesting and half of it not would be a world whose result depended on which settlement
+     * overflowed first, and therefore on the order settlements happen to sit in. The
+     * single-settlement {@link #creditResource} above keeps per-operation atomicity, because a
+     * command is an individual request and refusing it must not discard the ones before it.
+     *
+     * <p>Credits are applied in the order given, so two credits to the same settlement accumulate
+     * the same way the single operation would. An empty list is a no-op that returns immediately
+     * without rebuilding anything.
+     *
+     * @throws IllegalArgumentException if any credit is refused. Nothing is mutated.
+     */
+    public void creditResources(List<ResourceCredit> credits) {
+        Objects.requireNonNull(credits, "credits");
+        if (credits.isEmpty()) {
+            return;
+        }
+
+        // Apply every credit to a working map of ledgers, touching no snapshot. A later credit to a
+        // settlement an earlier one already touched builds on that earlier result, so two credits
+        // accumulate exactly as two calls to creditResource would. A refusal throws out of here with
+        // byId and ordered still pointing at the pre-batch state.
+        Map<SettlementId, ResourceLedger> ledgers = new LinkedHashMap<>();
+        for (ResourceCredit credit : credits) {
+            Objects.requireNonNull(credit, "credit");
+            ResourceLedger soFar = ledgers.containsKey(credit.settlementId())
+                    ? ledgers.get(credit.settlementId())
+                    : require(credit.settlementId()).resources();
+            ledgers.put(credit.settlementId(), soFar.credited(credit.kind(), credit.amount()));
+        }
+
+        // Every credit succeeded, so one rebuild carries them all. The ordered list is walked and
+        // only the touched ids are replaced, so untouched settlements keep their identity and the
+        // creation order is neither rebuilt from the index nor disturbed.
+        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>(byId);
+        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
+        boolean changed = false;
+        for (Settlement settlement : ordered) {
+            ResourceLedger replacement = ledgers.get(settlement.id());
+            Settlement updated = replacement == null
+                    ? settlement
+                    : settlement.withResourceLedger(replacement);
+            updatedById.put(updated.id(), updated);
+            updatedInOrder.add(updated);
+            changed |= updated != settlement;
+        }
+        if (changed) {
+            this.byId = Map.copyOf(updatedById);
+            this.ordered = List.copyOf(updatedInOrder);
+        }
+    }
+
+    /**
+     * One movement to credit: which settlement, which kind, and how much.
+     *
+     * <p>A record rather than four loose arguments because a batch is a list of these and each one
+     * has to say unambiguously which world it means. It is the same three values
+     * {@link #creditResource} takes, and the arithmetic they reach is the same one.
+     */
+    public record ResourceCredit(SettlementId settlementId, ResourceKind kind, long amount) {
+
+        public ResourceCredit {
+            Objects.requireNonNull(settlementId, "settlementId");
+            Objects.requireNonNull(kind, "kind");
+        }
+    }
+
+    /**
      * Replaces one settlement in both snapshots, the same copy-on-write commit every other
      * single-record change makes.
      *

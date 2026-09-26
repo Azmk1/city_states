@@ -51,6 +51,15 @@ Each of these has at least one test that fails if the property is broken.
 | An unknown resource name, a negative quantity and a repeated kind each make the file unreadable rather than being repaired | `SimulationDataCodecTest` |
 | Nothing but a resource operation moves a resource: births, deaths, households, occupations, placements, the work routine, population and drift leave a ledger untouched and record no history fact | `ResourceAccountingTest` |
 | Population growth does not depend on `FOOD`: a settlement holding a million and one holding none grow at the same rate, and nothing spends food | `ResourceAccountingTest` |
+| Food production is `min(laborTerm, capacityTerm)` in whole numbers, overflow is refused rather than saturated, and the result is never negative | `FoodProductionTest` |
+| A productive worker exists, is alive, belongs to the settlement and holds `LABORER` — and needs no `AT_WORK` location, no materialization and no loaded chunk | `FoodProductionTest` |
+| A craftsman is not a producer and a dead laborer contributes nothing, under a rule stated rather than implied by the formula | `FoodProductionTest` |
+| Production runs only on the day boundary, the other 23,999 ticks harvest nothing, and food accumulates exactly one day's worth per boundary | `FoodProductionTest` |
+| Two identical worlds produce identical food, and a save/reload — including one halfway through a day — changes nothing about the next harvest | `FoodProductionTest` |
+| Production spends no food, leaves `TIMBER` alone, and records no history fact; the daily routine and materialization move no quantity | `FoodProductionTest` |
+| A batched credit equals the same credits applied one at a time, preserves the creation order, and leaves an untouched settlement identical by identity | `FoodProductionTest` |
+| A batch is whole-batch atomic: one refused credit, or one overflow, mutates **no** settlement, while the single operation stays per-operation atomic | `FoodProductionTest` |
+| The production pass consults no `WorldView` at all: a world whose every method throws still harvests | `FoodProductionTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
 | Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
@@ -173,6 +182,12 @@ The properties currently pinned:
   legal and readable, an overdraft and an overflow and a non-positive amount are all refused, and
   every refusal leaves the settlement record unchanged because the ledger is finished before the
   record is replaced;
+- **food production is a bounded, deterministic, whole-world operation**: the daily pass is
+  `min(labor, capacity)` with both multipliers named, credits only `food`, spends nothing, records
+  no fact, and runs on the day boundary and nowhere else;
+- **the batched commit means what the single one means**: a batch equals the same credits applied in
+  order one at a time, is atomic as a whole, preserves the creation order, and leaves an untouched
+  settlement identical by identity;
 - people receive deterministic ids, survive persistence with their settlement association, continue existing
   while abstract, and keep the same id through dematerialize/rematerialize;
 - only the latest active projection epoch can report death; stale, inactive and duplicate reports are
@@ -1051,6 +1066,38 @@ existed.
 
 The temporary world copy and the `server.properties` backup were both removed afterwards.
 
+### Autonomous food production, on a real server (2026-09-26)
+
+The dev world was copied aside again and pointed at. A headless dedicated server loads **no chunks
+at all**, which is exactly the property under test: a harvest that needed a world would have failed
+here, and the real server logs a failed subsystem pass rather than quietly skipping it.
+
+- **The migrated world had nothing to harvest with.** The v14 world upgraded to v18 in one load and
+  reported **5 subsystem(s)**. `citystates resource info 1` showed `living laborers: 0` and
+  `0 unit(s) per pass - labor is the limit`, for a settlement of 137 people with capacity 198 — a
+  population that produces nothing, which is the population-is-not-an-input rule holding on a real
+  server.
+- **A settlement populated over RCON.** `citystates found Testburg 500 500` created settlement 3;
+  seven `person create` calls made persons 35–41; six were given `occupation assign laborer` and one
+  `craftsman`. The summary then read `living laborers: 6` and
+  `12 unit(s) per pass - labor is the limit (12 unit(s) of labor)` — the craftsman excluded, the
+  capacity ceiling of 200 named but not binding, and the figure being the core's own formula rather
+  than a second copy in the glue.
+- **A dead laborer stops producing.** `citystates person die 35` moved the count 6 → 5 and the yield
+  12 → 10 on the next read, before any harvest had run. The rule is live, not theoretical.
+- **The harvest happened with no chunk loaded, and matched the prediction exactly.** At the day
+  boundary settlement 3 went from `food: 0` to `food: 10` — the 10 units the command had predicted
+  five minutes earlier. Settlements 1 and 2 harvested 2 and 16 from their 1 and 8 living laborers.
+  Every quantity was exactly `laborers x 2`, and `timber` stayed 0 in all three.
+- **The harvest recorded nothing.** The world went from 9 facts to 11 across the whole session: one
+  founding fact for Testburg and one `PersonDied` for person 35. The day boundary added **zero**.
+- **Save, restart, reload, no replay.** After `save-all flush` and a clean stop, the restart logged no
+  upgrade and read back `food: 2`, `16`, `10` for settlements 1, 2 and 3 — and the clock resumed
+  mid-day 23, so the world had not been charged a second harvest for the day it restarted in. The
+  next harvest is the next one, not a repeat of the last.
+
+The temporary world copy and the `server.properties` backup were both removed afterwards.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -1069,6 +1116,12 @@ Worth keeping, because each one argues for a layer that looks like overhead unti
    asserting it was asserting something impossible. The check was removed rather than documented as
    defence in depth, and the rule was kept where a duplicate *can* exist: the decoder, which reads a
    list. Writing a test for a guard is how you find out whether it is load-bearing.
+4. **A second quadratic, found by writing the production pass honestly, by the measurement layer.** The
+   obvious way to count a settlement's laborers is `workersOfKind`, which scans every person — so
+   asking every settlement is one full population scan per settlement. The harness timed the walk that
+   replaces it (19.5 ms for a million people) alongside the one that does not, and the difference is
+   the argument for the bucketing. Neither index nor query was added, because a once-a-day walk of
+   nineteen milliseconds is not a bottleneck worth a data structure.
 
 The shared lesson: a green test run is evidence about a run, not about the property. When a test
 asserts something structural (an order, an invariant), it should assert it in a way that could not
@@ -1515,6 +1568,41 @@ pass; with the membership lookup it is 29.755 ms. The harness asserts what it me
 moves the whole population, that an anchor resolves for every worker, and that the batch moved
 exactly the cohort it was given.
 
+### A daily harvest: two quadratics, and the batch that removed one
+
+Measured 2026-09-26 with the committed `MeasureFoodProductionCostTest` (run with `--info`), at
+1,000, 10,000 and 100,000 settlements of ten people each — ten thousand to a million people, every
+third a laborer. Records are restored rather than created through the API.
+
+| Settlements | people | derive labor | derive + formula | batched pass | naive pass | speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 10,000 | 793.5 us | 851.8 us | 4.290 ms | 76.982 ms | 18x |
+| 10,000 | 100,000 | 1.695 ms | 1.989 ms | 13.346 ms | 6.4 s | 476x |
+| 100,000 | 1,000,000 | 19.545 ms | 21.180 ms | 307.305 ms | not measured | n/a |
+
+The naive column is the pass as it would have been written without the batch commit: one
+`creditResource` per settlement. It allocates 113 MiB at 1,000 settlements and **10.6 GiB** at 10,000,
+and at 100,000 it did not finish inside a ten-minute budget — which is a finding, not a measurement,
+so it is reported as not measured the same way the work routine harness reports its per-person path
+at the same size.
+
+The batched column is what the subsystem does, and its 307 ms at 100,000 settlements is the reason
+`Settlements.creditResources` exists. The harness asserts both implementations produced the same
+total, so the comparison is like-for-like and the speedup is a real one rather than a difference in
+what was computed.
+
+**What the second quadratic would have been.** `Persons.workersOfKind` scans every person per call, so
+the obvious way to count labor is one full population scan per settlement. The `derive labor` column is
+the alternative: one walk of the people, bucketing living laborers by settlement, 19.5 ms for a million
+people. No per-settlement index was added, because a walk that costs tens of milliseconds once a day
+is not a measured bottleneck and an index would be generalized infrastructure for it.
+
+**This is a different shape from Task 22's measurement, and the difference is the argument for
+batching.** The 34-second 10k accounting sweep there was a rare sweep through the single-operation
+path — the shape a world-sweeping *command* would take, and it stands as historical evidence. A
+harvest runs **every simulated day**, so the same quadratic is a permanent tax rather than a rare
+cost. A 6.4-second pass at 10,000 settlements would be paid 10,000 times per simulated day.
+
 ### A resource ledger: a field read, and a mutation that copies the world
 
 Measured 2026-09-26 with the committed `MeasureResourceLedgerCostTest` (run with `--info`), at
@@ -1583,11 +1671,11 @@ tested" from "not testable yet"; this section is the former.
   the slice deliberately does not decide what happens to a household, its other members or its home
   when someone leaves. When something needs that transition, it needs the decision first and the test
   second, and the note is here so it is not discovered as an omission;
-- no test for a whole-world resource accounting pass, because the model has no operation that sweeps
-  settlements for resources. The per-record path is quadratic and that is measured and recorded
-  ([PERFORMANCE.md](PERFORMANCE.md)); the batched commit it would need will be written by whoever
-  first writes a production or consumption system, against that measurement rather than in advance of
-  it;
+- no test for a whole-world resource sweep through the **single-operation** path, because the only
+  world-wide resource pass the model has is the daily harvest and it uses the batched commit. The
+  per-record path is quadratic and that is measured and recorded ([PERFORMANCE.md](PERFORMANCE.md)); a
+  future world-sweeping command would inherit the same shape, which is why the measurement is kept
+  rather than deleted;
 - no test for *removing or replacing* a kinship relation, because there is no such operation either:
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred

@@ -24,6 +24,7 @@ import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem.Phase;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
+import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -1203,14 +1204,46 @@ public final class SimulationCommands {
                         + settlement.resources().quantity(kind));
             }
             lines.add("  " + describeResources(settlement.resources()));
-            lines.add("  These are logical units counted by the model. There is no item, chest or"
+            // The four numbers an operator needs to predict the next harvest: what is stored, what
+            // could grow it, what could work at it, and what the two bounds currently allow. The
+            // production figure is the model's own formula, not a repeat of it, so an operator can
+            // check it against what the next day boundary actually does.
+            long laborers = simulation.workersOfKind(id, OccupationKind.LABORER).size();
+            lines.add("Food production (once per in-game day, next at tick "
+                    + (simulation.tickCount() / SimulationTime.TICKS_PER_DAY + 1L)
+                    + "): " + productionLines(settlement, laborers));
+            lines.add("  living laborers: " + laborers
+                    + " (only the productive occupation counts; craftsmen and the dead do not)");
+            lines.add("  subsistence capacity: " + settlement.subsistenceCapacity()
+                    + ", which bounds the harvest at "
+                    + settlement.subsistenceCapacity() * FoodProductionSubsystem.FOOD_UNITS_PER_CAPACITY
+                    + " unit(s) per pass however many workers there are");
+            lines.add("  these are logical units counted by the model. There is no item, chest or"
                     + " container behind them, and no chunk needs to be loaded to read or change"
-                    + " them.");
-            lines.add("  Subsistence capacity is a different number: it is how many people the"
-                    + " settlement's conditions sustain, not how much it holds, and the two are not"
-                    + " reconciled yet.");
+                    + " them, or to grow them.");
+            lines.add("  Nobody consumes food yet: production is the only thing that moves food, so"
+                    + " a settlement fills its store and a full store changes nothing about its"
+                    + " population. Subsistence capacity bounds what can be grown and still has"
+                    + " nothing to do with eating.");
             return List.copyOf(lines);
         }).orElse(null);
+    }
+
+    /**
+     * The production line's own arithmetic, taken from the subsystem rather than repeated here.
+     *
+     * <p>The same call the daily pass makes, so the number an operator reads is the number the model
+     * will use. A second copy of the formula in the glue is exactly the kind of thing that drifts out
+     * of step with the core and is then believed.
+     */
+    private static String productionLines(Settlement settlement, long livingLaborers) {
+        long laborTerm = livingLaborers * FoodProductionSubsystem.LABORERS_PER_FOOD_UNIT;
+        long capacityTerm = settlement.subsistenceCapacity() * FoodProductionSubsystem.FOOD_UNITS_PER_CAPACITY;
+        String binding = laborTerm <= capacityTerm
+                ? "labor is the limit (" + laborTerm + " unit(s) of labor)"
+                : "capacity is the limit (" + capacityTerm + " unit(s) of capacity)";
+        return FoodProductionSubsystem.producedPerDay(settlement, livingLaborers)
+                + " unit(s) per pass - " + binding;
     }
 
     /** The lines a successful credit or debit prints. */

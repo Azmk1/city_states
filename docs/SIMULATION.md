@@ -51,7 +51,7 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Three exist. Each is a deterministic function of state, seed and tick, and each declares its own
+Five exist. Each is a deterministic function of state, seed and tick, and each declares its own
 cadence.
 
 ### `population` — every in-game day
@@ -91,6 +91,37 @@ structure to be worth having, exactly like the capacity drift above. It records 
 — a building finishing is state, not an event worth remembering — and it moves **no projection
 state**: the model may be finished long before any block is placed. [Construction](#construction)
 below and [ADR-0012](adr/0012-logical-construction.md).
+
+### `food-production` — every in-game day
+
+Once per logical day, every settlement harvests a quantity of food and credits it to its own resource
+ledger. This is the only system in the model that creates anything.
+
+```
+laborTerm    = 2 * livingLaborers          // LABORERS_PER_FOOD_UNIT
+capacityTerm = 1 * subsistenceCapacity     // FOOD_UNITS_PER_CAPACITY
+produced     = min(laborTerm, capacityTerm)
+```
+
+- **Both bounds bind.** Few workers means the settlement is labor-limited; abundant workers means its
+  conditions limit it, so hiring past that point changes nothing. Both multipliers are named
+  constants, whole numbers, and placeholders in the same family as `MAX_CAPACITY` — not a claim
+  about agriculture.
+- **Population is not an input.** The term is counted from persistent people holding the `laborer`
+  occupation. A craftsman contributes zero, deliberately: the model has one productive role and no
+  rule for what a craft produces.
+- **A worker counts wherever they are.** `AT_WORK` is not required, nor is materialization, nor a
+  loaded chunk. The daily routine is a location system, and the harvest must not depend on which
+  subsystem ran first at a shared day boundary.
+- **No randomness and no state.** No draw, no per-worker accumulator, no persisted timer. The pass is
+  a function of the records and the tick, so two equal worlds stay equal and a restart neither
+  replays nor skips a harvest. It records **no history fact**.
+- **The pass is linear.** One walk of the people bucketing laborers by settlement, then one rebuild of
+  the settlement collection for the whole day — 307 ms at 100,000 settlements. The obvious
+  per-settlement loop was measured at 6.4 s and 10.6 GiB at 10,000, which is what earned the batch.
+- **Nothing is consumed.** Food accumulates without limit and population does not depend on it yet.
+  See [Food / Subsistence V1](#food-production-every-in-game-day) and
+  [ADR-0023](adr/0023-food-production.md).
 
 ## Settlement
 
@@ -163,22 +194,24 @@ is reachable only as the sum of movements somebody asked for, and a movement rec
 
 #### Capacity and food are two different numbers
 
-They look related and are not, and the distinction is load-bearing:
+They are related now — capacity bounds the harvest — and they are still not the same number. The
+distinction is load-bearing:
 
 | | Subsistence capacity | Resource ledger |
 | --- | --- | --- |
 | Question | How many people can these conditions sustain? | How much of each kind is held? |
 | Shape | One `long` per settlement, bounded 0..500 | A set of quantities |
-| Who writes it | `subsistence-drift`, clamped to bounds | An operator or a later resource system, by exact amounts |
-| What it affects | Population moves one person per day towards it | **Nothing yet** |
+| Who writes it | `subsistence-drift`, clamped to bounds | The `food-production` pass, or an operator, by exact amounts |
+| What it affects | Population moves one person per day towards it; **and** it bounds the daily harvest | **Nothing consumes it** |
 | Unit | People | Whole logical units of an unnamed commodity |
 
 **Population does not depend on `FOOD`.** A settlement holding a million food and one holding none
 grow at exactly the same rate, and nothing spends food. Capacity is an abstract limit on a rate of
-support, a placeholder for climate, terrain and agriculture; a ledger is an account of stock. They
-will meet, and the reconciliation is Food / Subsistence V1 — a separate decision with a separate
-argument, to be made by whoever has a production system in hand
-([ADR-0009](adr/0009-subsistence-capacity.md)).
+support, a placeholder for climate, terrain and agriculture; a ledger is an account of stock. The
+one link between them today is that capacity caps production, which is a *productive* input and not a
+statement that anybody is fed. Reconciling them — who eats, how much, and what happens when a store
+empties — is Food / Subsistence V1
+([ADR-0009](adr/0009-subsistence-capacity.md), [ADR-0023](adr/0023-food-production.md)).
 
 ## Person
 
@@ -611,7 +644,8 @@ Absent, with the reasoning recorded rather than forgotten:
 | Absent | Why |
 | --- | --- |
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger is the one part of an economy that *is* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, and no production, consumption, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind it. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md)). |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger and its one producer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, and a daily harvest that is `min(labor, capacity)` and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind it, no worker productivity rate, and no household that owns a share of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md)). |
+| Food consumption, hunger, starvation, nutrition | Production exists and nothing eats. A settlement's store grows without limit, food is not spent by anything, and population does not yet depend on it in either direction. Household consumption is Food / Subsistence V1, and it has to arrive before starvation can be anything but an unmodelled consequence of a store running out ([ADR-0023](adr/0023-food-production.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
@@ -641,12 +675,13 @@ Recorded so they stay decisions:
   and need one explicitly.
 - **What eventually moves a capacity for a real reason?** Terrain, soil, a build, a disaster. The
   first such system gets a narrow domain operation.
-- **How do resources and subsistence capacity become one system?** A ledger exists and is trusted;
-  capacity exists and moves population. Nothing connects them, and the gap is named rather than
-  papered over: growth does not consume food, a harvest does not yet exist, and capacity is not a
-  function of stock. Food / Subsistence V1 has to decide what a harvest is, who produces it, what
-  happens when a settlement runs out, and whether capacity survives as a separate concept at all
-  ([ADR-0022](adr/0022-resource-ledger.md)).
+- **How do resources and subsistence capacity become one system?** A harvest exists and is trusted;
+  capacity exists, moves population and bounds the harvest. What is missing is the other half:
+  nothing consumes food, so a store grows forever and a settlement with a million units is not
+  better off than one with none. Food / Subsistence V1 has to decide who eats, how much, what
+  happens when a store empties, whether hunger kills or merely slows growth, and whether capacity
+  survives as a separate concept at all ([ADR-0022](adr/0022-resource-ledger.md),
+  [ADR-0023](adr/0023-food-production.md)).
 - **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
   consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
 - **What grows a population, and by what rules?** A birth is one deliberate transaction and nothing

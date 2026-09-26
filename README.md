@@ -43,10 +43,16 @@ whole-number quantities, credited and debited through domain operations that ref
 an overflow or a non-positive amount and leave the world untouched when they do. It is a count of
 things a settlement holds, held on the logical settlement record — no chest, no item stack, no
 container, no coordinate, no chunk and no entity anywhere in it — and it survives save, reload and a
-world in which nothing has ever been loaded. Subsistence capacity still governs population and is
-**not** reconciled with food yet: a settlement with a million food and one with none grow alike.
+world in which nothing has ever been loaded. Food can now also be **produced on its own**: once per
+logical day every settlement harvests `min(2 × living laborers, 1 × subsistence capacity)` units
+and credits them to its own ledger, from persistent people who hold the productive occupation and
+from nothing else. It is a count of abstract logical units, not kilograms or meals; no RNG, no
+per-worker timer, no chunk, no entity, and a worker counts whether or not they are at work.
+Subsistence capacity is now a *productive* input as well as a demographic one — it bounds the harvest
+— but **FOOD can now be produced and stored, and nobody consumes it yet**: population growth still
+does not depend on it, and a settlement with a million food and one with none still grow alike.
 There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
-hiring, wage or economy simulation, no production, consumption, starvation, spoilage, market,
+hiring, wage or economy simulation, no consumption, starvation, spoilage, market,
 trade or transport, no population growth that runs by itself, no lifespan,
 mortality cadence or cause of death, and no calendar, era or age category.
 
@@ -67,7 +73,8 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 ```
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
-                    SubsistenceDriftSubsystem, WorldPosition, WorldDimension
+                    SubsistenceDriftSubsystem, FoodProductionSubsystem,
+                    WorldPosition, WorldDimension
   .../person/       Person, PersonId, PersonLocation, Occupation, OccupationKind, Persons,
                     RoutineMove, WorkRoutineSubsystem; projection lifecycle, semantic location,
                     occupation, the daily work routine, kinship, birth time, death
@@ -87,7 +94,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0012 logical construction, 0013 batched projection apply,
               0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
               0018 logical death, 0019 semantic person location, 0020 occupation,
-              0021 work routine, 0022 resource ledger)
+              0021 work routine, 0022 resource ledger, 0023 food production)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -234,6 +241,18 @@ expensive to retrofit later.
     equal. Subsistence capacity still governs population and is deliberately **not** reconciled with
     food: a settlement with a million food grows exactly as fast as one with none. See
     [docs/adr/0022-resource-ledger.md](docs/adr/0022-resource-ledger.md).
+21. **A settlement harvests food autonomously, from its conditions and its living labor.** Once per
+    logical day it produces `min(2 × living laborers, 1 × subsistence capacity)` units and credits
+    them to its own ledger — the first system in the model that creates anything. Both bounds are
+    real, so a settlement short of workers is labor-limited and one with plenty is limited by its
+    conditions. **Population is not an input**: the term is counted from persistent people holding
+    the `laborer` occupation, and a craftsman is deliberately not a producer. A worker counts whether
+    or not they are at work, are materialized, or have a chunk loaded, because the daily routine is a
+    location system and the ledger must not depend on its phase ordering. No RNG, no per-worker
+    accumulator, no persisted timer, and a reload mid-day changes nothing. The pass is linear — one
+    walk of the people, one rebuild of the settlement collection — which a measurement earned: the
+    obvious per-settlement loop costs 6.4 s and 10.6 GiB at 10,000 settlements. See
+    [docs/adr/0023-food-production.md](docs/adr/0023-food-production.md).
 
 ## Build, test, run
 
@@ -284,6 +303,8 @@ level. Not gameplay, and deliberately not a framework.
 /citystates resource info <settlement-id>       every resource kind and the quantity held
 /citystates resource credit <settlement-id> <kind> <amount>
 /citystates resource debit <settlement-id> <kind> <amount>
+# `resource info` also reports living laborers, subsistence capacity and the
+# next harvest, with whichever of the two bounds is currently binding.
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a

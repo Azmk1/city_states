@@ -228,6 +228,15 @@ and the tick loop does no I/O, and the game decides when it is worth touching th
 full world save every minute would be exactly the cost this project is designed to avoid, and the
 most a hard crash can lose is a few minutes of simulation.
 
+**The autonomous subsystems add no persisted state of their own.** Every one of them is a function of
+what is already on disk plus the tick: population and subsistence capacity are settlement fields, the
+work routine's phase is derived from `tick % TICKS_PER_DAY`, construction is per-building counters,
+and food production derives its labor from the people already stored and writes only the `resources`
+list that schema 18 added. None keeps a timer, a last-run tick or a per-worker accumulator, which is
+why a restart at any point produces exactly the same future behaviour as a world that was never
+restarted — see [ADR-0023](adr/0023-food-production.md). Adding any of those would be a schema
+change, and each one would need the version bump, a migration and tests this runbook describes.
+
 ## What happens on load
 
 1. The server reads `simulation.dat` (creating a fresh state if the world is new).

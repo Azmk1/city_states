@@ -1138,9 +1138,67 @@ class SimulationCommandsTest {
         assertTrue(summary.contains("timber: 5"), summary);
         assertTrue(summary.contains("900 food, 5 timber (recorded)"), summary);
         assertTrue(summary.contains("no chunk needs to be loaded"), summary);
-        assertTrue(summary.contains("Subsistence capacity is a different number"),
-                "the two unreconciled numbers must not be readable as one:\n" + summary);
+        assertTrue(summary.contains("Nobody consumes food yet"),
+                "the summary must not let an operator read a full store as a fed population:\n"
+                        + summary);
         assertNull(SimulationCommands.resourceLines(simulation, SettlementId.of(404L)));
+    }
+
+    /**
+     * The production half of the resource view: labor, capacity, what is stored, and what the next
+     * pass will add.
+     *
+     * <p>The four numbers are the ones an operator needs to predict a harvest, and the expected
+     * figure comes from the subsystem's own formula rather than a second copy of it in the glue.
+     */
+    @Test
+    void theResourceSummaryExplainsTheNextHarvest() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var first = simulation.createPerson("Aulus", id);
+        var second = simulation.createPerson("Berta", id);
+        var third = simulation.createPerson("Corvus", id);
+        simulation.assignOccupation(first.id(), Occupation.laborer());
+        simulation.assignOccupation(second.id(), Occupation.laborer());
+        simulation.assignOccupation(third.id(), Occupation.craftsman());
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("once per in-game day, next at tick"), summary);
+        assertTrue(summary.contains("living laborers: 2"), summary);
+        assertTrue(summary.contains("craftsmen and the dead do not"), summary);
+        assertTrue(summary.contains("subsistence capacity: "), summary);
+        assertTrue(summary.contains("4 unit(s) per pass"), summary);
+        assertTrue(summary.contains("labor is the limit"), summary);
+
+        // And the same settlement with a starved workforce says the other thing.
+        simulation.recordLogicalDeath(first.id());
+        simulation.recordLogicalDeath(second.id());
+        String starved = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+        assertTrue(starved.contains("living laborers: 0"), starved);
+        assertTrue(starved.contains("0 unit(s) per pass"), starved);
+        assertTrue(starved.contains("labor is the limit (0 unit(s) of labor)"), starved);
+    }
+
+    /**
+     * A labor-bound settlement and a capacity-bound one name different limits, so an operator can see
+     * which of the two constraints is actually holding their settlement down.
+     */
+    @Test
+    void theResourceSummaryNamesWhicheverBoundIsBinding() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        // The grown fixture's capacity is well under a hundred; 200 laborers is far more than
+        // capacity can absorb, so the capacity term must be the one that binds.
+        for (int index = 1; index <= 200; index++) {
+            PersonId personId = simulation.createPerson("P" + index, id).id();
+            simulation.assignOccupation(personId, Occupation.laborer());
+        }
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("living laborers: 200"), summary);
+        assertTrue(summary.contains("capacity is the limit"), summary);
     }
 
     /**
@@ -1159,6 +1217,8 @@ class SimulationCommandsTest {
         assertTrue(summary.contains("food: 0"), summary);
         assertTrue(summary.contains("timber: 0"), summary);
         assertTrue(summary.contains("nothing") || summary.contains("0 food"), summary);
+        assertTrue(summary.contains("0 unit(s) per pass"),
+                "a settlement with no laborers is shown as producing nothing:\n" + summary);
     }
 
     /**

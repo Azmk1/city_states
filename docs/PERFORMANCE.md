@@ -55,7 +55,8 @@ identity, the birth transaction, the logical death, the semantic location, the o
 routine — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
 `MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
-`MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`) that
+`MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`,
+`MeasureFoodProductionCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
@@ -854,6 +855,59 @@ with no caller but a benchmark is precisely the speculative infrastructure
 [AGENTS.md](../AGENTS.md) rules out, and it is a *second* way to move resources to be maintained in
 parallel with the first — the failure mode the rule names. The measurement is what the next slice
 needs, not a mechanism this one does not.
+
+## Measured: the daily food production pass, and the batch commit it earned
+
+`MeasureFoodProductionCostTest`, run with `--info` on 2026-09-26. The fixture is 1,000, 10,000 or
+100,000 settlements, each with ten people of whom every third is a laborer — a real occupied place
+rather than a settlement with nobody in it — which is 10,000 to 1,000,000 people. Records are restored
+rather than created through the API, so the fixture is not what is being timed. The harness measures
+both implementations and asserts that they produce identical totals, so the comparison is like-for-like.
+
+| Settlements | people | derive labor | derive + formula | **batched pass** | batch allocates | **naive pass** | naive allocates | speedup |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 10,000 | 793.5 us | 851.8 us | **4.290 ms** | 6.42 MiB | **76.982 ms** | 113.13 MiB | **18x** |
+| 10,000 | 100,000 | 1.695 ms | 1.989 ms | **13.346 ms** | 62.14 MiB | **6.4 s** | 10,606.07 MiB | **476x** |
+| 100,000 | 1,000,000 | 19.545 ms | 21.180 ms | **307.305 ms** | 610.51 MiB | not measured | n/a | n/a |
+
+**Two quadratics were available, and both were avoided with a measurement behind the choice.**
+
+The first was the labor lookup. `Persons.workersOfKind` scans every person for every call, so asking
+each settlement how many laborers it has is one full population scan per settlement. The pass instead
+walks the people once and buckets them, and the `derive labor` column is that walk on its own: 19.5 ms
+for a million people. The 1,000-settlement figure (793.5 us) is higher than the 10,000 one for the same
+reason the routine's 1,000-person figure is — it is the size at which JIT has not warmed, so the band
+is the result rather than the ordering. No index was added: the alternative would be a per-settlement
+labor index, which is generalized infrastructure for a query that one O(people) walk already answers
+in tens of milliseconds.
+
+The second was the apply step, and it is the one that mattered. The naive pass — one
+`creditResource` per settlement, each rebuilding both immutable snapshots — costs 77.0 ms at 1,000
+settlements and **6.4 s at 10,000**, allocating **10.6 GiB**. That is 83x for a 10x increase in
+settlements, which is what the quadratic looks like. Extrapolated to 100,000 settlements it is roughly
+**ten minutes and a terabyte per simulated day**, and the run did not complete inside a ten-minute
+budget on this machine — so the 100,000 naive figure is reported as not measured, exactly as the work
+routine harness treats the same shape at the same size. That number is the finding: not a slow path but
+an unusable one.
+
+So `Settlements.creditResources` computes every delta, validates every resulting ledger, and rebuilds
+the two snapshots **once**: **4.29 ms, 13.3 ms, 307 ms** at the three sizes, an **18x** and then a
+**476x** improvement where both were measurable. The added machinery is one record and one method. The
+single-settlement `creditResource` is untouched and still serves commands.
+
+**The batched pass is not quite linear at the largest size** — 13.3 ms to 307 ms is 23x for 10x — and
+the reason is the 610 MiB the pass allocates for a million people, which puts it against the garbage
+collector rather than into arithmetic. The arithmetic itself is the 21 ms `derive + formula` column.
+The honest summary is that the pass went from unusable to comfortably sub-second, and the next
+question is whether the labor bucketing deserves an index, which is not yet worth asking.
+
+**Task 22's ~34-second 10k accounting sweep stands as historical evidence** and is not replaced by
+these figures: that measurement was a credit and a debit against every settlement through the
+single-operation path, and it is the shape a future *command* sweeping a world would take. This
+section is the real production workload, and it needed the batch for a different reason: it runs
+**every simulated day**, so an O(n²) cost is not a rare operation but a permanent tax on the server.
+That distinction — a rare sweep versus a per-day pass — is the whole argument for earning a batch
+commit rather than living with the quadratic.
 
 ## What we know is fast, and why
 
