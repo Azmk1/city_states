@@ -2,6 +2,7 @@ package com.citystates.simulation.settlement;
 
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.resource.ResourceLedger;
 import java.util.Objects;
 
 /**
@@ -23,12 +24,21 @@ import java.util.Objects;
  * @param name display name; stripped on construction
  * @param foundedAt the simulation time the settlement came into existence
  * @param location the settlement's anchor position in the world
+ * <p>The resource ledger is the settlement's own account of what it holds. It is a different kind of
+ * statement from subsistence capacity and the two are deliberately not reconciled here: capacity is
+ * an abstract limit on how many people current conditions sustain, a number the drift subsystem
+ * moves slowly and the population step follows, while a ledger is a count of things the settlement
+ * is credited and debited, which no subsystem moves and no rule about people consults. A ledger of
+ * food is not a food supply, and food is not what capacity is made of. See
+ * {@code docs/adr/0009-subsistence-capacity.md} and {@code docs/adr/0022-resource-ledger.md}.
+ *
  * @param population current population; always non-negative
  * @param subsistenceCapacity how many people the settlement's conditions currently sustain; never negative
+ * @param resources what the settlement holds; empty for a new or legacy settlement, never null
  */
 public record Settlement(
         SettlementId id, String name, SimulationTime foundedAt, WorldPosition location, long population,
-        long subsistenceCapacity) {
+        long subsistenceCapacity, ResourceLedger resources) {
 
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
@@ -66,13 +76,28 @@ public record Settlement(
      * saved numbers are retained.
      */
     public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location) {
-        this(id, name, foundedAt, location, INITIAL_POPULATION, INITIAL_CAPACITY);
+        this(id, name, foundedAt, location, INITIAL_POPULATION, INITIAL_CAPACITY, ResourceLedger.EMPTY);
+    }
+
+    /**
+     * Compatibility constructor for a settlement that predates resource accounting.
+     *
+     * <p>That is a real shape rather than a hypothetical one: it is exactly what a schema 17
+     * settlement is, before the schema 18 migration stamps its version and leaves the ledger empty.
+     * The default is the empty ledger and nothing else, because a stockpile dug out of population,
+     * capacity, buildings or age would be a quantity nobody ever counted — see
+     * {@code docs/adr/0022-resource-ledger.md}.
+     */
+    public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
+            long population, long subsistenceCapacity) {
+        this(id, name, foundedAt, location, population, subsistenceCapacity, ResourceLedger.EMPTY);
     }
 
     public Settlement {
         Objects.requireNonNull(id, "id");
         Objects.requireNonNull(foundedAt, "foundedAt");
         Objects.requireNonNull(location, "location");
+        Objects.requireNonNull(resources, "resources");
         name = validateName(name);
         if (population < 0L) {
             throw new IllegalArgumentException("population must not be negative but was " + population);
@@ -96,7 +121,7 @@ public record Settlement(
     Settlement withPopulation(long newPopulation) {
         return newPopulation == population
                 ? this
-                : new Settlement(id, name, foundedAt, location, newPopulation, subsistenceCapacity);
+                : new Settlement(id, name, foundedAt, location, newPopulation, subsistenceCapacity, resources);
     }
 
     /**
@@ -110,7 +135,21 @@ public record Settlement(
     Settlement withSubsistenceCapacity(long newCapacity) {
         return newCapacity == subsistenceCapacity
                 ? this
-                : new Settlement(id, name, foundedAt, location, population, newCapacity);
+                : new Settlement(id, name, foundedAt, location, population, newCapacity, resources);
+    }
+
+    /**
+     * The internal immutable replacement used only by resource accounting.
+     *
+     * <p>Package-private like the two above and for the same reason: the ledger is moved only by the
+     * ledger's own operations, so there is no path — not a command, not a caller, not a future
+     * subsystem — by which a settlement ends up holding a ledger that nothing credited it. The
+     * replacement is reached through {@link Settlements#creditResource} and
+     * {@link Settlements#debitResource}, which can refuse.
+     */
+    Settlement withResourceLedger(ResourceLedger newResources) {
+        return newResources.equals(resources) ? this : new Settlement(id, name, foundedAt, location,
+                population, subsistenceCapacity, newResources);
     }
 
     /** What this settlement's conditions can sustain today. Never negative. */

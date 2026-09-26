@@ -32,7 +32,9 @@ has an argument attached.
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     ├── ConstructionSubsystem      every in-game hour
                 │     └── WorkRoutineSubsystem       twice a logical day, at the phase boundaries
-                ├── Settlements / Settlement         state, never ticked
+                ├── Settlements / Settlement         state, never ticked; population, capacity,
+                │                                     and a resource ledger of whole units
+                │     └── ResourceLedger / ResourceKind  the two things a settlement holds, counted
                 ├── Persons / Person                 state, never ticked; location, occupation,
                 │                                     kinship, optional known birth (age is derived)
                 ├── Buildings / Building             state, never ticked
@@ -336,8 +338,15 @@ Not "planned" — absent, with an argument recorded:
   any of the effects a death might eventually have ([ADR-0015](adr/0015-kinship.md),
   [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
   [ADR-0018](adr/0018-logical-death.md), [ADR-0019](adr/0019-semantic-person-location.md),
-  [ADR-0020](adr/0020-occupation.md)). No
-  resources, food, economy, trade, territory, kingdoms,
+  [ADR-0020](adr/0020-occupation.md)). A settlement's
+  **resource ledger** is the same kind of thing: an accounting store and nothing else — a closed set
+  of kinds with whole-number quantities, credited and debited by exact amounts, on the settlement
+  record and readable with every chunk unloaded. It is not an economy. Nothing produces a resource,
+  nothing consumes one, nothing grows because of one, and no chest, item stack, container,
+  coordinate or inventory is behind it or in front of it. Subsistence capacity still governs
+  population and is deliberately unreconciled with food: a settlement holding a million food grows
+  exactly as fast as one holding none ([ADR-0022](adr/0022-resource-ledger.md)). No
+  economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature

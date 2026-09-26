@@ -32,6 +32,7 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
+import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -132,7 +133,12 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("member"));
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
-        assertEquals(8, root.getChildren().size());
+        var resource = root.getChild("resource");
+        assertNotNull(resource);
+        assertNotNull(resource.getChild("info"));
+        assertNotNull(resource.getChild("credit"));
+        assertNotNull(resource.getChild("debit"));
+        assertEquals(9, root.getChildren().size());
         assertEquals(10, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
@@ -140,6 +146,8 @@ class SimulationCommandsTest {
         // And a household may be created, added to, given somewhere to live and inspected. Nothing
         // removes a member, because no operation does.
         assertEquals(4, household.getChildren().size());
+        // A ledger may be read, credited and debited, and that is all: no set, no item conversion.
+        assertEquals(3, resource.getChildren().size());
     }
 
     /**
@@ -1052,6 +1060,137 @@ class SimulationCommandsTest {
         }
         assertTrue(simulation.buildings().find(id).orElseThrow().construction().isComplete(),
                 "the building's construction did not finish within " + limit + " ticks");
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Resource accounting commands
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * The resource surface is three commands and nothing else, and there is no way to set a
+     * quantity outright.
+     *
+     * <p>Checked as a tree rather than left to inspection because a fourth subcommand appearing here
+     * is the first step towards a "give this settlement 5000 food" edit command, which is exactly
+     * the thing that would make quantities unreachable as a sum of movements.
+     */
+    @Test
+    void theResourceCommandsAreExactlyAReadAndTwoMovements() {
+        LiteralCommandNode<CommandSourceStack> root = SimulationCommands.root().build();
+        var resource = root.getChild("resource");
+        assertNotNull(resource);
+        assertNotNull(resource.getChild("info"));
+        assertNotNull(resource.getChild("credit"));
+        assertNotNull(resource.getChild("debit"));
+        assertNull(resource.getChild("set"),
+                "a settlement's quantity is reachable only as the sum of credits and debits");
+        assertNull(resource.getChild("give"), "and there is no item conversion of any kind");
+    }
+
+    /**
+     * The credit and debit lines have to parse as typed, and the suggestions have to offer the
+     * vocabulary rather than nothing.
+     *
+     * <p>Same reasoning as every other command line in this file: the interesting failure is an
+     * operator discovering the syntax is different from what the documentation says.
+     */
+    @Test
+    void theResourceCommandLinesParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates resource info 1",
+                "citystates resource credit 1 food 100",
+                "citystates resource debit 1 food 40",
+                // A negative amount is deliberately parseable, so the model refuses it with a reason
+                // about resources rather than brigadier rejecting the syntax with a generic message.
+                "citystates resource credit 1 food -5")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+
+        ParseResults<CommandSourceStack> detailed = dispatcher.parse(
+                "citystates resource credit 7 timber 12", source);
+        CommandContext<CommandSourceStack> context =
+                detailed.getContext().build("citystates resource credit");
+        assertEquals(7L, LongArgumentType.getLong(context, "settlement"));
+        assertEquals("timber", StringArgumentType.getString(context, "kind"));
+        assertEquals(12L, LongArgumentType.getLong(context, "amount"));
+    }
+
+    /**
+     * The summary lists every kind in the vocabulary, not only the ones holding something, and says
+     * plainly that none of it needs a chunk.
+     */
+    @Test
+    void theResourceSummaryShowsEveryKindAndTheChunkIndependence() {
+        WorldSimulation simulation = grownWorld();
+        simulation.creditResource(SettlementId.of(1L), ResourceKind.FOOD, 900L);
+        simulation.creditResource(SettlementId.of(1L), ResourceKind.TIMBER, 5L);
+
+        String summary = String.join("\n",
+                SimulationCommands.resourceLines(simulation, SettlementId.of(1L)));
+
+        assertTrue(summary.contains("Resources of settlement 1"), summary);
+        assertTrue(summary.contains("food: 900"), summary);
+        assertTrue(summary.contains("timber: 5"), summary);
+        assertTrue(summary.contains("900 food, 5 timber (recorded)"), summary);
+        assertTrue(summary.contains("no chunk needs to be loaded"), summary);
+        assertTrue(summary.contains("Subsistence capacity is a different number"),
+                "the two unreconciled numbers must not be readable as one:\n" + summary);
+        assertNull(SimulationCommands.resourceLines(simulation, SettlementId.of(404L)));
+    }
+
+    /**
+     * A settlement that has never been credited and one that spent everything both print zeros,
+     * because both hold nothing — and the model has nothing to tell them apart with yet.
+     */
+    @Test
+    void anEmptyAndASpentLedgerPrintTheSameZeros() {
+        WorldSimulation simulation = grownWorld();
+        simulation.creditResource(SettlementId.of(1L), ResourceKind.FOOD, 4L);
+        simulation.debitResource(SettlementId.of(1L), ResourceKind.FOOD, 4L);
+
+        String summary = String.join("\n",
+                SimulationCommands.resourceLines(simulation, SettlementId.of(1L)));
+
+        assertTrue(summary.contains("food: 0"), summary);
+        assertTrue(summary.contains("timber: 0"), summary);
+        assertTrue(summary.contains("nothing") || summary.contains("0 food"), summary);
+    }
+
+    /**
+     * A credit and a debit report the resulting quantity, so the reply is the model's own answer
+     * rather than the arithmetic repeated in the glue.
+     */
+    @Test
+    void theCreditAndDebitRepliesNameTheResultingQuantity() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        simulation.creditResource(id, ResourceKind.FOOD, 250L);
+
+        String credited = String.join("\n", SimulationCommands.resourceChangeLines(
+                simulation.creditResource(id, ResourceKind.FOOD, 10L), ResourceKind.FOOD, 10L, true));
+        assertTrue(credited.contains("Credited 10 food to settlement 1"), credited);
+        assertTrue(credited.contains("it now holds 260"), credited);
+
+        String debited = String.join("\n", SimulationCommands.resourceChangeLines(
+                simulation.debitResource(id, ResourceKind.FOOD, 60L), ResourceKind.FOOD, 60L, false));
+        assertTrue(debited.contains("Debited 60 food from settlement 1"), debited);
+        assertTrue(debited.contains("it now holds 200"), debited);
+    }
+
+    /** A settlement's own line in {@code info} carries its resources, so one command shows them. */
+    @Test
+    void theSettlementInfoLineCarriesTheResourceSummary() {
+        WorldSimulation simulation = grownWorld();
+        simulation.creditResource(SettlementId.of(1L), ResourceKind.TIMBER, 12L);
+
+        String info = String.join("\n", SimulationCommands.inspectLines(simulation, SettlementId.of(1L)));
+
+        assertTrue(info.contains("resources: 12 timber (recorded)"), info);
     }
 
     /**

@@ -43,6 +43,14 @@ Each of these has at least one test that fails if the property is broken.
 | Death freezes a work location, and a worker who loses their home is moved to the settlement rather than left at work | `WorkRoutineTest` |
 | A routine relocation ends the person's physical projection in the same commit, and no entity, chunk or game clock is consulted by any of it | `WorkRoutineTest`, `PersonLocationGameTest` |
 | A work location resolves to the workplace building's anchor, materializes there when observed, and neither an unloaded workplace nor an incomplete one force-loads a chunk or rewrite the location | `WorkRoutineTest`, `PersonLocationGameTest` |
+| A resource quantity is a non-negative `long`; a credit is overflow-safe; a debit larger than what is held is refused rather than clamped; zero is valid and a movement of zero or less is refused | `ResourceLedgerTest`, `ResourceAccountingTest` |
+| A refused credit, debit, overflow or unknown settlement leaves the settlement record byte-for-byte unchanged, and the only writers are the two `Settlements` operations | `ResourceAccountingTest` |
+| Resource accounting consults no world: a `WorldView` whose every method throws still supports a full credit/debit/read cycle, and no chunk, entity or clock is reachable from it | `ResourceAccountingTest` |
+| Quantities survive save/reload exactly, `entries()` follows the vocabulary's declaration order rather than the write order, and two ledgers holding the same amounts are equal | `SimulationDataRoundTripTest`, `SimulationDataCodecTest`, `ResourceLedgerTest` |
+| A settlement that predates resource accounting migrates with an empty ledger, and no population, capacity, building, occupation, age or founding tick is used to infer a stockpile | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
+| An unknown resource name, a negative quantity and a repeated kind each make the file unreadable rather than being repaired | `SimulationDataCodecTest` |
+| Nothing but a resource operation moves a resource: births, deaths, households, occupations, placements, the work routine, population and drift leave a ledger untouched and record no history fact | `ResourceAccountingTest` |
+| Population growth does not depend on `FOOD`: a settlement holding a million and one holding none grow at the same rate, and nothing spends food | `ResourceAccountingTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
 | Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
@@ -161,6 +169,10 @@ the only layer that stays fast as the simulation grows.
 The properties currently pinned:
 
 - the clock advances exactly one tick per tick, and a restored clock neither repeats nor skips;
+- **resource accounting is honest arithmetic**: exact credit and debit, a spent-to-zero quantity is
+  legal and readable, an overdraft and an overflow and a non-positive amount are all refused, and
+  every refusal leaves the settlement record unchanged because the ledger is finished before the
+  record is replaced;
 - people receive deterministic ids, survive persistence with their settlement association, continue existing
   while abstract, and keep the same id through dematerialize/rematerialize;
 - only the latest active projection epoch can report death; stale, inactive and duplicate reports are
@@ -400,8 +412,15 @@ real migration chain.
 
 What it pins:
 
-- settlement state, population, subsistence capacity, and founding history survive an NBT round
-  trip unchanged;
+- settlement state, population, subsistence capacity, resource quantities, and founding history
+  survive an NBT round trip unchanged;
+- resource quantities reach the bytes as a list of `{kind, quantity}`, a zero is written as a row
+  rather than dropped, an empty ledger is written as an empty list rather than omitted, and
+  `entries()` reads back in the vocabulary's declaration order even when the file listed them in the
+  reverse;
+- an unknown resource `kind`, a negative `quantity` and a repeated `kind` each make the document
+  undecodable, and a schema 17 document with the `resources` field removed decodes with every
+  settlement holding nothing;
 - the encoded document uses the field names the core declares in `PersistedFields`, and always
   contains `settlements` and `history` **even when they are empty** — a regression test for a defect
   that silently emptied the history field of every file this build wrote (see below);
@@ -996,6 +1015,42 @@ births the eighth pass had recorded already on file:
   projection entity anywhere. The forceload entry used for the materialized check was removed
   afterwards. All three sessions ended with zero error, exception or severe lines.
 
+### Resource accounting, on a real server (2026-09-26)
+
+The dev world was copied aside and pointed at, so the real world was never at risk. A headless
+dedicated server loads **no chunks at all**, which is exactly what this slice needed: every quantity
+below was credited, debited, saved and reloaded in a world where nothing was resident and no entity
+existed.
+
+- **The whole chain, on a real v14 file.** The development world was at schema v14; the server logged
+  `Upgraded simulation data from schema v14 to v18` in one load and came up with
+  `data schema v18, 2 settlement(s), 34 person(s), 1 household(s), 9 historical fact(s)`. The v14→v15
+  →v16→v17→v18 chain ran without a step being skipped or a fact invented.
+- **A migrated settlement holds nothing.** `citystates resource info 1` printed `food: 0`,
+  `timber: 0`, `nothing` — for a settlement with 100+ people, a subsistence capacity, a household and
+  a full history behind it. Nothing was inferred from any of it.
+- **Exact movements.** Credit 900 food → 900. Credit 5 timber → `900 food, 5 timber`. Debit 400 food
+  → 500. The reported "it now holds" figure is the model's answer, not arithmetic repeated in the
+  glue.
+- **Six refusals, each with the model's own reason, and the state unchanged afterwards.** Debit 501
+  from 500 → `cannot take 501 food from a settlement holding 500`; credit 0 → `a resource amount
+  must be positive to be credited but was 0`; credit −5 → the same with −5; credit to settlement 99 →
+  `no settlement with id 99`; credit kind `grain` → `unknown resource kind: grain`; debit 6 timber
+  from 5 → `cannot take 6 timber from a settlement holding 5`. A following `resource info 1` read
+  `food: 500, timber: 5` — every refusal was a no-op.
+- **Spending to exactly zero is legal and readable.** Settlement 2 was credited 7 food and debited 7,
+  reaching `food: 0` with a recorded zero rather than an empty ledger.
+- **Save, restart, reload.** After `save-all flush` and a clean stop, the restart logged **no**
+  upgrade and read back `food: 500, timber: 5` for settlement 1 and `food: 0` for settlement 2. A
+  further credit of 3 read 503, and a 501 debit was refused against 500 across the reload — so
+  refusal atomicity survives a restart, not just a process.
+- **The bytes, read directly.** `gzip -dc simulation.dat` showed settlement 1's `resources` list as
+  `food` then `timber` — the vocabulary's declaration order, even though timber was credited second —
+  settlement 2's as a single `food` row holding zero, and the never-credited settlement's as an
+  explicitly empty `resources` list rather than an absent field.
+
+The temporary world copy and the `server.properties` backup were both removed afterwards.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -1009,6 +1064,11 @@ Worth keeping, because each one argues for a layer that looks like overhead unti
    order per JVM, so enumeration order varied between *runs* while every property the tests asserted
    remained true within each run. The assertion that caught it had been passing by luck for several
    runs beforehand.
+3. **A duplicate-kind guard that could never fire, by the core layer.** The ledger constructor rejected
+   a repeated kind — but a `Map` cannot hold a key twice, so the guard was unreachable and a test
+   asserting it was asserting something impossible. The check was removed rather than documented as
+   defence in depth, and the rule was kept where a duplicate *can* exist: the decoder, which reads a
+   list. Writing a test for a guard is how you find out whether it is load-bearing.
 
 The shared lesson: a green test run is evidence about a run, not about the property. When a test
 asserts something structural (an order, an invariant), it should assert it in a way that could not
@@ -1455,6 +1515,46 @@ pass; with the membership lookup it is 29.755 ms. The harness asserts what it me
 moves the whole population, that an anchor resolves for every worker, and that the batch moved
 exactly the cohort it was given.
 
+### A resource ledger: a field read, and a mutation that copies the world
+
+Measured 2026-09-26 with the committed `MeasureResourceLedgerCostTest` (run with `--info`), at
+1,000, 10,000 and 100,000 settlements, half carrying a two-kind ledger and half empty, restored with
+one bulk `Settlements.restore`. Timber is credited before food in the fixture so the file's own
+order is the reverse of the declaration order.
+
+| Settlements | one lookup | per lookup | one credit | one debit | one credit allocates |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 455.6 us | 456 ns | 608.0 us | 558.0 us | 0.92 MiB |
+| 10,000 | 687.5 us | 69 ns | 4.370 ms | 2.726 ms | 8.50 MiB |
+| 100,000 | 3.938 ms | 39 ns | 24.031 ms | 26.033 ms | 86.16 MiB |
+
+The 86.16 MiB is the finding: one credit at 100,000 settlements allocates about 860 bytes per
+settlement, which is the settlement record plus its index entry plus the new list. That is
+`Settlements.commit` rebuilding both immutable snapshots, the copy-on-write shape every
+single-record change in this model already has — `Persons` pays it for every placement and every
+death — so the ledger inherited a cost rather than adding one. The ledger's own arithmetic is a
+`Math.addExact` and a two-entry map.
+
+**Persistence is free, and that is worth measuring.** The delta between restoring settlements with an
+empty ledger and settlements with a two-kind ledger is 0 B, −199 B and +85 B per settlement at the
+three sizes. The negative figure is the measurement's own noise, not a saving; the honest reading is
+that a two-long map on a record that already exists does not register next to a bulk copy of 100,000
+records.
+
+**The shape is reported, not fixed.** A whole-world accounting pass — credit and debit every
+settlement, the plausible many-settlement pass for a slice with no production — costs 355.9 ms at
+1,000 settlements and 34,046.6 ms at 10,000. Per-settlement cost grows tenfold between those, which
+is O(n²), and the extrapolated 100,000-settlement pass is about 35 minutes (labelled as an
+extrapolation in the harness, because measuring it would be a 35-minute test).
+
+It is not fixed because nothing in this slice sweeps settlements: a credit is one request against one
+place, and 24 ms for a single one at 100,000 settlements is a command an operator waits for. The fix
+for a sweep is the pattern `applyDailyPopulationStep` and `applySubsistenceDrift` already use — rebuild
+the snapshots once for the whole pass — and it will be written when a workload needs it. The harness
+asserts what it measures: that a lookup is a read, that a credit applies exactly once, that a debit
+removes exactly the amount asked, and that a credit/debit pass leaves every settlement holding what it
+held.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1483,6 +1583,11 @@ tested" from "not testable yet"; this section is the former.
   the slice deliberately does not decide what happens to a household, its other members or its home
   when someone leaves. When something needs that transition, it needs the decision first and the test
   second, and the note is here so it is not discovered as an omission;
+- no test for a whole-world resource accounting pass, because the model has no operation that sweeps
+  settlements for resources. The per-record path is quadratic and that is measured and recorded
+  ([PERFORMANCE.md](PERFORMANCE.md)); the batched commit it would need will be written by whoever
+  first writes a production or consumption system, against that measurement rather than in advance of
+  it;
 - no test for *removing or replacing* a kinship relation, because there is no such operation either:
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred

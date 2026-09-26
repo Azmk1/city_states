@@ -96,9 +96,14 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       names a workplace. Legacy people keep the location they had; none is put at work,
      *       because employment plus a home is not evidence that anybody was at work when the file
      *       was written.
+     *   <li><b>18</b> — adds each settlement's resource ledger. A legacy settlement holds nothing,
+     *       and nothing is inferred for it: not from its population, its subsistence capacity, its
+     *       buildings, its people's occupations or its age. A stockpile is something that was
+     *       counted, and a count nobody took cannot be reconstructed after the fact — see
+     *       {@code docs/adr/0022-resource-ledger.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 17;
+    public static final int CURRENT_VERSION = 18;
 
     public SimulationData {
         if (tick < 0L) {

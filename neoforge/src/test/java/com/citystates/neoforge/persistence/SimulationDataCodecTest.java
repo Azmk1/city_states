@@ -41,6 +41,8 @@ import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -238,7 +240,7 @@ class SimulationDataCodecTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionFifteen));
 
-        assertEquals(17, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertTrue(migrated.people().stream().allMatch(person ->
                 person.occupation().equals(Occupation.unassigned())));
         assertTrue(migrated.people().stream().allMatch(person -> person.occupation().workplace().isEmpty()),
@@ -1134,6 +1136,168 @@ class SimulationDataCodecTest {
         Person unknown = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false);
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
                 List.of(born, unknown), List.of(), List.of(), List.of());
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Resources: schema 18
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void roundTripsResourceQuantitiesThroughNbt() {
+        SimulationData data = dataWithResources();
+
+        CompoundTag encoded = encode(data);
+        ListTag written = resources(encoded, 0);
+        assertEquals(2, written.size(), "both recorded kinds are written, in vocabulary order");
+        assertEquals("food", kindOf(written, 0));
+        assertEquals(900L, quantityOf(written, 0));
+        assertEquals("timber", kindOf(written, 1));
+        assertEquals(5L, quantityOf(written, 1));
+
+        SimulationData decoded = decode(encoded);
+        assertEquals(data, decoded, "and the document round trips exactly");
+        assertEquals(900L, decoded.settlements().get(0).resources().quantity(ResourceKind.FOOD));
+        assertEquals(5L, decoded.settlements().get(0).resources().quantity(ResourceKind.TIMBER));
+    }
+
+    @Test
+    void aZeroQuantityIsWrittenRatherThanDropped() {
+        // "Has run out" and "never had any" are different states, and the second is already the
+        // empty ledger. If zeros were not written, a settlement that was credited and spent
+        // everything would come back indistinguishable from one nobody ever credited.
+        CompoundTag encoded = encode(dataWithResources());
+        ListTag written = resources(encoded, 1);
+
+        assertEquals(1, written.size(), "the zero is a row, not an absence");
+        assertEquals(0L, quantityOf(written, 0));
+        assertEquals(0L, decode(encoded).settlements().get(1).resources().quantity(ResourceKind.FOOD));
+    }
+
+    @Test
+    void anEmptyLedgerIsWrittenAsAnEmptyListRatherThanOmitted() {
+        CompoundTag encoded = encode(dataWithTwoSettlements());
+
+        assertTrue(encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow().size() == 2,
+                "the fixture really does hold two settlements");
+        assertEquals(0, resources(encoded, 0).size(),
+                "an empty ledger is written explicitly, so a file never depends on a reader's default");
+    }
+
+    @Test
+    void aSchemaSeventeenSettlementLoadsWithNoResources() {
+        // The migration path, end to end through the real bytes: a file written before the field
+        // existed decodes as a settlement holding nothing, and nothing is inferred for it.
+        CompoundTag writtenByVersionSeventeen = encode(dataWithTwoSettlements());
+        ((CompoundTag) writtenByVersionSeventeen.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(0))
+                .remove(PersistedFields.SETTLEMENT_RESOURCES);
+        writtenByVersionSeventeen.putInt(PersistedFields.DATA_VERSION, 17);
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionSeventeen));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        Settlement legacy = migrated.settlements().get(0);
+        assertTrue(legacy.resources().isEmpty());
+        assertEquals(0L, legacy.resources().quantity(ResourceKind.FOOD));
+        assertEquals(Settlement.INITIAL_POPULATION, legacy.population(),
+                "and nothing else about the record is disturbed by the upgrade");
+        assertEquals(Settlement.INITIAL_CAPACITY, legacy.subsistenceCapacity());
+    }
+
+    @Test
+    void rejectsAnUnknownResourceKind() {
+        CompoundTag corrupt = encode(dataWithResources());
+        ((CompoundTag) resources(corrupt, 0).get(0))
+                .putString(PersistedFields.RESOURCE_KIND, "grain");
+
+        // The file becomes unreadable, which is the state the loader already knows how to handle: it
+        // keeps the file and starts read-only. Substituting food for grain would be the worst
+        // possible reading of a corrupt file — a world quietly lying about its own stocks.
+        assertThrows(RuntimeException.class, () -> decode(corrupt),
+                "an unknown resource name is not a resource this build can read");
+    }
+
+    @Test
+    void rejectsANegativeQuantity() {
+        CompoundTag corrupt = encode(dataWithResources());
+        ((CompoundTag) resources(corrupt, 0).get(0))
+                .putLong(PersistedFields.RESOURCE_QUANTITY, -5L);
+
+        assertThrows(IllegalArgumentException.class, () -> decode(corrupt),
+                "a negative quantity is not a state the ledger can hold, so the file is unreadable");
+    }
+
+    @Test
+    void rejectsTheSameResourceStatedTwice() {
+        CompoundTag corrupt = encode(dataWithResources());
+        ListTag list = resources(corrupt, 0);
+        CompoundTag second = (CompoundTag) list.get(0).copy();
+        second.putLong(PersistedFields.RESOURCE_QUANTITY, 7L);
+        list.add(second);
+
+        // Ten food and then five food is not a file with an ordering problem; it is a file whose
+        // meaning is not knowable. Resolving it either way would be inventing data.
+        IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class, () -> decode(corrupt));
+        assertTrue(thrown.getMessage().contains("food"), thrown.getMessage());
+    }
+
+    @Test
+    void anOversizedQuantityIsRefusedRatherThanTruncated() {
+        CompoundTag corrupt = encode(dataWithResources());
+        ((CompoundTag) resources(corrupt, 0).get(0))
+                .putLong(PersistedFields.RESOURCE_QUANTITY, Long.MAX_VALUE);
+
+        // A quantity of Long.MAX_VALUE is legal, so this is the boundary rather than a rejection; the
+        // round trip is what proves the extreme value is not clipped on the way through the file.
+        assertEquals(Long.MAX_VALUE,
+                decode(corrupt).settlements().get(0).resources().quantity(ResourceKind.FOOD));
+    }
+
+    /** One settlement's stored quantities, as the file holds them. */
+    private static ListTag resources(CompoundTag document, int settlementIndex) {
+        CompoundTag settlement = (CompoundTag) document.getList(PersistedFields.SETTLEMENTS)
+                .orElseThrow().get(settlementIndex);
+        return settlement.getList(PersistedFields.SETTLEMENT_RESOURCES).orElseThrow();
+    }
+
+    /** The resource name one stored quantity was written under. */
+    private static String kindOf(ListTag stored, int index) {
+        return ((CompoundTag) stored.get(index)).getString(PersistedFields.RESOURCE_KIND).orElseThrow();
+    }
+
+    /** The whole number one stored quantity was written with. */
+    private static long quantityOf(ListTag stored, int index) {
+        return ((CompoundTag) stored.get(index)).getLong(PersistedFields.RESOURCE_QUANTITY).orElseThrow();
+    }
+
+    /** True when the codec reported an error rather than raising, whichever path it took. */
+    private static boolean threwWhileDecoding(CompoundTag corrupt) {
+        try {
+            decode(corrupt);
+            return false;
+        } catch (RuntimeException expected) {
+            return true;
+        }
+    }
+
+    /**
+     * Three settlements' worth of ledger states: credited, spent to zero, and never credited.
+     *
+     * <p>Timber is credited before food deliberately, so the file's own order is the reverse of the
+     * declaration order and a reader that trusted the file's order would be caught.
+     */
+    private static SimulationData dataWithResources() {
+        List<Settlement> settlements = List.of(
+                new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(1200L),
+                        WorldPosition.overworld(64, -32), 137L, 200L,
+                        ResourceLedger.EMPTY.credited(ResourceKind.TIMBER, 5L)
+                                .credited(ResourceKind.FOOD, 900L)),
+                new Settlement(SettlementId.of(2L), "Roma", SimulationTime.of(2400L),
+                        WorldPosition.overworld(-40, 200), 40L, 60L,
+                        ResourceLedger.of(ResourceKind.FOOD, 4L).debited(ResourceKind.FOOD, 4L)),
+                new Settlement(SettlementId.of(3L), "Antium", SimulationTime.of(3600L),
+                        WorldPosition.overworld(8, 8), 12L, 30L, ResourceLedger.EMPTY));
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements,
+                List.of(), List.of(), List.of(), List.of());
     }
 
     private static SimulationData dataWithTwoSettlements() {

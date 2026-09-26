@@ -38,8 +38,16 @@ household and appends exactly one durable `PersonBorn` history fact — and a re
 nothing at all, not even consuming the identity it would have used. A person can now also die for a
 purely logical reason: the same terminal dead record and the same `PersonDied` fact an entity's
 death commits, with no entity, chunk or player involved at all, and a repeated request appends
-nothing. There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
-hiring, wage or economy simulation, no population growth that runs by itself, no lifespan,
+nothing. A settlement now owns a **resource ledger**: a closed set of kinds (`food`, `timber`) with
+whole-number quantities, credited and debited through domain operations that refuse an overdraft,
+an overflow or a non-positive amount and leave the world untouched when they do. It is a count of
+things a settlement holds, held on the logical settlement record — no chest, no item stack, no
+container, no coordinate, no chunk and no entity anywhere in it — and it survives save, reload and a
+world in which nothing has ever been loaded. Subsistence capacity still governs population and is
+**not** reconciled with food yet: a settlement with a million food and one with none grow alike.
+There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
+hiring, wage or economy simulation, no production, consumption, starvation, spoilage, market,
+trade or transport, no population growth that runs by itself, no lifespan,
 mortality cadence or cause of death, and no calendar, era or age category.
 
 ## Target platform
@@ -65,6 +73,7 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
                     occupation, the daily work routine, kinship, birth time, death
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
+  .../resource/     ResourceKind, ResourceLedger (a settlement's accounted quantities)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
@@ -78,7 +87,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0012 logical construction, 0013 batched projection apply,
               0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
               0018 logical death, 0019 semantic person location, 0020 occupation,
-              0021 work routine)
+              0021 work routine, 0022 resource ledger)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -213,6 +222,18 @@ expensive to retrofit later.
     workplace, moves no dead person, records no history fact, and ends a stale projection in the
     same commit a logical death does. See
     [docs/adr/0021-work-routine.md](docs/adr/0021-work-routine.md).
+20. **A settlement owns a ledger of integral resource quantities, and it is not a chest.** Each
+    settlement carries a closed set of kinds — `food` and `timber`, a proof rather than a taxonomy —
+    with whole-number `long` counts, written only by the ledger's own arithmetic. A credit is
+    overflow-safe, a debit larger than the quantity held is **refused rather than clamped**, a
+    movement of zero or less is refused, and every refusal leaves the world byte for byte as it was
+    because the arithmetic is finished before the record is replaced. There is no chest, item stack,
+    container, coordinate, chunk or entity anywhere in the model, and no chest, so the quantities
+    are readable and correct with every chunk unloaded. Enumeration follows the vocabulary's
+    declaration order rather than the write order, and two ledgers holding the same amounts are
+    equal. Subsistence capacity still governs population and is deliberately **not** reconciled with
+    food: a settlement with a million food grows exactly as fast as one with none. See
+    [docs/adr/0022-resource-ledger.md](docs/adr/0022-resource-ledger.md).
 
 ## Build, test, run
 
@@ -260,6 +281,9 @@ level. Not gameplay, and deliberately not a framework.
 /citystates household home assign <household-id> <building-id>
 /citystates household home clear <household-id>
 /citystates household info <id>                members in join order and the home, if any
+/citystates resource info <settlement-id>       every resource kind and the quantity held
+/citystates resource credit <settlement-id> <kind> <amount>
+/citystates resource debit <settlement-id> <kind> <amount>
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
@@ -331,12 +355,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 17` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 18` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v17, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 4 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v18, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 4 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -360,10 +384,12 @@ workplace — a household home or a finished building is not evidence that anybo
 no employment history is invented. Schema 16 worlds have no work location, so every person loads
 exactly where they were: a job and a home together are the state after a morning, not the state a
 file recorded, and the routine will put an eligible worker at work on the next boundary by itself.
-Every field is written back out on the next save:
+Schema 17 worlds have no resource ledger at all, so they load with every settlement holding
+nothing: a population, a capacity, a building or an occupation is not a count of anything anybody
+held, and no stockpile is reconstructed from one. Every field is written back out on the next save:
 
 ```
-Upgraded simulation data from schema v9 to v17
+Upgraded simulation data from schema v9 to v18
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and

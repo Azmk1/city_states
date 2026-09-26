@@ -99,7 +99,7 @@ An immutable, self-validating record:
 ```java
 record Settlement(
     SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
-    long population, long subsistenceCapacity)
+    long population, long subsistenceCapacity, ResourceLedger resources)
 ```
 
 - **Identity is a `long`**, allocated by `Settlements` as `max(existing) + 1`. No RNG, no clock, no
@@ -108,12 +108,77 @@ record Settlement(
 - **Validation is in the constructor**, so an instance that exists is valid: non-blank,
   non-overlong, control-character-free names; non-negative population; capacity in
   `[MIN_CAPACITY, MAX_CAPACITY]`.
-- **Replacement is immutable and package-private.** `withPopulation` and `withSubsistenceCapacity`
-  both return a new record, or `this` when nothing changed. A test asserts both are non-public.
+- **Replacement is immutable and package-private.** `withPopulation`, `withSubsistenceCapacity` and
+  `withResourceLedger` all return a new record, or `this` when nothing changed. A test asserts all
+  three are non-public.
 - **A settlement does not tick.** It is state, not a system. The test for that is object identity
   between boundaries, not merely an unchanged value.
 
 [ADR-0004](adr/0004-settlements.md), [ADR-0009](adr/0009-subsistence-capacity.md).
+
+### Resources
+
+A settlement also holds a **resource ledger**: a closed set of kinds with whole-number quantities.
+This is an accounting store and nothing else — the first half of what a food system would need,
+without the system.
+
+```java
+record ResourceLedger(Map<ResourceKind, Long> quantities)   // ResourceKind: FOOD, TIMBER
+```
+
+- **A quantity is a `long` of whole logical units.** Never a fraction: nothing divides a resource,
+  and a fraction would import a scale, a rounding rule and a "nearly the same amount" that nobody
+  has asked for. There is no floating-point economics here and no `0.5` food.
+- **The arithmetic refuses rather than clamps.** A credit is `Math.addExact`, so a quantity that
+  would pass `Long.MAX_VALUE` is an error rather than a wrap. A debit larger than the quantity held
+  is refused, not clamped to zero and not partially filled. A movement of zero or less is refused. A
+  negative quantity is not representable: the constructor rejects it, so no operation can produce
+  one.
+- **Every refusal changes nothing.** The new ledger is computed before the settlement record is
+  replaced, so a refused credit, overdraft, overflow or unknown settlement leaves the world exactly
+  as it was. There is no rollback because there is nothing to roll back.
+- **Absence is zero, and a spent-to-zero quantity is a recorded zero.** A settlement that has never
+  been credited holds no entries and answers zero for every kind; a kind debited to exactly zero
+  keeps its zero row, so "has run out" is a state that can be read rather than inferred.
+- **Enumeration is the vocabulary's order.** `entries()` walks `ResourceKind.values()`, so a ledger
+  credited timber-first reports food-first, and a restored ledger reports the same list as a fresh
+  one. Two ledgers holding the same amounts compare equal whatever order they were built in.
+- **Nothing in it can be materialized, loaded or unloaded.** No chest, item stack, container,
+  coordinate, chunk or entity, which is why a quantity is correct with the whole world unloaded. The
+  test for that is a `WorldView` whose every method throws.
+
+Operations, all through `WorldSimulation`:
+
+| Operation | Effect |
+| --- | --- |
+| `resourceQuantity(id, kind)` | The quantity held. Zero for a kind never credited *or* an unknown settlement — a question, not an operation. |
+| `resourcesOf(id)` | The whole ledger, in vocabulary order. Empty for an unknown settlement. |
+| `creditResource(id, kind, amount)` | Adds `amount`. Refuses a non-positive amount and an overflow. |
+| `debitResource(id, kind, amount)` | Takes `amount`. Refuses a non-positive amount and an overdraft. |
+
+`Settlements.creditResource`/`debitResource` are the only writers. There is no setter, so a quantity
+is reachable only as the sum of movements somebody asked for, and a movement records no history fact.
+
+[ADR-0022](adr/0022-resource-ledger.md).
+
+#### Capacity and food are two different numbers
+
+They look related and are not, and the distinction is load-bearing:
+
+| | Subsistence capacity | Resource ledger |
+| --- | --- | --- |
+| Question | How many people can these conditions sustain? | How much of each kind is held? |
+| Shape | One `long` per settlement, bounded 0..500 | A set of quantities |
+| Who writes it | `subsistence-drift`, clamped to bounds | An operator or a later resource system, by exact amounts |
+| What it affects | Population moves one person per day towards it | **Nothing yet** |
+| Unit | People | Whole logical units of an unnamed commodity |
+
+**Population does not depend on `FOOD`.** A settlement holding a million food and one holding none
+grow at exactly the same rate, and nothing spends food. Capacity is an abstract limit on a rate of
+support, a placeholder for climate, terrain and agriculture; a ledger is an account of stock. They
+will meet, and the reconciliation is Food / Subsistence V1 — a separate decision with a separate
+argument, to be made by whoever has a production system in hand
+([ADR-0009](adr/0009-subsistence-capacity.md)).
 
 ## Person
 
@@ -546,7 +611,7 @@ Absent, with the reasoning recorded rather than forgotten:
 | Absent | Why |
 | --- | --- |
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger is the one part of an economy that *is* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, and no production, consumption, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind it. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md)). |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route; the three semantic placements are not a travel system. A person whose location changes changes it outright, and the routine's home-to-work change is a change of state, not a journey. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
@@ -576,6 +641,12 @@ Recorded so they stay decisions:
   and need one explicitly.
 - **What eventually moves a capacity for a real reason?** Terrain, soil, a build, a disaster. The
   first such system gets a narrow domain operation.
+- **How do resources and subsistence capacity become one system?** A ledger exists and is trusted;
+  capacity exists and moves population. Nothing connects them, and the gap is named rather than
+  papered over: growth does not consume food, a harvest does not yet exist, and capacity is not a
+  function of stock. Food / Subsistence V1 has to decide what a harvest is, who produces it, what
+  happens when a settlement runs out, and whether capacity survives as a separate concept at all
+  ([ADR-0022](adr/0022-resource-ledger.md)).
 - **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
   consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
 - **What grows a population, and by what rules?** A birth is one deliberate transaction and nothing

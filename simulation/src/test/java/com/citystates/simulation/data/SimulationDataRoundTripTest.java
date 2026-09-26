@@ -24,6 +24,8 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
@@ -36,6 +38,7 @@ import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -529,6 +532,60 @@ class SimulationDataRoundTripTest {
         assertEquals(1, data.history().size());
         assertEquals(2, history.size());
         assertNotSame(live.all(), data.settlements());
+    }
+
+    /**
+     * Quantities survive an abstract save and reload exactly, and enumeration comes back in the
+     * vocabulary's order rather than the file's.
+     *
+     * <p>Both halves matter. "Exactly" is the obvious one — a ledger is the canonical statement of
+     * what a settlement owns, and a save that rounded or reordered it would be a save that quietly
+     * lied. The second half is the one that would otherwise be missed: the file is written in the
+     * order {@code entries()} reports, which is the declaration order, and the reload must not
+     * depend on that being true. A file listed timber-first has to read back reporting food first.
+     */
+    @Test
+    void quantitiesSurviveAnAbstractSaveReloadAndEnumerationStaysInVocabularyOrder() {
+        SettlementId settlementId = SettlementId.of(1L);
+        SettlementId other = SettlementId.of(2L);
+        // Timber credited first, so the write order is the reverse of the declaration order.
+        ResourceLedger creditedTimberFirst = ResourceLedger.EMPTY
+                .credited(ResourceKind.TIMBER, 5L)
+                .credited(ResourceKind.FOOD, 900L);
+        Settlement stocked = new Settlement(settlementId, "Aquileia", SimulationTime.ZERO,
+                WorldPosition.overworld(16, 16), 137L, 200L, creditedTimberFirst);
+        // A zero that was reached by spending, and a settlement that has never been credited at
+        // all: two states a report must be able to tell apart, and a save must keep apart.
+        Settlement spent = new Settlement(other, "Roma", SimulationTime.ZERO,
+                WorldPosition.overworld(-16, 32), 0L, 0L,
+                ResourceLedger.of(ResourceKind.FOOD, 4L).debited(ResourceKind.FOOD, 4L));
+        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
+                List.of(stocked, spent), List.of(), List.of(), List.of(), List.of());
+
+        SimulationData loaded = SimulationDataMigrations.migrate(saved);
+        WorldSimulation reloaded = new WorldSimulation(new SimulationContext(SimulationTime.of(loaded.tick()),
+                NO_WORLD, Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history()),
+                new SimulationRandom(loaded.seed()), Persons.empty(), Buildings.empty(), Households.empty()),
+                List.of());
+
+        assertEquals(900L, reloaded.resourceQuantity(settlementId, ResourceKind.FOOD));
+        assertEquals(5L, reloaded.resourceQuantity(settlementId, ResourceKind.TIMBER));
+        assertEquals(0L, reloaded.resourceQuantity(other, ResourceKind.FOOD));
+        assertEquals(0L, reloaded.resourceQuantity(other, ResourceKind.TIMBER));
+        assertEquals(creditedTimberFirst, reloaded.resourcesOf(settlementId).orElseThrow());
+
+        assertEquals(List.of(ResourceKind.FOOD, ResourceKind.TIMBER),
+                reloaded.resourcesOf(settlementId).orElseThrow().entries().stream()
+                        .map(Map.Entry::getKey).toList(),
+                "the order the quantities were credited in is not the order they are reported in");
+        assertEquals(List.of(ResourceKind.FOOD),
+                reloaded.resourcesOf(other).orElseThrow().entries().stream()
+                        .map(Map.Entry::getKey).toList(),
+                "a spent-to-zero settlement keeps its zero row, so 'has run out' is still readable");
+        assertTrue(reloaded.resourcesOf(other).orElseThrow().isEmpty() == false);
+
+        // The record itself round trips, not merely the numbers read back out of it.
+        assertEquals(List.of(stocked, spent), loaded.settlements());
     }
 
     @Test

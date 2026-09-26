@@ -20,6 +20,8 @@ import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -96,6 +98,87 @@ public final class WorldSimulation {
      */
     public Households households() {
         return context.households();
+    }
+
+    /**
+     * What one settlement holds of one resource.
+     *
+     * <p>A question, and an answer of zero is the point rather than a shortcut: a settlement that
+     * has never been credited, and a settlement that spent everything it had, both hold nothing, and
+     * both must read the same. An unknown settlement answers zero too, for the reason
+     * {@link Settlements#resourcesOf} gives — a report about a stale id must not crash, while every
+     * operation below refuses one.
+     *
+     * <p>Nothing here reads the world. A settlement whose every chunk is unloaded answers exactly
+     * as one whose chunks are all resident, because the ledger holds no quantity that could be read
+     * from a chest.
+     */
+    public long resourceQuantity(SettlementId settlementId, ResourceKind kind) {
+        return context.settlements().resourcesOf(Objects.requireNonNull(settlementId, "settlementId"))
+                .map(resources -> resources.quantity(Objects.requireNonNull(kind, "kind")))
+                .orElse(0L);
+    }
+
+    /**
+     * The whole ledger one settlement holds, or empty for an unknown settlement.
+     *
+     * <p>Reported in {@link ResourceKind} declaration order whatever order the quantities were
+     * credited in, so a restored settlement and a fresh one print the same list.
+     */
+    public Optional<ResourceLedger> resourcesOf(SettlementId settlementId) {
+        return context.settlements().resourcesOf(Objects.requireNonNull(settlementId, "settlementId"));
+    }
+
+    /**
+     * Adds resources to a settlement's ledger.
+     *
+     * <p>The first of the two operations that move a resource, and deliberately the whole of
+     * "a settlement has more of something": there is no production, no gathering, no yield, no
+     * labour and no item involved. A caller — an operator command today, a production system later —
+     * states an amount and the model records it. What a settlement may be credited and by whom is
+     * the question a later slice answers; this one answers only whether the arithmetic is honest.
+     *
+     * <p><b>A refused credit changes nothing.</b> The amount is required to be positive, and a
+     * credit that would carry the quantity past what a {@code long} can hold is refused rather than
+     * wrapped or saturated. Both refusals are decided by the ledger before the settlement record
+     * is replaced, so the world is left byte-for-byte as it was — see
+     * {@code docs/adr/0022-resource-ledger.md}. The two are different exception types on purpose: a
+     * non-positive amount is a bad request and an overflow is a number the model cannot represent,
+     * and a caller may reasonably treat them differently.
+     *
+     * <p>No history fact is recorded: a credit is an accounting movement, not a fact about the
+     * world, and history means "this was recorded" rather than "this happened" — see
+     * {@code docs/adr/0006-world-history.md}.
+     *
+     * @return the settlement as it now stands
+     * @throws IllegalArgumentException if the settlement is unknown or the amount is not positive
+     * @throws ArithmeticException if the result would not fit a {@code long}, which the ledger's
+     *     {@link Math#addExact} reaches
+     */
+    public Settlement creditResource(SettlementId settlementId, ResourceKind kind, long amount) {
+        return context.settlements().creditResource(Objects.requireNonNull(settlementId, "settlementId"),
+                Objects.requireNonNull(kind, "kind"), amount);
+    }
+
+    /**
+     * Takes resources from a settlement's ledger, refusing rather than clamping.
+     *
+     * <p>The same refusal rule as {@link #creditResource} for a non-positive amount, plus the one
+     * that matters most: a settlement never spends what it does not have. A debit larger than the
+     * quantity held is an error with the ledger unchanged, not a partial draw and not a silent
+     * clamp to zero, because an account that quietly goes to zero when asked for more is the one
+     * accounting bug worth designing the type against. Spending exactly what is held is legal and
+     * leaves a zero quantity, which is a state that can be read rather than inferred.
+     *
+     * <p>No history fact is recorded, for the same reason as the credit.
+     *
+     * @return the settlement as it now stands
+     * @throws IllegalArgumentException if the settlement is unknown, the amount is not positive, or
+     *     the settlement holds fewer units than are asked for
+     */
+    public Settlement debitResource(SettlementId settlementId, ResourceKind kind, long amount) {
+        return context.settlements().debitResource(Objects.requireNonNull(settlementId, "settlementId"),
+                Objects.requireNonNull(kind, "kind"), amount);
     }
 
     /** The world's history. Owned by the context; this is a convenience accessor for the glue. */

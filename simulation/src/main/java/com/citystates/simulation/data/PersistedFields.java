@@ -226,6 +226,25 @@ public final class PersistedFields {
     /** Settlement anchor Z coordinate. */
     public static final String SETTLEMENT_Z = "z";
 
+    /**
+     * What a settlement holds, as a list of quantities. Absent before schema 18, where it meant the
+     * settlement held nothing.
+     *
+     * <p>A list of entries rather than a map because the on-disk order must not be load-bearing:
+     * {@link com.citystates.simulation.resource.ResourceLedger#entries()} reports quantities in the
+     * vocabulary's declaration order whatever order the file lists them in, so a file written in any
+     * order reads back identically. It also means the encoding <i>can</i> carry a duplicate kind,
+     * which the ledger refuses rather than resolves — see
+     * {@code docs/adr/0022-resource-ledger.md}.
+     */
+    public static final String SETTLEMENT_RESOURCES = "resources";
+
+    /** The resource kind of one stored quantity. */
+    public static final String RESOURCE_KIND = "kind";
+
+    /** The stored quantity, in integral logical units. */
+    public static final String RESOURCE_QUANTITY = "quantity";
+
     /** The ordered list of historical facts. Absent before schema 3. */
     public static final String HISTORY = "history";
 

@@ -55,7 +55,10 @@ import java.util.Objects;
  * existing settlement association is enough to say {@code AT_SETTLEMENT}, but neither a household
  * home nor a physical coordinate is inferred. And schema 16 adds occupation; an older person is
  * {@code UNASSIGNED}, because neither a household home nor a finished building is evidence that
- * anybody worked anywhere, so no workplace is invented for a single person.
+ * anybody worked anywhere, so no workplace is invented for a single person. And schema 18 adds a
+ * resource ledger per settlement; an older settlement holds nothing, because a stockpile is a count
+ * somebody took, and no population, capacity, building, occupation or age is such a count — see
+ * {@code docs/adr/0022-resource-ledger.md}.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -104,7 +107,13 @@ public final class SimulationDataMigrations {
             // A schema 16 person keeps the location they had. Nothing here decides that an employed,
             // housed person was at work: the document says what they were, not when, and the routine
             // will put them at work on the next work phase boundary if they are eligible for it.
-            Map.entry(16, data -> stampAs(17, data)));
+            Map.entry(16, data -> stampAs(17, data)),
+            // A schema 17 settlement held no resources, so a schema 18 one holds none. Nothing is
+            // inferred from its population, its capacity, its buildings, its people's occupations or
+            // its age: every one of those would be inventing a count nobody took. The document
+            // decoder has already given the settlement the empty ledger, so there is nothing left
+            // for this step to do but record that the file is now written in the current schema.
+            Map.entry(17, data -> stampAs(18, data)));
 
     private SimulationDataMigrations() {
     }

@@ -55,7 +55,7 @@ identity, the birth transaction, the logical death, the semantic location, the o
 routine — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
 `MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
-`MeasureWorkRoutineCostTest`) that
+`MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
@@ -790,6 +790,70 @@ was already wrong before this feature existed, and it is a lookup rather than a 
 The 1,935 us at 100,000 people is 19 nanoseconds per worker, and the figure is *lower* than the
 10,000 one because it is the same constant work per person and the people are the same people: the
 columns are a population scan's throughput, not a per-person cost.
+
+## Measured: the resource ledger is a field read, and a single mutation copies the world
+
+`MeasureResourceLedgerCostTest`, run with `--info` on 2026-09-26. The fixture is 1,000, 10,000 or
+100,000 settlements, half of them carrying a two-kind ledger, restored with one bulk
+`Settlements.restore` (the shape a real load takes) so that the fixture's own construction is not
+what is being timed. Half the settlements carry timber-first deliberately, so the write order is the
+reverse of the declaration order and a reader that trusted the file's order would be caught.
+
+| Settlements | One lookup | Per lookup | One credit | One debit | One credit allocates |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 455.6 us | 456 ns | 608.0 us | 558.0 us | 0.92 MiB |
+| 10,000 | 687.5 us | 69 ns | 4.370 ms | 2.726 ms | 8.50 MiB |
+| 100,000 | 3.938 ms | 39 ns | 24.031 ms | 26.033 ms | 86.16 MiB |
+
+**A lookup is a hash-map read and nothing else.** `resourceQuantity` is `settlements.find(id)` and one
+`Map.getOrDefault` on an enum-keyed map. The per-lookup column is 39–69 ns for the two large sizes,
+which is the honest number; the 456 ns at 1,000 is JIT warmup inside a best-of-nine that never gets
+warm at that size. The whole column is a throughput figure rather than a per-lookup cost, so it
+*falls* as the world grows — more lookups per millisecond, not a slower lookup.
+
+**One credit and one debit copy the whole collection, and the allocation says so.** 86.16 MiB for a
+single credit at 100,000 settlements is about 860 bytes per settlement: the settlement record, its map
+entry in the index, and the new list. That is `Settlements.commit` rebuilding both immutable
+snapshots, which is the copy-on-write shape *every* single-record change in this model already has —
+`Persons` pays it for every placement, occupation and death — so this feature did not introduce a
+new cost, it inherited one. The arithmetic the ledger actually performs is a `Math.addExact` and a
+two-entry map: a rounding error in the table, not the operation.
+
+**Save and restore: the ledger is free.** A settlement record and a `{kind, quantity}` list are
+restored in the same load path, and the delta between restoring settlements with an empty ledger and
+settlements with a two-kind ledger is **0 B, −199 B and +85 B** per settlement at the three sizes. The
+middle one is negative, which is the measurement's own noise and not a saving: a two-long map on a
+record that already exists does not show up next to a bulk copy of 100,000 records. A resource ledger
+costs nothing to persist, and that is the property worth having here.
+
+**The shape, stated plainly: a whole-world accounting pass is quadratic.** Crediting and debiting
+every settlement is the plausible many-settlement accounting pass for a slice that has no production,
+and it is the operation count that makes the shape visible:
+
+| Settlements | Credit + debit each | Per settlement |
+| --- | --- | --- |
+| 1,000 | 355.9 ms | 355.9 us |
+| 10,000 | 34,046.6 ms | 3,404.7 us |
+| 100,000 | ~35 min (extrapolated from the measured single credit) | ~21 ms |
+
+Per-settlement cost grows tenfold from 1,000 to 10,000 settlements, which is what O(n²) looks like, and
+the extrapolated 100,000-settlement pass is about **35 minutes**. The extrapolation is labelled as one
+in the harness output because it is one: measuring it end to end would have been a 35-minute test.
+
+**This is reported and not fixed, and the reason is that nothing in this slice sweeps settlements.**
+A credit or a debit is one request against one place — an operator command today, a production
+system's per-settlement write later — and a single credit at 100,000 settlements is 24 ms, which is a
+command an operator waits for rather than a tick a server pays. The fix for a sweep is not new work:
+it is the pattern `applyDailyPopulationStep` and `applySubsistenceDrift` already use, rebuilding the
+two snapshots **once** for the whole pass instead of once per settlement, which is exactly what turned
+the work routine's cohort boundary from 3,040 ms into 1.9 ms. It will be written when a workload that
+needs it exists.
+
+Adding it now would have been the wrong call, and it is worth recording why. A batched credit/debit API
+with no caller but a benchmark is precisely the speculative infrastructure
+[AGENTS.md](../AGENTS.md) rules out, and it is a *second* way to move resources to be maintained in
+parallel with the first — the failure mode the rule names. The measurement is what the next slice
+needs, not a mechanism this one does not.
 
 ## What we know is fast, and why
 

@@ -3,6 +3,8 @@ package com.citystates.simulation.settlement;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -40,6 +42,12 @@ import java.util.Optional;
  *   <li><b>Capacity is replaced as immutable state too.</b> It changes only through the
  *       package-private drift operation called by {@link SubsistenceDriftSubsystem}. No public
  *       setter, and no admin command to set it: the simulation is the only writer.
+ *   <li><b>The resource ledger is replaced as immutable state, by the ledger's own arithmetic.</b>
+ *       {@link #creditResource} and {@link #debitResource} are the only paths that change it, and
+ *       they change it by producing a new {@link ResourceLedger} rather than by editing this one.
+ *       The amount, the overflow bound and the refusal to go below zero are therefore decided by
+ *       the ledger before this collection is touched at all, which is what makes a refused
+ *       operation leave the world untouched rather than nearly changed.
  *   <li><b>Server thread only.</b> Like the rest of the simulation, this is not synchronised.
  * </ul>
  *
@@ -222,6 +230,86 @@ public final class Settlements {
             this.byId = Map.copyOf(updatedById);
             this.ordered = List.copyOf(updatedInOrder);
         }
+    }
+
+    /**
+     * Credits one resource to one settlement, and returns the settlement as it now stands.
+     *
+     * <p>The new ledger is computed first and the immutable snapshots are rebuilt only once it
+     * exists, so a refused credit — a non-positive amount, or one that would not fit a {@code long} —
+     * leaves both snapshots exactly as they were. The cost is one copy-on-write rebuild of the two
+     * snapshots, O(n) in the number of settlements, which is what every other single-record change
+     * here costs; see {@code docs/PERFORMANCE.md} for the measurement and for why it was not
+     * specialised further.
+     *
+     * <p>No history fact is recorded. Crediting is an accounting movement, not a fact about the
+     * world, and a fact per credit would be a fact per operation — see
+     * {@code docs/adr/0006-world-history.md}.
+     *
+     * @throws IllegalArgumentException if no settlement has that id, or the amount is not positive
+     * @throws ArithmeticException if the result would not fit a {@code long}, which
+     *     {@link ResourceLedger#credited} reaches through {@link Math#addExact}
+     */
+    public Settlement creditResource(SettlementId id, ResourceKind kind, long amount) {
+        Settlement settlement = require(id);
+        return commit(settlement.withResourceLedger(settlement.resources().credited(kind, amount)));
+    }
+
+    /**
+     * Debits one resource from one settlement, refusing rather than clamping when it holds less than
+     * is asked for.
+     *
+     * <p>Atomic in the same sense and for the same reason as {@link #creditResource}: the arithmetic
+     * happens on the ledger before either snapshot is replaced, so an overdraft, a non-positive
+     * amount or an unknown settlement leaves the world untouched.
+     *
+     * @throws IllegalArgumentException if no settlement has that id, the amount is not positive, or
+     *     the settlement holds fewer units than are asked for. Debiting cannot overflow: a refused
+     *     amount is one the settlement does not hold, and a held quantity is a non-negative
+     *     {@code long}
+     */
+    public Settlement debitResource(SettlementId id, ResourceKind kind, long amount) {
+        Settlement settlement = require(id);
+        return commit(settlement.withResourceLedger(settlement.resources().debited(kind, amount)));
+    }
+
+    /**
+     * The ledger one settlement holds, or empty for an unknown settlement.
+     *
+     * <p>A question rather than an operation, and the reason it answers empty rather than refusing
+     * is that it exists for reporting: an operator's summary and a subsystem's scan both want to ask
+     * about every settlement including a stale id, and neither can be given a number for a
+     * settlement that is not there. Every operation that does need one refuses.
+     */
+    public Optional<ResourceLedger> resourcesOf(SettlementId id) {
+        Objects.requireNonNull(id, "id");
+        return find(id).map(Settlement::resources);
+    }
+
+    /**
+     * Replaces one settlement in both snapshots, the same copy-on-write commit every other
+     * single-record change makes.
+     *
+     * <p>Rebuilds from the existing ordered list rather than from the lookup index, for the same
+     * reason {@link #create} does: the index is a {@code Map.copyOf}, whose iteration order is
+     * randomised per JVM, and enumeration order is the order settlements are written to disk.
+     */
+    private Settlement commit(Settlement updated) {
+        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>(byId);
+        updatedById.put(updated.id(), updated);
+        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Settlement settlement : ordered) {
+            updatedInOrder.add(settlement.id().equals(updated.id()) ? updated : settlement);
+        }
+        this.byId = Map.copyOf(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        return updated;
+    }
+
+    private Settlement require(SettlementId id) {
+        Objects.requireNonNull(id, "id");
+        return find(id).orElseThrow(() ->
+                new IllegalArgumentException("no settlement with id " + id.value()));
     }
 
     /** The ids of all settlements, in creation order. Diagnostics and tests. */

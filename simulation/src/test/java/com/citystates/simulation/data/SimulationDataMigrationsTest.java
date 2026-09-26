@@ -1,6 +1,7 @@
 package com.citystates.simulation.data;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,10 +14,13 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.Arrays;
@@ -339,7 +343,7 @@ class SimulationDataMigrationsTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionFifteen);
 
-        assertEquals(17, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(Occupation.unassigned(), migrated.people().get(0).occupation());
         assertEquals(PersonLocation.atSettlement(), migrated.people().get(0).location());
         assertEquals(4800L, migrated.tick());
@@ -373,7 +377,7 @@ class SimulationDataMigrationsTest {
 
         SimulationData migrated = SimulationDataMigrations.migrate(versionSixteen);
 
-        assertEquals(17, migrated.dataVersion());
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(PersonLocation.atHome(HouseholdId.of(1L)), migrated.people().get(0).location(),
                 "a schema 16 person's location is kept, not advanced to the workplace");
         assertEquals(Occupation.laborer(BuildingId.of(1L)), migrated.people().get(0).occupation(),
@@ -381,6 +385,73 @@ class SimulationDataMigrationsTest {
         assertEquals(List.of(household), migrated.households());
         assertEquals(List.of(hall), migrated.buildings());
         assertTrue(migrated.history().isEmpty(), "migrating must not invent a commute or a shift");
+    }
+
+    @Test
+    void migratesVersionSeventeenGivingEverySettlementAnEmptyLedger() {
+        // The invariant: a settlement that predates resource accounting is given no resources, and
+        // is given them for the one reason a stockpile cannot be reconstructed — nobody counted one.
+        // Everything else the file knows about the settlement is carried forward untouched, and the
+        // full fixture below is chosen so that each tempting inference has something to infer from.
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        Person worker = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 1L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(400L)),
+                PersonLocation.atWork(), Occupation.laborer(BuildingId.of(1L)));
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L)), Optional.of(BuildingId.of(1L)));
+        Settlement thriving = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        SimulationData versionSeventeen = new SimulationData(17, 48_000L, 4242L, List.of(thriving),
+                List.of(worker), List.of(hall), List.of(household),
+                List.of(new SettlementFounded(SimulationTime.of(1200L), thriving)));
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(18, migrated.dataVersion(), "schema 18 is this one, named so the step is findable");
+        Settlement carried = migrated.settlements().get(0);
+        assertTrue(carried.resources().isEmpty(),
+                "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
+                        + " ticks of history are still not a count of anything anybody held");
+        assertEquals(137L, carried.population(), "and nothing else about the settlement is lost");
+        assertEquals(List.of(worker), migrated.people());
+        assertEquals(List.of(hall), migrated.buildings());
+        assertEquals(List.of(household), migrated.households());
+        assertEquals(1, migrated.history().size(),
+                "migrating adds no resource fact, and loses the founding fact it was given");
+    }
+
+    @Test
+    void aMigratedLedgerIsTheEmptyLedgerAndNotJustSomethingThatLooksEmpty() {
+        // An empty ledger written as no rows and an empty ledger written as a row of zeros are the
+        // same value; this pins that they are, so a later build that distinguishes them finds out
+        // here rather than in somebody's save file.
+        Settlement migrated = SimulationDataMigrations.migrate(
+                new SimulationData(17, 0L, SimulationData.DEFAULT_SEED,
+                        List.of(settlement(1L, "Aquileia", 0L)), List.of())).settlements().get(0);
+
+        assertEquals(ResourceLedger.EMPTY, migrated.resources());
+        assertSame(ResourceLedger.EMPTY, migrated.resources());
+        assertEquals(0L, migrated.resources().quantity(ResourceKind.FOOD));
+        assertEquals(0L, migrated.resources().quantity(ResourceKind.TIMBER));
+    }
+
+    @Test
+    void aLedgerSurvivesMigrationOfALaterSchema() {
+        // A step never discards a field it did not create, so a world that already has a ledger
+        // keeps every quantity it had. This is the half of the migration policy that protects a
+        // player rather than a historical file.
+        Settlement stocked = new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(0L),
+                WorldPosition.overworld(0, 0), 137L, 200L,
+                ResourceLedger.of(ResourceKind.FOOD, 900L).credited(ResourceKind.TIMBER, 5L));
+        SimulationData current = new SimulationData(SimulationData.CURRENT_VERSION, 10L, 7L,
+                List.of(stocked), List.of(), List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(current);
+
+        assertEquals(stocked.resources(), migrated.settlements().get(0).resources());
+        assertEquals(900L, migrated.settlements().get(0).resources().quantity(ResourceKind.FOOD));
     }
 
     @Test

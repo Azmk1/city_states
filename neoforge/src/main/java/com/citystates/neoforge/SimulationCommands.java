@@ -22,6 +22,8 @@ import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem.Phase;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
@@ -116,6 +118,7 @@ public final class SimulationCommands {
                 .then(personCommands())
                 .then(buildingCommands())
                 .then(householdCommands())
+                .then(resourceCommands())
                 .then(Commands.literal("found")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("x", IntegerArgumentType.integer())
@@ -267,6 +270,46 @@ public final class SimulationCommands {
             CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
         for (BuildingType type : BuildingType.values()) {
             builder.suggest(type.persistedId());
+        }
+        return builder.buildFuture();
+    }
+
+    /**
+     * Resource accounting: one read and two writes, and nothing that touches the Minecraft world.
+     *
+     * <p>Deliberately diagnostic in shape and vocabulary. There is no command to set a quantity to
+     * a chosen number — only to add or subtract an amount, so that every quantity in the world is
+     * reachable as the sum of movements rather than as an edit — and no command that converts a
+     * resource to an item, because the ledger is not a chest and an inventory may project onto it
+     * later without ever becoming its source of truth.
+     *
+     * <p>The amount is a brigadier long rather than an unsigned one, so a negative amount is
+     * <i>typed</i> and reaches the model, which refuses it with a message that says why. Silently
+     * coercing it to an absolute value would be an accounting system disagreeing with its operator.
+     */
+    private static LiteralArgumentBuilder<CommandSourceStack> resourceCommands() {
+        return Commands.literal("resource")
+                .then(Commands.literal("info")
+                        .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::inspectResources)))
+                .then(Commands.literal("credit")
+                        .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                .then(Commands.argument("kind", StringArgumentType.word())
+                                        .suggests(SimulationCommands::suggestResourceKinds)
+                                        .then(Commands.argument("amount", LongArgumentType.longArg())
+                                                .executes(SimulationCommands::creditResource)))))
+                .then(Commands.literal("debit")
+                        .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                .then(Commands.argument("kind", StringArgumentType.word())
+                                        .suggests(SimulationCommands::suggestResourceKinds)
+                                        .then(Commands.argument("amount", LongArgumentType.longArg())
+                                                .executes(SimulationCommands::debitResource)))));
+    }
+
+    private static CompletableFuture<Suggestions> suggestResourceKinds(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        for (ResourceKind kind : ResourceKind.values()) {
+            builder.suggest(kind.persistedId());
         }
         return builder.buildFuture();
     }
@@ -948,6 +991,59 @@ public final class SimulationCommands {
         return reply(source, lines);
     }
 
+    private static int inspectResources(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        SettlementId id = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        List<String> lines = resourceLines(simulation, id);
+        if (lines == null) {
+            source.sendFailure(Component.literal("No settlement with id " + id.value() + "."));
+            return 0;
+        }
+        return reply(source, lines);
+    }
+
+    private static int creditResource(CommandContext<CommandSourceStack> context) {
+        return changeResource(context, true);
+    }
+
+    private static int debitResource(CommandContext<CommandSourceStack> context) {
+        return changeResource(context, false);
+    }
+
+    /**
+     * One credit or debit, by way of {@link WorldSimulation}.
+     *
+     * <p>A refusal is reported as the model's own message, exactly as {@code found} does: the reason
+     * a ledger is not being changed comes from the ledger's rules rather than from a second copy of
+     * them here, and — because the model's arithmetic is finished before the settlement record is
+     * replaced — a refusal has provably changed nothing. There is no partial success to clean up.
+     */
+    private static int changeResource(CommandContext<CommandSourceStack> context, boolean credit) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        SettlementId id = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        String kindId = StringArgumentType.getString(context, "kind");
+        long amount = LongArgumentType.getLong(context, "amount");
+        try {
+            ResourceKind kind = ResourceKind.byPersistedId(kindId);
+            Settlement settlement = credit
+                    ? simulation.creditResource(id, kind, amount)
+                    : simulation.debitResource(id, kind, amount);
+            activeSave(source);
+            return reply(source, resourceChangeLines(settlement, kind, amount, credit));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // Formatting: pure, server-free, and the part worth testing
     // ------------------------------------------------------------------------------------------
@@ -1029,6 +1125,7 @@ public final class SimulationCommands {
                 + " (day " + settlement.foundedAt().day() + ")");
         lines.add("  population: " + settlement.population()
                 + " of " + settlement.subsistenceCapacity() + " supported");
+        lines.add("  resources: " + describeResources(settlement.resources()));
 
         List<HistoricalFact> relevant = factsAbout(simulation, settlement.id());
         lines.add("  history: " + relevant.size() + " fact(s)");
@@ -1082,6 +1179,60 @@ public final class SimulationCommands {
             }
         }
         return distinct;
+    }
+
+    /**
+     * The lines {@code /citystates resource info <settlement>} prints, or {@code null} for an
+     * unknown settlement.
+     *
+     * <p>Every kind in the vocabulary is listed, not only the ones with a quantity. A settlement that
+     * has never been credited and one that spent everything it had print identically here, and that
+     * is correct: both hold nothing, and the model has nothing to distinguish them with yet. The
+     * zero rows are what make the difference visible later, when a real system credits something.
+     *
+     * <p>The order is the vocabulary's declaration order, not the order anything was credited in, so
+     * a restored settlement and a fresh one print the same block.
+     */
+    static List<String> resourceLines(WorldSimulation simulation, SettlementId id) {
+        return simulation.settlements().find(id).map(settlement -> {
+            List<String> lines = new ArrayList<>();
+            lines.add("Resources of settlement " + settlement.id().value() + " ("
+                    + settlement.name() + ")");
+            for (ResourceKind kind : ResourceKind.values()) {
+                lines.add("  " + kind.persistedId() + ": "
+                        + settlement.resources().quantity(kind));
+            }
+            lines.add("  " + describeResources(settlement.resources()));
+            lines.add("  These are logical units counted by the model. There is no item, chest or"
+                    + " container behind them, and no chunk needs to be loaded to read or change"
+                    + " them.");
+            lines.add("  Subsistence capacity is a different number: it is how many people the"
+                    + " settlement's conditions sustain, not how much it holds, and the two are not"
+                    + " reconciled yet.");
+            return List.copyOf(lines);
+        }).orElse(null);
+    }
+
+    /** The lines a successful credit or debit prints. */
+    static List<String> resourceChangeLines(Settlement settlement, ResourceKind kind, long amount,
+            boolean credit) {
+        return List.of(
+                (credit ? "Credited " : "Debited ") + amount + " " + kind.persistedId()
+                        + (credit ? " to " : " from ") + "settlement " + settlement.id().value()
+                        + "; it now holds " + settlement.resources().quantity(kind) + ".",
+                describeResources(settlement.resources()));
+    }
+
+    /** One line naming everything a settlement holds, in the vocabulary's own order. */
+    private static String describeResources(ResourceLedger resources) {
+        if (resources.isEmpty()) {
+            return "nothing";
+        }
+        List<String> held = new ArrayList<>();
+        for (var entry : resources.entries()) {
+            held.add(entry.getValue() + " " + entry.getKey().persistedId());
+        }
+        return String.join(", ", held) + " (recorded)";
     }
 
     /** The lines {@code /citystates person info <id>} prints, or {@code null} for an unknown id. */

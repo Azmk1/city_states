@@ -61,6 +61,9 @@ payload is `SimulationData`:
 | `settlements[].subsistence_capacity` | long | How many people the settlement's conditions sustain, in `[0, 500]`. Absent before schema 5, where it means the founding baseline (200). |
 | `settlements[].dimension` | string | Namespaced dimension id, e.g. `minecraft:overworld`. Absent before schema 3, where it means the overworld. |
 | `settlements[].x`, `settlements[].z` | int | Anchor block coordinates. |
+| `settlements[].resources` | list of compound | What the settlement holds. **Always written**, including when empty. Absent before schema 18, where it means it held nothing. |
+| `settlements[].resources[].kind` | string | Closed resource vocabulary: `food` or `timber`. An unknown name is unreadable, never substituted. |
+| `settlements[].resources[].quantity` | long | Whole logical units, `>= 0`. A zero is written as a row, so "has run out" stays distinguishable from "never had any". |
 | `people` | list of compound | Every logical person, in creation order. Absent before schema 7, where it means no people existed. |
 | `people[].id` | long | Stable `PersonId`, `>= 1`; never an entity UUID. |
 | `people[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
@@ -208,6 +211,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 15 | + each person's closed semantic location (`at_settlement` or `at_home` via household id) | the semantic-person-location build |
 | 16 | + each person's occupation kind and optional workplace `BuildingId` | the occupation build |
 | 17 | + `at_work` as a third person location, with no companion reference | the work-routine build |
+| 18 | + `resources` on each settlement, as a list of `{kind, quantity}` | the resource-ledger build |
 
 ## When it is written
 
@@ -255,7 +259,11 @@ most a hard crash can lose is a few minutes of simulation.
    that is the whole 16→17 step: an occupation and a home together are the state after a morning,
    not the state a file recorded, so nobody is advanced to a workplace by a migration. A file that
    claims `at_work` for a person whose occupation names no workplace is rejected as unreadable
-   ([ADR-0021](adr/0021-work-routine.md)).
+   ([ADR-0021](adr/0021-work-routine.md)). A missing `resources` list decodes as **empty**, and that
+   is the whole 17→18 step. A settlement that predates resource accounting holds nothing, and nothing
+   is reconstructed for it: not its population, its capacity, its buildings, its people's
+   occupations, its age or its founding tick. A stockpile is a count somebody took, and knowing a
+   count was *possible* is not a count ([ADR-0022](adr/0022-resource-ledger.md)).
 
    A building with no `construction_work` is **finished constructing**, and a missing
    `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
@@ -321,6 +329,9 @@ most a hard crash can lose is a few minutes of simulation.
 | Payload fails to decode or validate (bad name, off-world coordinate, negative tick, malformed dimension id) | Same as above. |
 | A negative population | Same as above. A settlement cannot have negative people, so the file is treated as corrupt rather than clamped to a plausible number. |
 | A negative or over-large `subsistence_capacity` | Same as above. The same argument as population: a capacity the player never wrote is not a value to repair, it is a file we do not understand. The valid range is `[0, 500]`. |
+| An unknown `resources[].kind` | Same as above. The resource vocabulary is closed, and substituting one kind for another would be a world quietly lying about its own stocks. |
+| A negative `resources[].quantity` | Same as above. A quantity is not representable if it is negative, so the file is not repaired to zero. |
+| The same resource kind listed twice | Same as above. Ten food and then five food is not a file with an ordering problem; it is a file whose meaning is not knowable, and keeping either number would be inventing data. |
 | Duplicate settlement or person ids | Same as above. Two objects sharing an id would shadow each other in any index; the file is treated as corrupt rather than silently edited. |
 | A person references a missing settlement | Same as above. The association is invalid rather than repaired to an arbitrary settlement. |
 | A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
@@ -445,7 +456,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 528843 (data schema v17, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 4 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 528843 (data schema v18, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 4 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real

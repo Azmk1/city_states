@@ -22,6 +22,8 @@ import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
+import com.citystates.simulation.resource.ResourceKind;
+import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.datafixers.util.Pair;
@@ -31,7 +33,9 @@ import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -52,7 +56,8 @@ import java.util.Optional;
  *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
  *       files have no buildings, schema 9 files have no construction progress on a building, schema
  *       10 files have no households, schema 11 files have no kinship, schema 12 files have no birth
- *       time, and schema 13 files have no birth facts; all of them must still decode. The
+ *       time, schema 13 files have no birth facts, and schema 17 files have no resource ledger; all
+ *       of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
@@ -222,6 +227,14 @@ final class SimulationDataCodec {
     private static final Codec<BuildingType> BUILDING_TYPE_CODEC = namedEnum("building type",
             BuildingType::byPersistedId, BuildingType::persistedId);
 
+    /**
+     * A resource kind, by its persisted name. An unknown name is a decode failure rather than an
+     * exception, and a silent substitution would be the worst possible reading of a corrupt file:
+     * timber counted as food is a world that is quietly lying about its own stocks.
+     */
+    private static final Codec<ResourceKind> RESOURCE_KIND_CODEC =
+            namedEnum("resource kind", ResourceKind::byPersistedId, ResourceKind::persistedId);
+
     private static final Codec<BuildingProjection.Status> PROJECTION_STATUS_CODEC =
             namedEnum("building projection status",
                     BuildingProjection.Status::byPersistedId, BuildingProjection.Status::persistedId);
@@ -349,6 +362,68 @@ final class SimulationDataCodec {
                     HouseholdId.of(id), SettlementId.of(settlement),
                     members.stream().map(PersonId::of).toList(), home)));
 
+    /**
+     * One stored quantity: a kind and a whole number of logical units.
+     *
+     * <p>Deliberately a pair of flat fields rather than a map. A map in NBT would have to pick an
+     * iteration order to write, which is exactly the thing {@code ResourceLedger.entries()} refuses
+     * to depend on, and it would make a duplicate kind structurally impossible — so the encoding
+     * would never exercise the rule that a duplicate is rejected rather than resolved. As two
+     * fields a file can say the same kind twice, and the ledger refuses it.
+     */
+    private static final Codec<StoredQuantity> STORED_QUANTITY_CODEC =
+            RecordCodecBuilder.<StoredQuantity>create(instance -> instance.group(
+                            RESOURCE_KIND_CODEC.fieldOf(PersistedFields.RESOURCE_KIND)
+                                    .forGetter(StoredQuantity::kind),
+                            Codec.LONG.fieldOf(PersistedFields.RESOURCE_QUANTITY)
+                                    .forGetter(StoredQuantity::quantity))
+                    .apply(instance, StoredQuantity::new));
+
+    /**
+     * A settlement's whole resource ledger, always written and tolerated as absent.
+     *
+     * <p>Absent means the file predates resource accounting, which can only ever have meant the
+     * settlement held nothing: nothing wrote a quantity, so there is no count to recover. That is a
+     * reading with one possible meaning rather than a modelling default, in the same family as an
+     * absent people list or an absent household list — and emphatically not in the family of an
+     * absent population, which <i>is</i> a modelling default. See
+     * {@code docs/adr/0022-resource-ledger.md}.
+     *
+     * <p>A zero quantity is written rather than omitted. A settlement that was credited and then
+     * spent everything is holding a zero, and that is a state worth being able to read back; storing
+     * only what is non-zero would make "has run out" indistinguishable from "never had any".
+     *
+     * <p>Two kinds of bad entry are refused rather than absorbed. A negative quantity is rejected by
+     * the ledger's own constructor, and a kind listed twice is rejected here before it can be
+     * silently collapsed into one row — a file that says a settlement holds 10 food and then 5 food
+     * is not a file with an ordering problem, it is a file whose meaning is not knowable, and
+     * picking one of the two numbers would be inventing data. Both surface as an exception from the
+     * decoder, which is this class's stated policy for invalid values: the loader treats the file as
+     * unreadable and leaves it alone.
+     */
+    private static final MapCodec<ResourceLedger> RESOURCES_CODEC = Codec
+            .list(STORED_QUANTITY_CODEC)
+            .optionalFieldOf(PersistedFields.SETTLEMENT_RESOURCES)
+            .xmap(optional -> optional.map(quantities -> {
+                        Map<ResourceKind, Long> byKind = new EnumMap<>(ResourceKind.class);
+                        for (StoredQuantity stored : quantities) {
+                            Long previous = byKind.putIfAbsent(stored.kind(), stored.quantity());
+                            if (previous != null) {
+                                throw new IllegalArgumentException("settlement resources list "
+                                        + stored.kind().persistedId() + " twice, with quantities "
+                                        + previous + " and " + stored.quantity());
+                            }
+                        }
+                        return new ResourceLedger(byKind);
+                    }).orElse(ResourceLedger.EMPTY),
+                    ledger -> Optional.of(ledger.entries().stream()
+                            .map(entry -> new StoredQuantity(entry.getKey(), entry.getValue()))
+                            .toList()));
+
+    /** One kind/quantity pair as it sits on disk, before the ledger decides what it means. */
+    private record StoredQuantity(ResourceKind kind, long quantity) {
+    }
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
@@ -361,10 +436,11 @@ final class SimulationDataCodec {
                     Codec.INT.fieldOf(PersistedFields.SETTLEMENT_X)
                             .forGetter(settlement -> settlement.location().x()),
                     Codec.INT.fieldOf(PersistedFields.SETTLEMENT_Z)
-                            .forGetter(settlement -> settlement.location().z()))
-            .apply(instance, (id, name, foundedAt, population, capacity, dimension, x, z) -> new Settlement(
-                    SettlementId.of(id), name, SimulationTime.of(foundedAt),
-                    new WorldPosition(dimension, x, z), population, capacity)));
+                            .forGetter(settlement -> settlement.location().z()),
+                    RESOURCES_CODEC.forGetter(Settlement::resources))
+            .apply(instance, (id, name, foundedAt, population, capacity, dimension, x, z, resources)
+                    -> new Settlement(SettlementId.of(id), name, SimulationTime.of(foundedAt),
+                            new WorldPosition(dimension, x, z), population, capacity, resources)));
 
 
     /** A logical person, including only the projection generation used to fence stale entities. */
