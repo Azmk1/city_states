@@ -255,10 +255,13 @@ public final class WorldSimulation {
      * Places one person at the settlement they already belong to.
      *
      * <p>The settlement id is taken from the person rather than accepted from the caller, so the
-     * operation cannot quietly place somebody in another settlement. It is idempotent; after death
-     * the last semantic location is terminal and cannot be changed.
+     * operation cannot quietly place somebody in another settlement. It is idempotent for a living
+     * person; after death the last semantic location is terminal and cannot be changed, and that
+     * refusal does not depend on where they are — a dead person already at their settlement is
+     * refused too, rather than reported as a no-op.
      *
      * @throws IllegalArgumentException if the person does not exist
+     * @throws IllegalStateException if the person is dead
      */
     public Person placePersonAtSettlement(PersonId personId) {
         Person person = requirePerson(Objects.requireNonNull(personId, "personId"));
@@ -279,6 +282,8 @@ public final class WorldSimulation {
      *
      * @throws IllegalArgumentException if the person or household is unknown, the person is not a
      *     member, the household has no home, or the household does not match the person's settlement
+     * @throws IllegalStateException if the person is dead, or is materialized, so that a logical
+     *     location and an entity can never disagree about where the person is
      */
     public Person placePersonAtHome(PersonId personId, HouseholdId householdId) {
         Objects.requireNonNull(personId, "personId");

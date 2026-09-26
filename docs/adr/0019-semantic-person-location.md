@@ -45,6 +45,18 @@ It remains a logical reference, not a physical position.
    are irrelevant to the semantic operation. A dead person's final location is retained. Changing a
    location while a projection is active is refused until it is dematerialized.
 
+   **That retention is unconditional, and the check is ordered before idempotence.** A dead person
+   may not perform *any* placement, including one that asks for the location they already hold:
+   `placePersonAtSettlement` on a dead `AT_SETTLEMENT` person and `placePersonAtHome` on a dead
+   `AT_HOME` person are both refused. Whether a corpse's record may be rewritten must not be a
+   function of the value being written, so the liveness test runs first and the idempotent
+   no-op return is only reachable by a living person. Death itself changes nothing but liveness, so
+   the retained location is the one the person died with, and it stays that way through a save and a
+   reload. This was wrong in the first implementation — the idempotence test ran first, so a dead
+   person asking for the location they already had was answered with success — and a dev-server run
+   found it through the occupation path, which had the same defect in the same shape. Both now test
+   liveness first; the fix is a reordering, not a redesign.
+
 4. **A home in use cannot be invalidated out from under its residents.** Clearing or replacing a
    household home is refused while any member's semantic location is `AT_HOME` for that household.
    No implicit move or history fact is manufactured.

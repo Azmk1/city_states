@@ -746,6 +746,42 @@ class SimulationCommandsTest {
         assertFalse(homeReply.contains("building 1 is"), homeReply);
     }
 
+    /**
+     * The placement commands inherit the core's terminal rule instead of carrying one of their own.
+     *
+     * <p>The reply to a placement is built from whatever the core returned, so a rule the core does
+     * not enforce is a rule the command silently does not have. The liveness test in
+     * {@code Persons.locate} used to run after the idempotence one, which meant
+     * {@code person place settlement} on a dead person already at their settlement reported success.
+     * The handlers do nothing about that: they call the same operation and report the refusal.
+     */
+    @Test
+    void thePlacementCommandsRefuseADeadPersonBecauseTheCoreRefusesThem() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.addHouseholdMember(household.id(), marco.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+        simulation.placePersonAtHome(lucia.id(), household.id());
+        simulation.recordLogicalDeath(lucia.id());
+        simulation.recordLogicalDeath(marco.id());
+
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtSettlement(lucia.id()),
+                "a dead AT_HOME person cannot be placed at the settlement again");
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtHome(lucia.id(), household.id()),
+                "nor at the same home");
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtSettlement(marco.id()),
+                "and a dead AT_SETTLEMENT person is refused the identical no-op placement");
+
+        String info = String.join("\n", SimulationCommands.personInfoLines(simulation, lucia.id()));
+        assertTrue(info.contains("semantic location: at home (household 1)"), info);
+        assertTrue(info.contains("life: dead"), info);
+    }
+
     /** The occupation command lines an operator types have to parse, with and without a workplace. */
     @Test
     void theOccupationCommandsParse() {

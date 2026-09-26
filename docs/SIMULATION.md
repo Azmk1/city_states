@@ -169,6 +169,10 @@ No physical coordinates or loaded-state are part of the person.
   projection; a complete but never-projected home uses its logical anchor. The adapter resolves the
   terrain surface only from an already loaded entity-ticking chunk. A failed, obstructed or unloaded
   placement leaves semantic location alone. Materialize/dematerialize and death also retain it.
+  Death retains the last location terminally: a dead person may not be placed at all, including at
+  the location they already hold, and a living person's repeat of their current location remains the
+  no-op it always was. The liveness test is evaluated before the idempotence one, so whether a
+  corpse's record may be rewritten does not depend on the value being written.
 - A schema v14 person migrates honestly to `AT_SETTLEMENT`; an existing household or home does not
   prove historical residence. Persistence rejects dangling, non-member, homeless or cross-settlement
   `AT_HOME` references. The operator commands `person place settlement <id>` and

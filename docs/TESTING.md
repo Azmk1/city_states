@@ -36,6 +36,7 @@ Each of these has at least one test that fails if the property is broken.
 | Same starting state + same seed + same ordered operations ⇒ same canonical state | `SimulationRandomTest`, `SubsistenceDriftSubsystemTest`, `SimulationDataRoundTripTest`, `PersonLifecycleTest` |
 | Person identity survives save/reload and materialization generations without an entity UUID | `PersonLifecycleTest`, `SimulationDataCodecTest`, `PersonProjectionMetadataTest` |
 | A person's semantic location is explicit: home requires membership and a valid home chain; old saves default only to settlement; physical readiness never changes it | `SemanticLocationTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
+| Death freezes the last semantic location: a dead person may not be placed at all, including at the location they already hold, and the refusal survives a reload; a living person repeating their location is still a no-op | `SemanticLocationTest`, `SimulationCommandsTest` |
 | An at-home location resolves by identity to the home's logical anchor; unfinished, conflicted, unloaded or obstructed physical placement leaves it unchanged | `SemanticLocationTest`, `PersonInterestTest`, `PersonLocationGameTest` |
 | A person holds at most one occupation of a closed kind vocabulary, and it is stored on the person with no settlement id, no coordinate and no entity UUID | `OccupationTest`, `SimulationDataCodecTest` |
 | A workplace is a logical `BuildingId` that must exist, be workplace-capable and share the person's settlement; a home may serve as a workplace in V0, and there is no projection to contradict | `OccupationTest`, `SimulationDataCodecTest`, `SimulationCommandsTest` |
@@ -161,6 +162,9 @@ The properties currently pinned:
   member of a household with a same-settlement home building; a household member without that state
   remains `AT_SETTLEMENT`; and neither an unloaded chunk nor a projection state changes the saved
   location;
+- **a dead person's location is terminal in every direction**: both the same-location no-op and a
+  change of variant are refused, death itself does not rewrite the location, the frozen reference
+  survives save/reload, and the placement commands inherit the refusal rather than their own;
 - **an occupation is one field on the person and nothing else**: assigning or clearing it leaves
   kinship, household, semantic location and every building untouched, a dead person can be neither
   assigned, re-roled nor cleared whatever the value requested, a workplace must exist, be a

@@ -187,7 +187,9 @@ expensive to retrofit later.
     the person's existing settlement association; `AT_HOME` carries only a household id and resolves
     through its home building to the logical anchor. Membership does not imply residence, a schema
     14 or older person migrates without invented whereabouts, and terrain readiness cannot rewrite
-    the logical claim. See [docs/adr/0019-semantic-person-location.md](docs/adr/0019-semantic-person-location.md).
+    the logical claim. Death freezes the last location: a dead person may not be placed at all, even
+    at the location they already hold, while a living person repeating theirs stays a no-op. See
+    [docs/adr/0019-semantic-person-location.md](docs/adr/0019-semantic-person-location.md).
 18. **A person holds one occupation, and a settlement's labor is derived from its people.** The role
     is one of a three-value vocabulary with an optional logical `BuildingId` workplace — never a
     coordinate, chunk or entity — and assigning one requires the person and the building to exist in

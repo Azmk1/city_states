@@ -210,16 +210,24 @@ public final class Persons {
     }
 
     /**
-     * The one commit shape for a location change: idempotent, refused for a dead person whose last
-     * location is terminal, and refused while a projection is active so that an entity and a logical
-     * location can never disagree about whether the person is present.
+     * The one commit shape for a location change: refused for a dead person, idempotent for a
+     * living one, and refused while a projection is active so that an entity and a logical location
+     * can never disagree about whether the person is present.
+     *
+     * <p>Liveness comes first for the same reason it does in {@link #assignOccupation}: whether a
+     * corpse's record may be rewritten must not depend on the value being written. Testing
+     * idempotence first made a dead {@code AT_SETTLEMENT} person answer {@code place settlement}
+     * with success, because the requested location is the one they already had and the short-circuit
+     * returned before the terminal rule was reached, while the same command was correctly refused
+     * for a dead person who was somewhere else. Death preserves the last location, so the only
+     * correct answer for a dead person is the refusal, whatever they are being asked to become.
      */
     private Person locate(Person person, PersonLocation location) {
-        if (person.location().equals(location)) {
-            return person;
-        }
         if (!person.alive()) {
             throw new IllegalStateException("a dead person's last semantic location is retained");
+        }
+        if (person.location().equals(location)) {
+            return person;
         }
         if (person.projectionActive()) {
             throw new IllegalStateException("person " + person.id().value()
@@ -261,10 +269,8 @@ public final class Persons {
      * value it was being asked to write: the same clear would be accepted for a dead laborer and
      * refused for a dead person with no job, which is not a distinction anybody asked for. Death
      * changes the record once, in {@link #markDead(PersonId)}, and leaves the occupation field
-     * alone; refusing afterwards is what keeps that final value the one the person died with. The
-     * two orderings differ on purpose: {@link #locate} tests idempotence first and therefore still
-     * accepts a no-op placement for a dead person, which is a defect in that path and not a precedent
-     * to copy.
+     * alone; refusing afterwards is what keeps that final value the one the person died with.
+     * {@link #locate} follows the same order for the same reason.
      *
      * @throws IllegalStateException if the person is dead, whatever occupation is requested
      */

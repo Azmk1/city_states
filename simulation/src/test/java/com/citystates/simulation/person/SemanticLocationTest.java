@@ -148,6 +148,69 @@ class SemanticLocationTest {
         assertEquals(dead.location(), reloaded.persons().find(dead.id()).orElseThrow().location());
         assertEquals(dead, ((PersonDied) reloaded.history().all().stream()
                 .filter(PersonDied.class::isInstance).findFirst().orElseThrow()).person());
+        assertThrows(IllegalStateException.class,
+                () -> reloaded.placePersonAtHome(dead.id(), fixture.household().id()),
+                "the frozen location survives the save and is still refused after it");
+    }
+
+    @Test
+    void aDeadPersonIsRefusedEveryPlacementRequestIncludingANoOp() {
+        // The idempotence test used to run before the liveness test, so these two requests were
+        // accepted: the value being written is the one the corpse already has. Found on a dev
+        // server through the occupation path, which had the same defect in the same shape.
+        Fixture fixture = fixture();
+        WorldSimulation simulation = fixture.simulation();
+        Person resident = fixture.resident();
+
+        assertTrue(simulation.recordLogicalDeath(resident.id()));
+        Person corpse = simulation.persons().find(resident.id()).orElseThrow();
+        assertEquals(PersonLocation.atSettlement(), corpse.location(), "the fixture starts at their settlement");
+
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtSettlement(resident.id()),
+                "a dead AT_SETTLEMENT person cannot be placed at their settlement again");
+        assertEquals(corpse, simulation.persons().find(resident.id()).orElseThrow(),
+                "and the no-op request left the record byte-identical");
+    }
+
+    @Test
+    void aDeadPersonIsRefusedTheSameHomeAndAnyVariantChange() {
+        Fixture fixture = fixture();
+        WorldSimulation simulation = fixture.simulation();
+        simulation.placePersonAtHome(fixture.resident().id(), fixture.household().id());
+        simulation.placePersonAtHome(fixture.roommate().id(), fixture.household().id());
+        assertTrue(simulation.recordLogicalDeath(fixture.resident().id()));
+        assertTrue(simulation.recordLogicalDeath(fixture.roommate().id()));
+        Person corpse = simulation.persons().find(fixture.resident().id()).orElseThrow();
+        assertEquals(PersonLocation.atHome(fixture.household().id()), corpse.location());
+
+        assertThrows(IllegalStateException.class,
+                () -> simulation.placePersonAtHome(fixture.resident().id(), fixture.household().id()),
+                "a dead AT_HOME person cannot be placed at the same home again");
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtSettlement(fixture.resident().id()),
+                "nor moved from AT_HOME to AT_SETTLEMENT");
+        assertThrows(IllegalStateException.class, () -> simulation.placePersonAtHome(fixture.roommate().id(),
+                fixture.household().id()), "nor a second dead member of the same household placed again");
+        assertEquals(PersonLocation.atHome(fixture.household().id()),
+                simulation.persons().find(fixture.roommate().id()).orElseThrow().location(),
+                "a refused request never becomes a location change");
+    }
+
+    @Test
+    void aLivingPersonStillRepeatsTheSameLocationWithoutError() {
+        Fixture fixture = fixture();
+        WorldSimulation simulation = fixture.simulation();
+        Person resident = fixture.resident();
+
+        Person atHome = simulation.placePersonAtHome(resident.id(), fixture.household().id());
+        assertEquals(atHome, simulation.placePersonAtHome(resident.id(), fixture.household().id()),
+                "repeating a living person's current location is the no-op it always was");
+        assertEquals(resident.projectionEpoch(), atHome.projectionEpoch(),
+                "and a placement is not a projection, so no new generation is minted by repeating it");
+
+        Person atSettlement = simulation.placePersonAtSettlement(resident.id());
+        assertEquals(PersonLocation.atSettlement(), atSettlement.location());
+        assertEquals(atSettlement, simulation.placePersonAtSettlement(resident.id()),
+                "the same is true of the settlement placement: idempotent, not an error");
     }
 
     @Test
