@@ -271,12 +271,44 @@ public final class WorldSimulation {
      *
      * <p>The state transition and its historical fact are committed together by this domain
      * operation. Entity state is never copied over a person. A stale epoch, an inactive projection
-     * or a duplicate death notification is ignored, so this method is idempotent.
+     * or a duplicate death notification is ignored, so this method is idempotent. This is the
+     * physical authority and it refuses anything that cannot prove it is current;
+     * {@link #recordLogicalDeath} reaches the same terminal state with no projection to prove
+     * anything against.
      *
      * @return whether this call recorded the transition and its fact
      */
     public boolean recordPersonDeath(PersonId id, long projectionEpoch) {
         var dead = context.persons().markDead(id, projectionEpoch);
+        if (dead.isEmpty()) {
+            return false;
+        }
+        context.history().record(new PersonDied(context.time(), dead.orElseThrow()));
+        return true;
+    }
+
+    /**
+     * Records the death of a person from a logical cause, with no projection to fence.
+     *
+     * <p>This is the same terminal transition the fenced {@link #recordPersonDeath} commits — the
+     * retained person becomes dead and inactive, and exactly one {@code PersonDied} fact is appended
+     * at the current simulation time — reached through the other authority. The fenced path exists
+     * because a physical notification must prove it is about the projection generation that is
+     * current; this path needs no proof, because nothing physical claims anything: the simulation
+     * itself has decided that the person died, whether or not an entity ever existed. If a projection
+     * is active, the same commit invalidates it, the adapter discards the stale entity through the
+     * existing lifecycle, and a later death notification from it cannot append a second fact.
+     *
+     * <p>It is deliberately not a mortality rule. Nothing calls it on a cadence, no age, lifespan,
+     * cause or roll is consulted, and no subsystem can reach it from inside {@code tick}; it is the
+     * domain operation a later mortality system would call, and a developer command calls it today.
+     *
+     * @return whether this call recorded the transition and its fact; a person who is already dead is
+     *     left exactly as they were, so a repeated request appends no second fact
+     * @throws IllegalArgumentException if there is no such person
+     */
+    public boolean recordLogicalDeath(PersonId id) {
+        var dead = context.persons().markDead(id);
         if (dead.isEmpty()) {
             return false;
         }

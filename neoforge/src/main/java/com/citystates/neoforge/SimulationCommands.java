@@ -142,6 +142,9 @@ public final class SimulationCommands {
                         .then(Commands.argument("first", LongArgumentType.longArg(1L))
                                 .then(Commands.argument("second", LongArgumentType.longArg(1L))
                                         .executes(SimulationCommands::establishSpouse))))
+                .then(Commands.literal("die")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::diePerson)))
                 .then(Commands.literal("materialize")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .then(Commands.argument("position", BlockPosArgument.blockPos())
@@ -396,6 +399,43 @@ public final class SimulationCommands {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * The one command that records a logical death.
+     *
+     * <p>It calls the pure domain operation, so the terminal state and its single fact are committed
+     * by the model at the current simulation tick. Nothing here damages, removes or even looks for a
+     * physical entity, which is what makes `person die` usable on an operator-created person nobody
+     * has ever materialized — and what keeps the entity-death path independently testable.
+     */
+    private static int diePerson(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId id = PersonId.of(LongArgumentType.getLong(context, "id"));
+        boolean recorded;
+        try {
+            recorded = simulation.recordLogicalDeath(id);
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+        if (!recorded) {
+            return reply(source, List.of("Person " + id.value()
+                    + " is already dead; no second death fact was recorded."));
+        }
+        Person dead = simulation.persons().find(id).orElseThrow();
+        activeSave(source);
+        return reply(source, List.of(
+                "Person " + dead.id().value() + " \"" + dead.name() + "\" died at tick "
+                        + simulation.tickCount() + ".",
+                "The death was logical: no entity, chunk or player was involved, and exactly one death"
+                        + " fact was recorded at the current tick.",
+                "The identity, its birth time, its kinship and its household membership remain; any"
+                        + " physical projection is stale now and discards itself."));
     }
 
     private static int materializePerson(CommandContext<CommandSourceStack> context) {

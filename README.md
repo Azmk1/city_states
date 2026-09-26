@@ -30,9 +30,12 @@ older, advancing time does no per-person work, and a person that predates the fi
 *unknown* birth instead of being given an invented one. A birth is now one transaction: it creates
 one person with a birth time at the current tick, records both parents, joins the newborn to a
 household and appends exactly one durable `PersonBorn` history fact — and a refused birth changes
-nothing at all, not even consuming the identity it would have used. There is still no travel,
-pregnancy, fertility, marriage ceremony, divorce, inheritance, job or economy simulation, no
-population growth that runs by itself, and no calendar, era or age category.
+nothing at all, not even consuming the identity it would have used. A person can now also die for a
+purely logical reason: the same terminal dead record and the same `PersonDied` fact an entity's
+death commits, with no entity, chunk or player involved at all, and a repeated request appends
+nothing. There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
+job or economy simulation, no population growth that runs by itself, no lifespan, mortality cadence
+or cause of death, and no calendar, era or age category.
 
 ## Target platform
 
@@ -52,7 +55,7 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
-  .../person/       Person, PersonId, Persons; projection lifecycle, kinship, birth time
+  .../person/       Person, PersonId, Persons; projection lifecycle, kinship, birth time, death
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
@@ -66,7 +69,8 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
-              0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction)
+              0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
+              0018 logical death)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -169,6 +173,13 @@ expensive to retrofit later.
     condition before its first write — so a refusal consumes no id and leaves no half-born person,
     and the fact's snapshot keeps saying what was true when the birth happened. See
     [docs/adr/0017-birth-transaction.md](docs/adr/0017-birth-transaction.md).
+16. **Death is one terminal state with two authorities.** An entity's death is accepted only when it
+    names the exact current projection generation; a logical death needs no world at all, because
+    the simulation itself decided the person died. Both commit the same dead record and exactly one
+    `PersonDied` fact, an active projection is invalidated by the same commit so a later stale
+    notification cannot add a second one, kinship and household facts survive, and a known birth
+    time survives with the lifetime at death derivable from it. See
+    [docs/adr/0018-logical-death.md](docs/adr/0018-logical-death.md).
 
 ## Build, test, run
 
@@ -198,6 +209,7 @@ level. Not gameplay, and deliberately not a framework.
 /citystates person info <id>                   including household, parents, children, spouse, birth and lifetime
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
+/citystates person die <id>                    a logical death: no entity, chunk or player is involved
 /citystates person materialize <id> <x> <y> <z>
 /citystates person dematerialize <id>
 /citystates building create <type> <settlement-id> <x> <y> <z> [dimension]
@@ -213,10 +225,13 @@ level. Not gameplay, and deliberately not a framework.
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
-renaming, moving or editing a settlement, because the simulation has no such operation to call.The seven `person` subcommands remain the explicit debugging surface; `person birth` is the one that
+renaming, moving or editing a settlement, because the simulation has no such operation to call.The eight `person` subcommands remain the explicit debugging surface; `person birth` is the one that
 runs the birth transaction, so the identity, both parent links, the household membership and the fact
 are committed by the model together, and a refused birth reports the model's own reason and changes
-nothing at all. Materialization uses an
+nothing at all. `person die` is the command that records a logical death: it calls the model's own
+operation, so a person nobody has ever materialized can die, a materialized one has its projection
+invalidated by the same commit instead of being killed, and a repeated command answers "already
+dead" without appending a second fact. Materialization uses an
 already-loaded operator-supplied block position and never force-loads a chunk.
  An explicit
 materialize/dematerialize takes ownership from the automatic player-interest policy, so debugging a
@@ -366,6 +381,13 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   whether a tick is a second, a day is a year, or an age band exists at all is a policy decision
   that would rewrite no person when it is made, because only ticks are stored
   ([ADR-0016](docs/adr/0016-temporal-identity.md)).
+- **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
+  terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
+  a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging
+  thresholds, disease, injury, starvation, accidents, childbirth mortality, a cause-of-death
+  taxonomy, graves, funerals, widowhood, inheritance, succession and household restructuring are all
+  deliberately absent, and the first feature that needs one owns it
+  ([ADR-0018](docs/adr/0018-logical-death.md)).
 - **Kinship has no lifecycle.** A parent link and a spouse pair can be established and never removed:
   no divorce, no widowhood transition, no parent removal, no adoption, no second marriage. The
   refusal to add a second spouse is tested and delivered; what happens to an existing pair when

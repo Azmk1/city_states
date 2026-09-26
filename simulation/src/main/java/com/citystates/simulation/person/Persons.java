@@ -17,7 +17,9 @@ import java.util.OptionalLong;
  *
  * <p>This is one concrete collection for one domain object, not a generic repository. People are
  * state, not systems: nothing here ticks. The ordered list is carried explicitly and is never
- * rebuilt from a hash-map value order. Death is a fenced domain transition, not deletion.
+ * rebuilt from a hash-map value order. Death is a domain transition, not deletion, and both
+ * authorities for it — the projection-fenced one and the purely logical one — commit the same
+ * terminal state.
  *
  * <p>Parent ids are stored on the child. A spouse id is stored only on the lower-id endpoint, and the
  * reverse query is derived from that canonical link. Restore validates references, uniqueness,
@@ -334,10 +336,35 @@ public final class Persons {
      */
     public Optional<Person> markDead(PersonId id, long candidateEpoch) {
         Person person = require(id);
-        if (!person.acceptsProjection(candidateEpoch)) {
-            return Optional.empty();
-        }
-        return Optional.of(replace(person.die()));
+        return person.acceptsProjection(candidateEpoch) ? die(person) : Optional.empty();
+    }
+
+    /**
+     * Marks a person dead from a logical cause, with no projection to fence.
+     *
+     * <p>This is the same terminal transition the projection-fenced {@link #markDead(PersonId, long)}
+     * commits — one {@link #replace} of the record {@link Person#die()} produces — reached through the
+     * other authority. The fenced variant exists because a physical notification has to prove it is
+     * about the generation that is current; this one needs no proof because nothing physical claims
+     * anything: the simulation itself decided the person died, whether or not an entity ever existed.
+     *
+     * <p>An already-dead person is left exactly as they were, so a repeated request cannot append a
+     * second terminal state. An active projection is invalidated by the same commit, because a dead
+     * person cannot have an active projection; the adapter discards the stale entity through the
+     * existing lifecycle and any later notification from it fails the alive check rather than
+     * recording a second death.
+     */
+    public Optional<Person> markDead(PersonId id) {
+        return die(require(id));
+    }
+
+    /**
+     * The one terminal transition both death authorities commit. Death is not deletion: the record
+     * keeps its id, name, settlement, kinship, birth time and projection history and only gains
+     * {@code alive = false}. Asking twice changes nothing.
+     */
+    private Optional<Person> die(Person person) {
+        return person.alive() ? Optional.of(replace(person.die())) : Optional.empty();
     }
 
     /**

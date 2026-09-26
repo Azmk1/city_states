@@ -83,6 +83,13 @@ its id, and does not alter its trajectory. See
   retained person to dead/inactive and appends one `PersonDied` fact. A stale epoch, inactive
   projection, remembered different UUID or duplicate notification cannot commit a second death.
   A dead person is excluded from interest and every later materialization attempt is rejected.
+- **A logical death invalidates the projection without touching the entity.**
+  `WorldSimulation.recordLogicalDeath` commits the same dead record, so the generation the entity
+  carries is stale the moment it returns; the entity discards itself on its next tick through the
+  existing reconcile path, exactly as it does after a restart, and the `LivingDeathEvent` it may
+  still deliver in that window fails the alive check and cannot append a second fact. Death is
+  thereby a one-way, one-fact transition whether the world reported it or the simulation decided it
+  ([ADR-0018](adr/0018-logical-death.md)).
 - Dematerialization discards a loaded entity and clears the active projection. It never removes or
   kills the person. If an entity unloads, logical invalidation still makes its old epoch stale; the
   entity discards itself when next ticked after loading. Neither path calls the death operation. If

@@ -1,6 +1,7 @@
 package com.citystates.simulation.person;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -352,6 +353,45 @@ class BirthTest {
         assertEquals(before, simulation.persons().all(), "a refused commit writes no person");
         assertEquals(PersonId.of(2L), simulation.createPerson("Marco", AQUILEIA).id(),
                 "the refused commits consumed no identity");
+    }
+
+    /**
+     * The transaction's one-commit shape, pinned by instance identity rather than by a counter.
+     *
+     * <p>A counter inside the production collections would answer "how many rebuilds" exactly, and
+     * it is exactly what this project refuses: production code carries no test instrumentation. What
+     * identity can still prove is the shape a regression would break. The transaction must return the
+     * record it committed — the composed version returned the pre-assignment record and stored a
+     * different one — the fact must carry that same instance, and exactly one identity, one
+     * membership and one fact must have moved. A silent extra commit could hide behind an equal
+     * result, but a second commit of the person, or a fact appended before a relation was written,
+     * breaks one of these assertions rather than passing quietly.
+     */
+    @Test
+    void theBirthTransactionReturnsTheOneRecordItCommitted() {
+        WorldSimulation simulation = world();
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Household household = simulation.createHousehold(AQUILEIA);
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.restoreTick(1_234L);
+        int factsBefore = simulation.history().size();
+
+        Person returned = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+
+        Person stored = simulation.persons().find(returned.id()).orElseThrow();
+        assertSame(returned, stored,
+                "the transaction must return the record it committed, not an intermediate one");
+        PersonBorn fact = (PersonBorn) simulation.history().all().get(factsBefore);
+        assertSame(returned, fact.newborn(), "the fact must carry the committed record itself");
+        assertEquals(List.of(lucia.id(), marco.id()), stored.parents(),
+                "both parent links were present before the one commit");
+        assertEquals(List.of(lucia.id(), returned.id()),
+                simulation.households().find(household.id()).orElseThrow().members(),
+                "exactly one membership was added");
+        assertEquals(factsBefore + 1, simulation.history().size(), "exactly one fact was appended");
+        assertEquals(PersonId.of(4L), simulation.createPerson("Next", AQUILEIA).id(),
+                "exactly one identity was allocated");
     }
 
     // ------------------------------------------------------------------------------------------

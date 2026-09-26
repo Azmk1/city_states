@@ -139,10 +139,13 @@ record Person(
   epoch.
 - Dematerialization clears `projectionActive` but never removes, kills or otherwise changes the
   person. Chunk unload follows the same rule because no unload path calls the death operation.
-- `recordPersonDeath(id, projectionEpoch)` is the only death operation. The core accepts it only when
-  the epoch is current and the projection is active, changes the retained person to dead/inactive,
-  and appends one `PersonDied` fact with that immutable person snapshot. Repeating it is a no-op, and
-  a dead person cannot materialize again.
+- Death has one terminal state and two authorities. `recordPersonDeath(id, projectionEpoch)` is the
+  fenced one: the core accepts it only when the epoch is current and the projection is active.
+  `recordLogicalDeath(id)` is the one with nothing to fence: the simulation itself decided the
+  person died, so no entity, chunk, player, household or projection is required ([Logical death](#logical-death)).
+  Both change the retained person to dead/inactive and append one `PersonDied` fact with that
+  immutable person snapshot, and a repeated request on either is a no-op. A dead person cannot
+  materialize again.
 - Restart conservatively invalidates an active living projection before any physical entity is
   trusted; persisted death remains dead.
 - `birthPerson(...)` is the only operation that creates a person with a known birth time: it checks
@@ -158,9 +161,10 @@ migration or travel. Kinship is the one family fact that exists — parentage an
 and nothing more — and there is no ceremony, divorce, inheritance or social behaviour behind it
 ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
 about growing up exists yet ([Temporal identity](#temporal-identity)). A birth is a deliberate
-operation rather than a rule: nothing creates people on its own ([Birth](#birth)). The Minecraft-side
-projection and its one physical death observation are described in
-[MATERIALIZATION.md](MATERIALIZATION.md).
+operation rather than a rule: nothing creates people on its own ([Birth](#birth)). Death is the same
+kind of operation ([Logical death](#logical-death)): one deliberate, terminal transition, with no
+mortality rule behind it. The Minecraft-side projection and its one physical death observation are
+described in [MATERIALIZATION.md](MATERIALIZATION.md).
 
 ## Temporal identity
 
@@ -182,8 +186,10 @@ Optional<SimulationTime> birthAt   // a point on the same logical clock as every
   to be older, and advancing a hundred thousand of them through thousands of ticks does no per-person
   work at all
   ([PERFORMANCE.md](PERFORMANCE.md#measured-temporal-identity-is-one-subtraction)).
-- **Death keeps it**, and a dead person still has an age at any past tick; the death snapshot
-  carries their exact birth time.
+- **Death keeps it**, whoever recorded the death, and a dead person still has an age at any past
+  tick; the death snapshot carries their exact birth time, so the lifetime at death is the death
+  tick minus the birth tick and is never stored. A person with an unknown birth stays unknown after
+death: having died is not evidence of when they were born.
 - **No interpretation is stored.** Elapsed time is ticks. Days, years, eras and age categories are
   policy that does not exist yet, and adding one later rewrites no person record.
 
@@ -260,6 +266,41 @@ founding a settlement and creating a household; the newborn's record is construc
 carrying both parents, so each collection is rebuilt once per birth rather than once per relation.
 The components and the cost are measured in
 [PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction).
+
+## Logical death
+
+A person can die because the simulation decided so, with no world involved anywhere.
+
+```java
+recordLogicalDeath(PersonId id)      // refused for an already-dead person; never a roll or a cause
+```
+
+- **One terminal state, two authorities.** The projection-fenced `recordPersonDeath` exists because a
+  physical notification must prove it names the current generation. The logical operation needs no
+  proof because nothing physical claims anything, and it commits exactly the same dead record —
+  keeping the id, name, settlement, birth time, kinship and projection history — and exactly the
+  same one `PersonDied` fact, at the current tick.
+- **Death is terminal and idempotent.** A person who is already dead is returned unchanged and no
+  second fact is appended; the operation answers with a boolean so a caller can tell "recorded" from
+  "there was nothing to record". An unknown id is refused like every other operation on an unknown
+  person.
+- **An active projection is invalidated by the same commit.** A dead person cannot have an active
+  projection, so the fencing field is cleared in the same record; the adapter discards the stale
+  entity through the existing lifecycle, and the `LivingDeathEvent` it may still deliver fails the
+  alive check and cannot append a second death.
+- **Nothing else moves.** Parent links, spouse links, household membership, the home (a building
+  id) and the settlement association are untouched, and so is every other person in the world. Widowhood, inheritance,
+  succession, household restructuring and dependants are effects nobody has decided, not part of the
+  terminal transition.
+- **No cause, no cadence, no clock beyond the tick.** Nothing calls the operation on its own, and
+  there is no lifespan, aging threshold, disease, injury, starvation, accident or cause-of-death
+  taxonomy. The operator command `person die <id>` calls the operation directly
+  ([ADR-0018](adr/0018-logical-death.md)).
+
+One logical death is O(people), because it is one mutation of `Persons` — the same copy-on-write
+commit every person change pays — plus one constant-time history append; the physical and logical
+authorities share that mutation. The parts are measured in
+[PERFORMANCE.md](PERFORMANCE.md#measured-a-logical-death-is-one-person-commit-and-one-fact).
 
 ## Building
 
@@ -407,15 +448,17 @@ The surface is one method because one behaviour needed one method. [ADR-0010](ad
 saved state. It is a record, not a mechanism: nothing subscribes to it, dispatches from it, or
 rebuilds anything by replaying it. Its closed set currently contains `SettlementFounded`, carrying
 the settlement as it was at founding, `PersonDied`, carrying the retained person as it was at the
-one accepted logical death, and `PersonBorn`, carrying the newborn as the birth transaction created
-them — parent ids included, and never rewritten by what happened later.
+one accepted death — from either authority, which is why there is one fact type and no cause — and
+`PersonBorn`, carrying the newborn as the birth transaction created them — parent ids included, and
+never rewritten by what happened later.
 
 A founding fact must agree with the settlement it carries about founding time, and a birth fact must
 name a person the world has, whose stored birth time is the fact's own tick; a person may hold at
 most one birth fact. Both are checked on load, because a file where they disagree is not a file we
 understand.
 
-Founding, a person's first logical death and each deliberate birth are recorded. Population
+Founding, a person's one death (whichever authority recorded it) and each deliberate birth are
+recorded. Population
 movement, capacity drift, materialization, dematerialization and projection recovery are not: history
 means "this was recorded", not "this can be deduced", and a fact per tick, projection or drift would
 make history a running log of state wearing a domain model's clothes.
@@ -456,7 +499,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, terminal death and a known birth time, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, and a birth is one deliberate transaction that records all of those together. Everything *behind* it remains absent: no rule grows a population on its own, and there are no age categories, aging effects, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI or health. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and there are no age categories, aging effects, lifespan, mortality cadence, causes of death, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, jobs, schedules, dialogue, AI or health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |
@@ -488,4 +531,10 @@ Recorded so they stay decisions:
   rule that creates people by itself — a fertility model, a founding rule that populates households,
   an immigration story — has to decide who, how often and when, and gets its own decision
   ([ADR-0017](adr/0017-birth-transaction.md)).
+- **What kills a person, and when?** A logical death is one deliberate operation and nothing calls
+  it on a cadence: there is no lifespan distribution, aging threshold, disease, injury, starvation,
+  accident or cause-of-death taxonomy. The first rule that decides a death by itself — a mortality
+  model, a war, a famine — owns that decision, and the operation it would call already exists
+  ([ADR-0018](adr/0018-logical-death.md)). So do the effects of a death: widowhood, household
+  restructuring, inheritance and succession are all still undecided.
 - **Is the location model right?** An (x, z) anchor with no height and no notion of extent.

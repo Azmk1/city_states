@@ -115,6 +115,10 @@ Each fact's `at` must agree with the event it carries: a founding fact's `at` eq
 be re-derived from later state, and they are checked against each other on load because a file where
 they disagree is not a file we understand. A death fact instead embeds a person whose `life_state` is
 `false`; a supposedly dead person with no active projection is the only valid terminal snapshot.
+A logical death writes exactly the two things a physical one writes — the person's `life_state` and
+one fact — so the schema is unchanged by it: there is no death cause, no death time on the person and
+no second fact type, because the tick is already the fact's `at` and "this person died at this tick"
+is the whole meaning ([ADR-0018](adr/0018-logical-death.md)).
 
 A birth fact is held to three rules on load, because it is the one fact whose subject is a live
 record the file holds separately: the person it names must exist in `people`, the person's stored
@@ -285,7 +289,7 @@ most a hard crash can lose is a few minutes of simulation.
 | A fact dated before the fact before it | Same as above. History is chronological by construction, so an out-of-order file is not silently reordered. |
 | An unknown history `type` | Same as above. The persisted union is closed; the reader does not guess which payload shape was intended. |
 | A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
-| A dead person with an active projection, or a death fact carrying a living person | Same as above. Death is terminal and one exact projection generation owns the transition. |
+| A dead person with an active projection, or a death fact carrying a living person | Same as above. Death is terminal, and it is one commit however it was reached: an exact current projection generation, or the logical operation with nothing to fence. |
 | A household referencing a missing settlement, an unknown member, or an unknown home building | Same as above. The references are the household; a household with an invented owner or an invented resident is not the household that was written. |
 | A household member or home from a different settlement than the household | Same as above. The same rule as a person's settlement, one level further out. |
 | A person who is a member of two households, or a building that is the home of two | Same as above. Membership and residence are single facts, and a file holding two answers is not silently resolved by keeping the first. |

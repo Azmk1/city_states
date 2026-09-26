@@ -581,6 +581,42 @@ path produces exactly the canonical people, households and history lists, the fi
 next allocated id that the composed operations produce
 ([TESTING.md](TESTING.md#one-birth-transaction-the-parts-the-whole-and-the-world-it-writes)).
 
+## Measured: a logical death is one person commit, and one fact
+
+2026-09-25, same environment and the same committed-harness rule as the figures above:
+`MeasureLogicalDeathCostTest`, run with `--info`. The question was what one logical death costs in a
+world that already holds its people, and whether the two authorities — the fenced physical one and
+the one with nothing to fence — cost anything different at the model boundary. The population is
+1,000, 10,000 and 100,000 people, one founding fact in history, no households at all because a
+logical death needs none, and every figure is the best of five warmed rounds on freshly restored
+state. The fenced path is unchanged and already measured by the birth and death tests; what is new is
+that a death no longer needs an entity to happen.
+
+| People | person commit (`markDead`) | **whole logical death** | repeated request | history append | person commit allocated | whole death allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.396 ms | **0.553 ms** | 1.9 µs | 0.18 µs | 0.12 MiB | 0.12 MiB |
+| 10,000 | 2.261 ms | **1.361 ms** | 3.1 µs | 0.08 µs | 1.16 MiB | 1.16 MiB |
+| 100,000 | 8.892 ms | **7.928 ms** | 5.6 µs | 0.06 µs | 12.30 MiB | 12.30 MiB |
+
+**Death is one copy-on-write person commit plus one constant-time append, and the two death paths
+share it.** `recordLogicalDeath` is `Persons.markDead(id)` — one `replace`, the same terminal
+record the fenced path writes, including clearing the projection-active field when one was active —
+followed by one history append. The allocation column is the person commit's alone at every size,
+which is the append's contribution being invisible; the refused repeat is a map lookup and an
+aliveness check, so the second command an operator types costs microseconds and writes nothing.
+
+**Nothing was changed for it.** The one measured candidate is the copy-on-write rebuild every person
+mutation pays; removing it would mean mutable canonical collections or a different layout, which is
+the decision the birth slice already declined to make without a feature that needs it. A future
+mortality system that kills many people in one pass would be the second use case that earns a bulk
+operation — and it would be measured then, against these figures.
+
+**The composition is asserted, not assumed.** The harness checks the identities it measured: one
+accepted death, one `PersonDied` fact at the harness's tick, a repeated request refused with the fact
+count unchanged, the person retained at the same size, no projection involved (epoch 0), and the
+unknown-birth person still unknown. A timing harness that silently measured a refusal would be worse
+than no harness.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -621,6 +657,12 @@ Not a benchmark — a list of properties the code has by construction, each with
   24.069 ms on the person side alone
   ([PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction)).
 
+- **Death is one commit, with or without a world.** A logical death is one copy-on-write person
+  commit plus one constant-time fact append — 0.553 ms, 1.361 ms and 7.928 ms at 1,000, 10,000 and
+  100,000 people — and a repeated request is a lookup and an aliveness check that writes nothing.
+  The fenced physical path commits the same record through the same mutation, so neither authority
+  costs more than the other
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-a-logical-death-is-one-person-commit-and-one-fact)).
 - **Age is a subtraction, not a system.** A person's birth is one optional tick and their lifetime
   at any time is one comparison and one subtraction; there is no aging subsystem, no stored age and
   no sweep, so advancing a hundred thousand people through thousands of ticks costs 0.167 ms and

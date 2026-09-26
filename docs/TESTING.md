@@ -39,7 +39,12 @@ Each of these has at least one test that fails if the property is broken.
 | Only the current active projection epoch is valid; restart invalidates stored active projections | `PersonLifecycleTest`, `PersonProjectionMetadataTest` |
 | Actual projection death changes only the exact current person; stale, inactive and duplicate notifications are harmless | `PersonLifecycleTest`, `PersonDeathGameTest` |
 | One accepted logical death appends exactly one `PersonDied` fact and retains the exact person identity | `PersonLifecycleTest`, `PersonDeathGameTest` |
-| Death is terminal across save/reload and a dead person cannot rematerialize | `PersonLifecycleTest`, `SimulationDataCodecTest` |
+| Death is terminal across save/reload and a dead person cannot rematerialize | `PersonLifecycleTest`, `SimulationDataCodecTest`, `LogicalDeathTest` |
+| A purely logical death commits the same terminal person and one `PersonDied` fact with no entity, chunk, player or household, and a repeated request appends nothing | `LogicalDeathTest`, `SimulationCommandsTest` |
+| Logical death while a projection is active invalidates that generation in the same commit, so the stale notification the adapter may still deliver cannot append a second fact | `LogicalDeathTest` |
+| Death, by either authority, keeps the birth time, the parent and spouse links, the household membership and the home, while an unknown birth stays unknown | `LogicalDeathTest` |
+| A logical death at the current tick is the only change: settlements, buildings, other people and older facts are untouched | `LogicalDeathTest` |
+| A birth transaction returns the exact records it committed — one identity, one membership and one fact, the fact carrying the stored record itself | `BirthTest` |
 | Dematerialization invalidates a projection without killing its logical person | `PersonLifecycleTest` |
 | Player interest excludes dead people; living people retain the V1 acquisition/retention policy | `PersonInterestTest` |
 | Movement inside the hysteresis band cannot recreate a projection; teleport/dimension change/disconnect makes it irrelevant | `PersonInterestTest` |
@@ -118,7 +123,7 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | Invariant | Why it is not testable yet |
 | --- | --- |
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
-| A logical transaction commits at most once beyond the founding/person-death operations | Those two domain operations have invariant tests; there is no general cross-object transaction concept. |
+| A logical transaction commits at most once beyond the founding/birth/death operations | Those three domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | **Now partly enforced for buildings**: an unexpected block is preserved and recorded rather than overwritten, and no operation can remove a block at all, because a blueprint cell may only name a placeable kind. Still unenforced for any future physical domain. |
 | Large physical world work beyond bounded person projection is bounded, resumable and idempotent | **Now enforced for buildings**: an 8-cell per-cycle cap, a progress bitmask that is its own resume cursor, and observation-only confirmation. The *general* rule across every future physical domain is still unenforceable until a second such domain exists. |
@@ -142,6 +147,13 @@ The properties currently pinned:
   no-ops, and dematerialization is not death;
 - one accepted death retains the same id/name/settlement/epoch, appends one `PersonDied` snapshot,
   blocks every later materialization and remains dead through save/reload;
+- **a purely logical death reaches the same terminal state with nothing physical anywhere**: the
+  world fixture throws if asked about game time or chunks, and an abstract person still becomes dead
+  with exactly one fact at the current tick, keeps their birth time, kinship, household membership
+  and home, cannot materialize, and cannot die twice;
+- **the two death authorities converge**: identical worlds killed physically and logically come back
+  with equal canonical people, history and household lists, the only difference being the projection
+  epoch of somebody who was never materialized;
 - saved active projections are invalidated on restart, while a persisted corpse cannot be resurrected;
   the model has no entity UUID or whole-entity writeback;
 - subsystems run in a fixed order and only on their declared cadence;
@@ -423,8 +435,11 @@ The command surface is tested in the glue, without a server, in three groups:
   read-only warning), the list, and an inspection with its own history and *not* another's. A birth
   shows up the same way: `person info` reports the birth tick, both parents in order and the
   household the person joined, the newborn's settlement lists the birth in its history, and the other
-  settlement's history does not. These are static functions over a `WorldSimulation`, which is why
-  they need neither a server nor a game.
+  settlement's history does not. A logical death is reported the same way, which is the point: the
+  person reads `life: dead` with no projection, the settlement gains the same `person N died at
+  tick T` line an entity death would write, and running the operation again leaves both outputs
+  exactly as they were. These are static functions over a `WorldSimulation`, which is why they need
+  neither a server nor a game.
 
 **Not covered, and stated rather than implied:** the handlers' Brigadier plumbing (argument
 extraction, `sendSuccess`/`sendFailure`, return codes) and the transition from a real
@@ -845,6 +860,33 @@ an eighth dedicated-server pass**, against the same development world at schema 
   reload was allocated person 33 and appended the fifth fact. Both sessions ended with zero error,
   exception or severe lines.
 
+**A ninth dedicated-server pass on 2026-09-25 closed the logical-death slice**, on the same
+development world at schema 14 — 2 settlements, 34 people, 1 household and 6 facts, with the three
+births the eighth pass had recorded already on file:
+
+- **Three logical deaths, three facts, no migration.** `person die 33` (materialized at the time),
+  `person die 34` and `person die 2` each answered with the person's name and the current tick, and
+  `citystates status` then reported 34 people and 9 facts — three more than before, one per death.
+  `info 2` listed exactly the three `person N died at tick T` lines, person 2 kept
+  `birth: tick 240000` beside `life: dead`, and its spouse and three children were still reported.
+- **A materialized person died without the entity being killed.** Marco (person 33) was materialized
+  at a forceloaded position and `execute if entity @e[type=citystates:person_projection]` reported
+  `Test passed. Count: 1`; after `person die 33` the next check reported `Test failed`. The entity had
+  discarded itself through the existing stale-generation path — no `Villager ... died` line appeared
+  in the log, no second fact was appended, and a repeated `person die 33` answered *already dead; no
+  second death fact was recorded*.
+- **The refusals are the model's own.** A dead person could not be materialized
+  (`a dead person cannot materialize: PersonId[33]`), while a living neighbour at the same loaded
+  position materialized immediately and dematerialized cleanly — the refusal is about death, not
+  about the world.
+- **Death changed nothing else.** `household info 1` still listed Marco as a member, now `(dead)`,
+  with the membership count unchanged and both other members untouched.
+- **Save and restart resurrected nobody.** `save-all flush` and `stop` were followed by a start that
+  logged the same 34 people, one household and 9 facts — no upgrade — with all three dead people
+  still `life: dead`, their birth times and kinship intact, a repeated death still refused, and no
+  projection entity anywhere. The forceload entry used for the materialized check was removed
+  afterwards. All three sessions ended with zero error, exception or severe lines.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -1183,6 +1225,31 @@ focused path produces the same canonical people, households and history lists, t
 and the same next allocated id as the composed operations, and the refusal path still consumes no
 identity.
 
+### One logical death: one person commit and one fact
+
+Measured 2026-09-25 with the committed `MeasureLogicalDeathCostTest` (run with `--info`), at 1,000,
+10,000 and 100,000 people, with one founding fact in history and no households at all — a logical
+death needs none. Every figure is the best of five warmed rounds on freshly restored state, and the
+harness asserts what it measured: one accepted death, one fact at the current tick, a repeated
+request refused with no append, and the developer-created people keeping an unknown birth time.
+
+| People | person commit (`markDead`) | **whole logical death** | repeated request | history append | person commit allocated | whole death allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0.396 ms | **0.553 ms** | 1.9 µs | 0.18 µs | 0.12 MiB | 0.12 MiB |
+| 10,000 | 2.261 ms | **1.361 ms** | 3.1 µs | 0.08 µs | 1.16 MiB | 1.16 MiB |
+| 100,000 | 8.892 ms | **7.928 ms** | 5.6 µs | 0.06 µs | 12.30 MiB | 12.30 MiB |
+
+The shape is the one already recorded for every mutation of `Persons`: the person commit is one
+copy-on-write rebuild of the immutable index and the creation-ordered list, the fact append is
+constant-time, and the whole-death column is the two together. The refused repeat is a map lookup
+plus one aliveness check and stays in the microseconds, so a second command on a dead person costs
+essentially nothing. The whole-death column coming out *below* the person-commit column at 10,000
+people is runtime noise — the harness measures the part on a restored `Persons` and the whole on a
+fresh `WorldSimulation`, and both are single-digit-millisecond figures; the property is the shape,
+not the third digit. Nothing was changed for it: one death is one deliberate operation, and the point
+where a second person's death joins the same commit is the point a bulk operation would earn its own
+measurement.
+
 ## What is not tested yet
 
 Stated so that the gaps are visible rather than assumed. The invariant table above separates "not
@@ -1214,6 +1281,10 @@ tested" from "not testable yet"; this section is the former.
   no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
   tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred
   with the rest of the relationship lifecycle ([ADR-0015](adr/0015-kinship.md));
+- no test for *what kills a person*, because nothing does: a logical death is one deliberate
+  operation and no cadence, age, lifespan, health or cause reaches it. When a mortality rule exists,
+  the rule owns the decision and the operation it calls already has its invariants here
+  ([ADR-0018](adr/0018-logical-death.md));
 - no test for *what grows a population*, because nothing does: a birth is one deliberate
   transaction, and pregnancy, conception, fertility, who may have children and when, age stages and
   infant mortality are not modelled. The operation itself — its refusals, its atomicity, its fact and

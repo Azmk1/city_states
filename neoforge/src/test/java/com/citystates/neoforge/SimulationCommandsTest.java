@@ -114,6 +114,7 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("parent"));
         assertNotNull(person.getChild("spouse"));
         assertNotNull(person.getChild("birth"));
+        assertNotNull(person.getChild("die"));
         var building = root.getChild("building");
         assertNotNull(building);
         assertNotNull(building.getChild("create"));
@@ -126,7 +127,7 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
         assertEquals(7, root.getChildren().size());
-        assertEquals(7, person.getChildren().size());
+        assertEquals(8, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -240,6 +241,7 @@ class SimulationCommandsTest {
                 "citystates person parent 3 1",
                 "citystates person spouse 1 2",
                 "citystates person birth Giulia 1 2 1",
+                "citystates person die 1",
                 "citystates person materialize 1 8 64 8",
                 "citystates person dematerialize 1")) {
             ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
@@ -501,6 +503,40 @@ class SimulationCommandsTest {
         String other = String.join("\n",
                 SimulationCommands.inspectLines(simulation, SettlementId.of(2L)));
         assertFalse(other.contains("born at tick"), other);
+    }
+
+    /**
+     * A logical death changes the two command outputs the way a physical one does.
+     *
+     * <p>It reports itself dead with no projection, and the settlement's history gains one `person N
+     * died at tick T` line — the same fact type and the same wording as an entity death, because the
+     * model has one meaning for death and the command layer is not the place to invent a second.
+     * Running the operation again must leave both outputs exactly as they were.
+     */
+    @Test
+    void aLogicalDeathShowsInThePersonsInfoAndTheSettlementsHistory() {
+        WorldSimulation simulation = grownWorld();
+        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        simulation.restoreTick(121_000L);
+
+        assertTrue(simulation.recordLogicalDeath(lucia.id()),
+                "an abstract person with no entity must be able to die");
+        assertFalse(simulation.recordLogicalDeath(lucia.id()),
+                "a repeated request must append nothing");
+
+        String person = String.join("\n", SimulationCommands.personInfoLines(simulation, lucia.id()));
+        assertTrue(person.contains("life: dead"), person);
+        assertTrue(person.contains("projection: none"), person);
+
+        String settlement = String.join("\n",
+                SimulationCommands.inspectLines(simulation, SettlementId.of(1L)));
+        assertTrue(settlement.contains("tick 121000 - person " + lucia.id().value()
+                + " died at tick 121000"), settlement);
+        assertFalse(String.join("\n", SimulationCommands.inspectLines(simulation, SettlementId.of(2L)))
+                .contains("died at tick"), "a death belongs to the settlement the person belonged to");
+        assertEquals(1, simulation.history().all().stream()
+                .filter(com.citystates.simulation.history.PersonDied.class::isInstance).count(),
+                "one death fact, however many times the command is run");
     }
 
     /**

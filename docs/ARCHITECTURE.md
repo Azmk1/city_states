@@ -109,7 +109,8 @@ read them but not write them: every mutation goes through a domain operation on
 `WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
 [ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md),
-[ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md)).
+[ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
+[ADR-0018](adr/0018-logical-death.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
@@ -146,6 +147,13 @@ Two rules make this safe, and both are the reason the observation type is not ju
 entity still carries only `PersonId` plus projection epoch for validation, never a snapshot to copy
 back. Its one typed observation is actual death, and only the current projection epoch can commit the
 logical transition and its single history fact ([ADR-0008](adr/0008-admin-commands.md)).
+
+**Not every canonical change comes from the world, and the death slice now says so explicitly.**
+`WorldSimulation.recordLogicalDeath` commits the same terminal dead record and the same one
+`PersonDied` fact with no world input at all — no entity, chunk, player or observation. It is a domain
+operation like founding, not an observation, and the difference is the whole point: a settlement or a
+person must be able to change because the simulation decided so, and only the *authority* differs
+between the two death paths ([ADR-0018](adr/0018-logical-death.md)).
 
 ### Exactly one fidelity level owns any gameplay outcome at a time
 
@@ -306,10 +314,12 @@ Not "planned" — absent, with an argument recorded:
   identity, record both parents, join a household, append one fact — and not as a growth rule, so
   there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance, job,
   inventory, personality, dialogue, AI, migration or health simulation behind any of it, and nothing
-  creates a person on a cadence ([ADR-0015](adr/0015-kinship.md),
-  [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md)). No
-  resources, food, economy, trade, territory, kingdoms, politics, war, weather or disasters exist
-  either.
+  creates a person on a cadence. A death is the same shape: one deliberately invoked operation that
+  commits the terminal record and one fact, with no lifespan, mortality cadence, cause of death or
+  any of the effects a death might eventually have ([ADR-0015](adr/0015-kinship.md),
+  [ADR-0016](adr/0016-temporal-identity.md), [ADR-0017](adr/0017-birth-transaction.md),
+  [ADR-0018](adr/0018-logical-death.md)). No resources, food, economy, trade, territory, kingdoms,
+  politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally
