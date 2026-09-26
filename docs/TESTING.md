@@ -62,6 +62,59 @@ not touched by this split, and GameTest never ran on `build` — it still requir
 `./gradlew :neoforge:runGameTestServer`. The Minecraft-reference boundary check also still runs on
 `check`; it scans `build/classes/java/main`, which the split does not affect.
 
+## The harnesses' assertions, audited
+
+Splitting the harnesses out would have quietly weakened `build` if any of them had been the *only*
+place a correctness invariant was checked. They are not, and the audit below is the evidence rather
+than the claim: every harness was read, every assertion classified, and every correctness claim
+traced to a small-form test that runs on `build`.
+
+**The classification rule used.** An assertion is a *correctness invariant* if it states behaviour
+that must hold at any scale — a refusal that must be refused, a record that must be written, a
+result that must equal its sequential equivalent. It is *measurement sanity* if it only establishes
+that the benchmark measured what it claims: that the fixture really held 100,000 records, that the
+harness's own re-derivation of a formula actually walked the whole world, that an allocation sample
+was nonzero.
+
+| Harness | Correctness invariants it asserts | Already covered on `build` by |
+| --- | --- | --- |
+| `MeasureKinshipCostTest` | a deep ancestry cycle is rejected, without mutating the candidate parent | `KinshipTest.rejectsSelfDuplicateMissingThirdParentAndDirectAncestryCyclesWithoutMutation` |
+| `MeasureBirthCostTest` | a refused birth creates no person and appends no fact; the born person really has its parents, birth time, household and `PersonBorn` fact, in memory and after a reload | `BirthTest.aDeadPersonCannotBeRecordedAsAParent`, and the round-trip assertions in `BirthTest` |
+| `MeasureLogicalDeathCostTest` | a repeated death is refused and appends no second fact; a death retains the identity, stamps the fact at the current tick and leaves an unknown birth time empty | `LogicalDeathTest.repeatedLogicalDeathAppendsNoSecondFact` |
+| `MeasureOccupationCostTest` | `workersIn`, `workersOfKind` and `workersAtWorkplace` return exactly the right people; an unassigned person is in no labor query; an unknown workplace has none | `OccupationTest.aDeadWorkerIsExcludedFromEveryLaborQueryButKeepsTheirRecord` |
+| `MeasureSemanticLocationCostTest` | an `at_home` location resolves to the home's logical anchor, an `at_settlement` one to the settlement's, and both survive abstraction and reload | `SemanticLocationTest.settlementAndHomeLocationsSurviveAbstractionAndSaveReloadWithoutInferringResidence` |
+| `MeasureTemporalCostTest` | advancing time replaces no person record and changes no person | `TemporalIdentityTest.temporalIdentityLeavesKinshipHouseholdsAndProjectionStateUntouched` |
+| `MeasureWorkRoutineCostTest` | every member of a cohort is actually moved, the cohort commit preserves creation order, and every worker resolves to their workplace's anchor | `WorkRoutineTest.theBatchCommitMovesACohortAndPreservesCreationOrder` |
+| `MeasureResourceLedgerCostTest` | a refused debit leaves the whole settlement record identical, not merely the number; a credit is an exact addition | `ResourceAccountingTest.anOverdraftIsRefusedAndLeavesTheLedgerExactlyAsItWas` |
+| `MeasureFoodProductionCostTest` | production is `min(laborers x rate, capacity)`, and the yield reaches the ledger | `FoodProductionTest.theFormulaIsTheMinimumOfALaborTermAndACapacityTerm` |
+| `MeasureHouseholdConsumptionCostTest` | demand is one unit per living household member, the debited amount is `min(demand, available)`, and a settlement never goes negative | `HouseholdConsumptionTest.sufficientFoodIsDebitedExactlyAndExactStockReachesZero` |
+| `MeasureHouseholdFoodAllocationCostTest` | an abundant store fulfils every household with no shortfall; a scarce one divides proportionally; the allocations sum to what was consumed | `HouseholdFoodAllocationTest.aStoreThatCoversTheDemandGivesEveryHouseholdAllOfIt` and the invariant cases beside it |
+| `MeasureFoodSecurityCostTest` | the batch and the single-record loop leave identical households; every household is written a result; a first short day starts a streak at one and a fed day at zero | `HouseholdFoodSecurityTest.theBatchEqualsTheSameResultsAppliedOneAtATime` and the first-day cases beside it |
+
+**Nothing was promoted, because nothing needed to be.** Every correctness claim above already had a
+small-form test on `build`, so promoting a copy would have been the duplication this file's rules
+forbid. The harnesses keep their assertions: at scale they are the same invariants, and running them
+at 100,000 households is a real check that a small-form test cannot make.
+
+**What is left behind is genuinely scale-dependent or genuinely about the benchmark.** The
+assertions that stay are:
+
+- fixture size — "the fixture is the size under test", "2,000 households at 1,000 settlements";
+- the harness's own re-derivations — `laborerCounts` and `demandBySettlement` are the *harness's*
+  copies of the production formulas, and their bucket-count assertions check that the benchmark
+  walked the whole world rather than that production does;
+- scale-shaped arithmetic — 1,000 short and 1,000 fed across the world, 200,000 households, the
+  remainder ranking at 128 households per settlement;
+- sanity of the sample — a nonzero allocation, a timing that actually ran, a batch/naive
+  comparison that is only meaningful at a size where both are affordable.
+
+**One oddity, recorded rather than quietly fixed.**
+`MeasureResourceLedgerCostTest.aRefusedCreditChangesNothing` is not a benchmark at all: it builds
+four settlements and takes no measurement, and it is duplicated by
+`ResourceAccountingTest.anOverdraftIsRefusedAndLeavesTheLedgerExactlyAsItWas`. It is left in place
+because deleting it is a change to a harness and out of scope here, but it is redundant, and the
+next person to touch that file should remove it.
+
 ## Invariants: what this suite defends
 
 Two lists, and the distinction between them is the point.

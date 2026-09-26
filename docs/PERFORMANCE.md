@@ -82,8 +82,12 @@ check still runs on `check`.
 A harness failure fails `performanceTest` and nothing else, which is deliberate: a timing figure
 that moved is a reason to re-measure, not a reason to block someone else's commit. Several harnesses
 assert real correctness properties as well as printing numbers, and those assertions *are* enforced —
-the same run fails just as hard for a wrong answer as for a slow one. See
-[TESTING.md](TESTING.md#correctness-and-measurement-are-different-tasks) for the full comparison.
+the same run fails just as hard for a wrong answer as for a slow one.
+
+**Every correctness invariant a harness asserts also has a small-form test on `build`**, so nothing
+load-bearing left the ordinary build when the harnesses did. The full claim-by-claim mapping is in
+[TESTING.md](TESTING.md#the-harnesses-assertions-audited); it was established by reading each
+harness, not by assuming the symmetry between a harness and a test class of the same name.
 
 ## Measured: the daily population pass
 
