@@ -296,7 +296,7 @@ class BuildingConstructionTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionNine);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(10, migrated.dataVersion());
+        assertEquals(11, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(List.of(unbuilt), migrated.buildings(),
                 "a migration stamps the version and carries the payload forward unchanged");

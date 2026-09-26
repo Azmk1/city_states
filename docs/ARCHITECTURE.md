@@ -35,6 +35,7 @@ has an argument attached.
                 ├── Persons / Person                 state, never ticked
                 ├── Buildings / Building             state, never ticked
                 │     └── Construction / projection  two progress records, in that order
+                ├── Households / Household           state, never ticked; members + optional home
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
                 └── SimulationData + migrations      the persisted projection
@@ -49,6 +50,7 @@ has an argument attached.
                                   commit per poll rather than one per building
               BuildingBlocks      the one block <-> kind translation
               MinecraftWorldView read-only adapter onto one level
+              HouseholdSummary   the one phrasing of how a world's households stand
               SimulationDataCodec maps SimulationData to NBT
               SimulationCommands  gamemaster-gated inspection and founding
 ```
@@ -98,11 +100,19 @@ a distant settlement is legitimate; a settlement that stops existing while nobod
 
 ### The pure simulation owns civilization-scale logical truth
 
-**Current.** `Settlements`, `Persons` and `WorldHistory` are the authoritative model. Everything else
-is derived or observed. The core holds settlements, people, the clock and history, and the glue can
+**Current.** `Settlements`, `Persons`, `Buildings`, `Households` and `WorldHistory` are the
+authoritative model. Everything else
+is derived or observed. The core holds settlements, people, buildings, households, the clock and
+history, and the glue can
 read them but not write them: every mutation goes through a domain operation on
 `WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
-[ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md)).
+[ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
+[ADR-0014](adr/0014-households.md)).
+
+A household is the sharpest current case of the principle, because nothing physical can even
+*hint* at one: who lives with whom, and which building they live in, is state the model was told
+and never state the world can be read for. A person is a member of a household because a domain
+operation said so, and no amount of observing entities, blocks or chunks could establish it.
 
 ### Minecraft physical state can create legitimate observations
 
@@ -228,7 +238,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 8. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 11. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data

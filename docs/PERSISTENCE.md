@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `10`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `11`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -82,13 +82,19 @@ payload is `SimulationData`:
 | `buildings[].conflict` | compound | The one cell that stopped a conflicted projection. Present only when the status is `conflicted`. |
 | `buildings[].conflict.x`, `buildings[].conflict.y`, `buildings[].conflict.z` | int | Blueprint offsets of that cell. |
 | `buildings[].conflict.observed` | string | The kind actually found in that cell. |
+| `households` | list of compound | Every logical household, in creation order. Absent before schema 11, where it means no households existed. |
+| `households[].id` | long | Stable `HouseholdId`, `>= 1`; never derived from a person, a building or a chunk. |
+| `households[].settlement` | long | Existing settlement id the household belongs to. |
+| `households[].members` | list of long | The people in the household, in the order they joined. May be empty. |
+| `households[].home` | long | Building the household lives in. **Absent** when it has no home. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
 in a serialiser.
 
-**`settlements`, `people`, `buildings` and `history` are always written, including when empty.** A
-document this build writes has all four fields whether or not there is anything in them, so a reader
+**`settlements`, `people`, `buildings`, `households` and `history` are always written, including
+when empty.** A document this build writes has all five fields whether or not there is anything in
+them, so a reader
 learns the schema's shape from the file rather than from the version number plus an assumption.
 Defaultable
 scalar fields are explicit too: every person has `life_state`, and every history fact has `type`.
@@ -125,6 +131,14 @@ by a player loads back as complete, because the model was never updated to say o
 the trade the slice makes in exchange for a building existing independently of its blocks, and it is
 why a conflicted projection is persisted rather than resolved.
 
+A household is the same kind of record one level further out. It persists its identity, its
+settlement, an ordered list of member ids and one optional building id, and **nothing about where
+anyone or anything is**: no coordinate, no bed, no block, no entity and no chunk. That is what makes
+`household → home building → anchor` the whole of residence, and it is why a household survives its
+home never having been projected, its members never having been materialized and its chunks never
+having been loaded. It also means a home whose blocks were demolished by a player loads back
+unchanged, for exactly the reason a demolished building loads back complete.
+
 ### Schema history
 
 | Version | Shape | Written by |
@@ -138,7 +152,8 @@ why a conflicted projection is persisted rather than resolved.
 | 7 | + `people` with projection epoch/active state | the player-interest/person-projection build |
 | 8 | + person `life_state`; typed `settlement_founded` / `person_died` history | the terminal-death build |
 | 9 | + `buildings`, with per-cell projection progress and an optional conflict | the building-projection build |
-| 10 | + `construction_work` / `construction_required` on each building | this build |
+| 10 | + `construction_work` / `construction_required` on each building | the logical-construction build |
+| 11 | + `households`, with an ordered member list and an optional home building | the household build |
 
 ## When it is written
 
@@ -177,10 +192,25 @@ most a hard crash can lose is a few minutes of simulation.
    its construction. The alternative default — not started — was considered and rejected: it would
    have made every existing world's buildings re-construct for three in-game hours, which is a claim
    the file cannot support ([ADR-0012](adr/0012-logical-construction.md)).
+
+   A missing `households` list decodes as empty, and it is the one default here that **cannot** be
+   wrong about anything it silently replaces, because no household can be deduced from a world's
+   other data. A pre-schema-11 world recorded who lived with whom in no form at all: settlement
+   membership is not household membership, and two people in the same settlement are not thereby
+   living together. The migration therefore invents nothing — no household, no member, no home — and
+   it is not permitted to ([ADR-0014](adr/0014-households.md)). That is the difference between a
+   readable absence and a fabricated one, and it is why schema 11 needed no defaulting rule for a
+   field that *means* something.
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
-4. `Settlements.restore(...)` rebuilds settlements and `Persons.restore(...)` rebuilds people,
-   rejecting duplicate identities and missing settlement references.
+4. `Settlements.restore(...)` rebuilds settlements, `Persons.restore(...)` rebuilds people and
+   `Buildings.restore(...)` rebuilds buildings, rejecting duplicate identities and missing settlement
+   references; `Households.restore(...)` rebuilds households in persisted order, rejecting duplicate
+   household ids, people claimed by two households, or a building claimed as two homes.
+   Both before and after that, `SimulationData`'s own constructor checks every household against the
+   settlements, people and buildings in the same document: an unknown settlement, an unknown member,
+   an unknown home, a member or home from a different settlement, a person in two households or a
+   building that is the home of two is a document we do not understand, not one to repair.
 5. `WorldHistory.restore(...)` rebuilds the closed fact union, rejecting unknown types, facts that
    are out of chronological order, and death facts that do not carry a dead snapshot.
 6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
@@ -211,6 +241,10 @@ most a hard crash can lose is a few minutes of simulation.
 | An unknown history `type` | Same as above. The persisted union is closed; the reader does not guess which payload shape was intended. |
 | A founding fact whose `at` disagrees with its settlement's `founded_at` | Same as above. Two answers to the same question; guessing which is right would edit a world's history. |
 | A dead person with an active projection, or a death fact carrying a living person | Same as above. Death is terminal and one exact projection generation owns the transition. |
+| A household referencing a missing settlement, an unknown member, or an unknown home building | Same as above. The references are the household; a household with an invented owner or an invented resident is not the household that was written. |
+| A household member or home from a different settlement than the household | Same as above. The same rule as a person's settlement, one level further out. |
+| A person who is a member of two households, or a building that is the home of two | Same as above. Membership and residence are single facts, and a file holding two answers is not silently resolved by keeping the first. |
+| A duplicate household id | Same as above. Two households sharing an id would shadow each other in any index. |
 
 The common rule: a file we do not fully understand is never written over. The cost is one session of
 simulation progress and a log line for the operator; the alternative is silently replacing a
@@ -242,23 +276,31 @@ migration that has to transform data. **A step always produces the literal versi
 `CURRENT_VERSION`, so that a later version 3 does not retroactively change what v1 upgrades to.
 
 Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population), version 4 → 5
-(subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), and version 7 → 8 (life state
-and typed history) are the same shape for the same reason, plus the standing rule below.
+(subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), version 7 → 8 (life state
+and typed history), version 8 → 9 (buildings with per-cell projection progress), version 9 → 10
+(construction progress) and version 10 → 11 (households) are the same shape for the same reason,
+plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
 settlements, no dimension meant the overworld, no history meant nothing recorded, no population or
 capacity meant the founding baseline, no seed meant the documented legacy default, no people list
-meant no people, no person life state meant alive, and no fact type meant the sole founding type — so
+meant no people, no person life state meant alive, no fact type meant the sole founding type, no
+building list meant no buildings and no household list meant no households — so
 by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
 world with settlements and no history migrates to a v3 world with settlements and **no history**,
 even though every founding time is known and a fact could be reconstructed from it. History means
-"this was recorded", not "this can be deduced". A step must also never drop a field it did not
+"this was recorded", not "this can be deduced". The same sentence is why a pre-schema-11 world gains
+no households: they would have to be deduced from who shares a settlement. A step must also never
+drop a field it did not
 create, even if the old schema looks like it could not have contained it. See
 [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
 [adr/0006-world-history.md](adr/0006-world-history.md),
 [adr/0007-population.md](adr/0007-population.md),
-[adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md) and
-[adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md).
+[adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md),
+[adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md),
+[adr/0011-building-projection.md](adr/0011-building-projection.md),
+[adr/0012-logical-construction.md](adr/0012-logical-construction.md) and
+[adr/0014-households.md](adr/0014-households.md).
 
 **Renaming or restructuring a field.** Bump the version and migrate. The field names in
 `PersistedFields` are contract, not implementation detail.

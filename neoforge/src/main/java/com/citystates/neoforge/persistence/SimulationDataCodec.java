@@ -14,6 +14,8 @@ import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
@@ -44,7 +46,8 @@ import java.util.Optional;
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
  *       location and no history, schema 3 files have no population, schema 4 files have no
  *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
- *       files have no buildings, and schema 9 files have no construction progress on a building; all
+ *       files have no buildings, schema 9 files have no construction progress on a building, and
+ *       schema 10 files have no households; all
  *       of them must still decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
@@ -246,6 +249,34 @@ final class SimulationDataCodec {
                             new Construction(constructionWork, constructionRequired),
                             new BuildingProjection(claimedMask, status, conflict))));
 
+    /**
+     * A logical household: identity, settlement, members and an optional home.
+     *
+     * <p>Members are a list of person ids in membership order, and the home is a building id, so
+     * nothing here is a coordinate, a chunk or an entity. Note what is <b>not</b> written: no
+     * reverse relationship, no member count, no residence position and no copy of a person or a
+     * building. A household names what it holds, and everything else is derived on load — which is
+     * what keeps one canonical direction on disk as well as in memory.
+     *
+     * <p>The home is written only when there is one. A household with no home is a complete,
+     * ordinary household, so unlike a seed or a construction counter there is nothing to default —
+     * see {@code docs/adr/0014-households.md}.
+     */
+    private static final Codec<Household> HOUSEHOLD_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    Codec.LONG.fieldOf(PersistedFields.HOUSEHOLD_ID)
+                            .forGetter(household -> household.id().value()),
+                    Codec.LONG.fieldOf(PersistedFields.HOUSEHOLD_SETTLEMENT)
+                            .forGetter(household -> household.settlementId().value()),
+                    Codec.LONG.listOf().fieldOf(PersistedFields.HOUSEHOLD_MEMBERS)
+                            .forGetter(household -> household.members().stream().map(PersonId::value).toList()),
+                    Codec.LONG.optionalFieldOf(PersistedFields.HOUSEHOLD_HOME)
+                            .xmap(optional -> optional.map(BuildingId::of),
+                                    home -> home.map(BuildingId::value))
+                            .forGetter(Household::home))
+            .apply(instance, (id, settlement, members, home) -> new Household(
+                    HouseholdId.of(id), SettlementId.of(settlement),
+                    members.stream().map(PersonId::of).toList(), home)));
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
@@ -348,6 +379,11 @@ final class SimulationDataCodec {
                     // building or any projection progress; the current writer always emits it.
                     optionalOnReadAlwaysWritten(BUILDING_CODEC, PersistedFields.BUILDINGS)
                             .forGetter(SimulationData::buildings),
+                    // Tolerated as absent because schemas 1 to 10 had no logical households. Absent
+                    // can only have meant an empty list, so upgrading a world never manufactures a
+                    // household, a membership or a residence; the current writer always emits it.
+                    optionalOnReadAlwaysWritten(HOUSEHOLD_CODEC, PersistedFields.HOUSEHOLDS)
+                            .forGetter(SimulationData::households),
                     // Tolerated as absent because schemas 1 and 2 had no history. Absent meant
                     // nothing had been recorded, which is exactly what those versions meant — and it
                     // means loading an old world adds no facts it never recorded.

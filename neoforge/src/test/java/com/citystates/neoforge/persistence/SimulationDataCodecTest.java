@@ -2,7 +2,6 @@ package com.citystates.neoforge.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -31,6 +30,8 @@ import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -39,6 +40,7 @@ import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.List;
+import java.util.Optional;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtOps;
@@ -200,9 +202,13 @@ class SimulationDataCodecTest {
 
         assertTrue(encoded.contains(PersistedFields.SETTLEMENTS));
         assertTrue(encoded.contains(PersistedFields.PEOPLE));
+        assertTrue(encoded.contains(PersistedFields.BUILDINGS));
+        assertTrue(encoded.contains(PersistedFields.HOUSEHOLDS));
         assertTrue(encoded.contains(PersistedFields.HISTORY));
         assertTrue(encoded.getList(PersistedFields.SETTLEMENTS).orElseThrow().isEmpty());
         assertTrue(encoded.getList(PersistedFields.PEOPLE).orElseThrow().isEmpty());
+        assertTrue(encoded.getList(PersistedFields.BUILDINGS).orElseThrow().isEmpty());
+        assertTrue(encoded.getList(PersistedFields.HOUSEHOLDS).orElseThrow().isEmpty());
         assertTrue(encoded.getList(PersistedFields.HISTORY).orElseThrow().isEmpty());
         assertEquals(SimulationData.fresh(), decode(encoded));
     }
@@ -951,6 +957,168 @@ class SimulationDataCodecTest {
         assertTrue(rejected, what + " must not decode successfully");
     }
 
+    // ------------------------------------------------------------------------------------------
+    // Households
+    // ------------------------------------------------------------------------------------------
+
+    @Test
+    void roundTripsHouseholdsThroughNbt() {
+        SimulationData data = dataWithHouseholds();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(2, decoded.households().size());
+        Household housed = decoded.households().get(0);
+        assertEquals(HouseholdId.of(1L), housed.id());
+        assertEquals(SettlementId.of(1L), housed.settlementId());
+        assertEquals(List.of(PersonId.of(2L), PersonId.of(1L)), housed.members(),
+                "membership order is written and read back exactly as it was: not sorted, not hashed");
+        assertEquals(Optional.of(BuildingId.of(1L)), housed.home());
+        assertTrue(decoded.households().get(1).home().isEmpty(),
+                "a household with no home comes back with no home, not with a different one");
+        assertTrue(decoded.households().get(1).members().isEmpty());
+    }
+
+    /** Household fields use the stable vocabulary declared by the core. */
+    @Test
+    void writesTheHouseholdFieldNamesTheCoreDeclares() {
+        CompoundTag document = encode(dataWithHouseholds());
+        CompoundTag housed = household(document, 0);
+        CompoundTag homeless = household(document, 1);
+
+        assertTrue(document.contains(PersistedFields.HOUSEHOLDS));
+        assertTrue(housed.contains(PersistedFields.HOUSEHOLD_ID));
+        assertTrue(housed.contains(PersistedFields.HOUSEHOLD_SETTLEMENT));
+        assertTrue(housed.contains(PersistedFields.HOUSEHOLD_MEMBERS));
+        assertTrue(housed.contains(PersistedFields.HOUSEHOLD_HOME));
+        assertTrue(homeless.contains(PersistedFields.HOUSEHOLD_ID));
+        assertTrue(homeless.contains(PersistedFields.HOUSEHOLD_SETTLEMENT));
+        assertTrue(homeless.contains(PersistedFields.HOUSEHOLD_MEMBERS));
+    }
+
+    /**
+     * A household with no home omits the field rather than writing an empty one.
+     *
+     * <p>The same shape as a building's conflict: genuine absent-or-present data, where "no home" is
+     * a complete ordinary state and saying so by leaving the field out is the honest encoding. It is
+     * deliberately not one of the defaultable fields, whose absence has to mean something specific
+     * for every schema — see {@link #dataWithHouseholds()} for the pair this asserts on.
+     */
+    @Test
+    void writesAHouseholdWithNoHomeWithoutAHomeField() {
+        CompoundTag document = encode(dataWithHouseholds());
+
+        assertTrue(household(document, 0).contains(PersistedFields.HOUSEHOLD_HOME));
+        assertFalse(household(document, 1).contains(PersistedFields.HOUSEHOLD_HOME),
+                "a homeless household must not write a home field at all");
+    }
+
+    /** The member list is always written, including when it is empty, so the shape never varies. */
+    @Test
+    void writesTheMemberListEvenWhenThereAreNoMembers() {
+        CompoundTag document = encode(dataWithHouseholds());
+
+        assertTrue(household(document, 0).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .size() == 2);
+        assertTrue(household(document, 1).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .isEmpty(), "an empty member list is still a member list");
+    }
+
+    /**
+     * A world written before households existed loads with no households.
+     *
+     * <p>The compatibility guarantee an older world depends on: nothing is invented. A v10 file has
+     * people and buildings and no notion of who lives with whom or where, and the only honest
+     * reading of that absence is that nobody's domestic arrangement was ever recorded.
+     */
+    @Test
+    void decodesAVersionTenWithoutHouseholdsAsAnEmptyList() {
+        CompoundTag writtenByVersionTen = encode(dataWithHouseholds());
+        writtenByVersionTen.putInt(PersistedFields.DATA_VERSION, 10);
+        writtenByVersionTen.remove(PersistedFields.HOUSEHOLDS);
+
+        SimulationData decoded = decode(writtenByVersionTen);
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertTrue(migrated.households().isEmpty(), "loading an old world must not invent a household");
+        assertEquals(2, migrated.people().size(), "and must not disturb the people it does have");
+        assertEquals(2, migrated.buildings().size());
+
+        CompoundTag reSaved = encode(migrated);
+        assertTrue(reSaved.contains(PersistedFields.HOUSEHOLDS),
+                "a migrated world now records its empty household list explicitly");
+        assertTrue(reSaved.getList(PersistedFields.HOUSEHOLDS).orElseThrow().isEmpty());
+    }
+
+    /**
+     * A household that names somebody the world does not have is an unreadable document.
+     *
+     * <p>Asserted on the result rather than on an exception, because a corrupt reference is refused
+     * by the core's validation while a malformed field would be a codec error: both leave the loader
+     * with a file it must keep and start read-only, which is the single property that matters.
+     */
+    @Test
+    void rejectsAHouseholdNamingAnUnknownPerson() {
+        CompoundTag document = encode(dataWithHouseholds());
+        document.remove(PersistedFields.PEOPLE);
+
+        assertUndecodable(document, "a household naming a person the world does not have");
+    }
+
+    @Test
+    void rejectsAHouseholdInAMissingSettlement() {
+        CompoundTag document = encode(dataWithHouseholds());
+        household(document, 0).putLong(PersistedFields.HOUSEHOLD_SETTLEMENT, 99L);
+
+        assertUndecodable(document, "a household in a settlement the world does not have");
+    }
+
+    @Test
+    void rejectsACrossSettlementMemberAndAHomeInAnotherSettlement() {
+        CompoundTag crossSettlementMember = encode(dataWithHouseholds());
+        household(crossSettlementMember, 0).putLong(PersistedFields.HOUSEHOLD_SETTLEMENT, 2L);
+        assertUndecodable(crossSettlementMember,
+                "a household whose member belongs to another settlement");
+
+        CompoundTag missingHome = encode(dataWithHouseholds());
+        household(missingHome, 0).putLong(PersistedFields.HOUSEHOLD_HOME, 99L);
+        assertUndecodable(missingHome, "a household whose home does not exist");
+
+        // The other settlement and its building exist, so this checks a real cross-settlement home
+        // rather than a dangling reference.
+        CompoundTag crossSettlementHome = encode(dataWithHouseholds());
+        household(crossSettlementHome, 0).putLong(PersistedFields.HOUSEHOLD_HOME, 2L);
+        assertUndecodable(crossSettlementHome, "a household whose home belongs to another settlement");
+    }
+
+    @Test
+    void rejectsDuplicateHouseholdIdsMembersAndHomesFromNbt() {
+        CompoundTag duplicateId = encode(dataWithHouseholds());
+        household(duplicateId, 1).putLong(PersistedFields.HOUSEHOLD_ID, 1L);
+        assertUndecodable(duplicateId, "duplicate household ids");
+
+        CompoundTag duplicateMember = encode(dataWithHouseholds());
+        household(duplicateMember, 1).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(2L));
+        assertUndecodable(duplicateMember, "a person in two households");
+
+        CompoundTag duplicateHome = encode(dataWithHouseholds());
+        household(duplicateHome, 1).putLong(PersistedFields.HOUSEHOLD_HOME, 1L);
+        assertUndecodable(duplicateHome, "one building assigned as two households' home");
+
+        CompoundTag duplicateMemberInRecord = encode(dataWithHouseholds());
+        household(duplicateMemberInRecord, 0).getList(PersistedFields.HOUSEHOLD_MEMBERS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(2L));
+        assertUndecodable(duplicateMemberInRecord, "a household listing the same person twice");
+    }
+
+    /** The household list in a freshly encoded document, so a test can corrupt one field. */
+    private static CompoundTag household(CompoundTag document, int index) {
+        return (CompoundTag) document.getList(PersistedFields.HOUSEHOLDS).orElseThrow().get(index);
+    }
+
     /** A building may not reference a settlement the world does not have. */
     @Test
     void rejectsABuildingReferencingAMissingSettlement() {
@@ -964,6 +1132,34 @@ class SimulationDataCodecTest {
                         List.of(), List.of(orphan), List.of()));
 
         assertTrue(thrown.getMessage().contains("missing settlement"));
+    }
+
+    /**
+     * Two settlements, two people, one building and two households: one housed with both members in
+     * a deliberate non-creation order, and one with neither a member nor a home.
+     *
+     * <p>Built directly rather than through a simulation, because what is under test is the codec:
+     * the fixture's job is to hold a value in every field the encoding has to carry, including the
+     * two absences (no home, no members) that a "write everything" codec would flatten.
+     */
+    private static SimulationData dataWithHouseholds() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        settlements.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
+        Person lucia = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 0L, false);
+        Person marco = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), 0L, false);
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, Construction.starting(),
+                BuildingProjection.notStarted());
+        Building ravennaHall = new Building(BuildingId.of(2L), BuildingType.HALL, SettlementId.of(2L),
+                WorldPosition.overworld(-40, 200), 70, Construction.starting(),
+                BuildingProjection.notStarted());
+        Household housed = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(2L), PersonId.of(1L)), Optional.of(BuildingId.of(1L)));
+        Household homeless = new Household(HouseholdId.of(2L), SettlementId.of(1L), List.of(),
+                Optional.empty());
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(lucia, marco), List.of(hall, ravennaHall), List.of(housed, homeless), List.of());
     }
 
     private static SimulationData dataWithBuilding() {

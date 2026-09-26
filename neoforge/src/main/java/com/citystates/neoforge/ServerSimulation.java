@@ -10,6 +10,7 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlements;
@@ -73,6 +74,7 @@ public final class ServerSimulation {
         Settlements settlements = Settlements.empty();
         Persons persons = Persons.empty();
         Buildings buildings = Buildings.empty();
+        Households households = Households.empty();
         WorldHistory history = WorldHistory.empty();
         boolean persistent = true;
         try {
@@ -81,6 +83,7 @@ public final class ServerSimulation {
             settlements = Settlements.restore(restored.settlements());
             persons = Persons.restore(restored.people());
             buildings = Buildings.restore(restored.buildings());
+            households = Households.restore(restored.households());
             history = WorldHistory.restore(restored.history());
             if (onDisk.dataVersion() != restored.dataVersion()) {
                 CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
@@ -99,6 +102,7 @@ public final class ServerSimulation {
             settlements = Settlements.empty();
             persons = Persons.empty();
             buildings = Buildings.empty();
+            households = Households.empty();
             history = WorldHistory.empty();
             CityStatesMod.LOGGER.error("Could not read persisted simulation data: {}", e.getMessage());
             CityStatesMod.LOGGER.error(
@@ -112,7 +116,7 @@ public final class ServerSimulation {
         SimulationRandom random = new SimulationRandom(restored.seed());
         SimulationContext context = new SimulationContext(
                 SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random,
-                persons, buildings);
+                persons, buildings, households);
 
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
         // coarse cadence: population once per simulated day, subsistence drift once every ten days,
@@ -136,11 +140,12 @@ public final class ServerSimulation {
         }
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
-                        + "{} person(s), {} building(s), {} historical fact(s), {} subsystem(s), seed={}, "
+                        + "{} person(s), {} building(s), {} household(s), {} historical fact(s), "
+                        + "{} subsystem(s), seed={}, "
                         + "persistent={}, invalidated projection(s)={}, building construction: {}, "
-                        + "building projections: {})",
+                        + "building projections: {}, households: {})",
                 simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(),
-                buildings.size(), history.size(),
+                buildings.size(), households.size(), history.size(),
                 simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections,
                 // Both halves are reported because they can legitimately disagree: a half-built
                 // projection is resumed by the poll from exactly this state, and a building whose
@@ -148,7 +153,11 @@ public final class ServerSimulation {
                 // operator sees that a restart picked up where it left off rather than starting
                 // again.
                 BuildingSummary.constructions(buildings.all()),
-                BuildingSummary.projections(buildings.all()));
+                BuildingSummary.projections(buildings.all()),
+                // Households are reported for the same reason: nothing in the game shows them, so a
+                // world whose households came back is only visible in this line. This was the gap
+                // that made a command surface necessary in the first place.
+                HouseholdSummary.describe(households.all()));
     }
 
     @SubscribeEvent
@@ -199,6 +208,7 @@ public final class ServerSimulation {
                 simulation.settlements().all(),
                 simulation.persons().all(),
                 simulation.buildings().all(),
+                simulation.households().all(),
                 simulation.history().all()));
     }
 

@@ -221,6 +221,41 @@ record Construction(long work, long required)
   schedule or cause behind it, and the record says so rather than implying a model that does not
   exist. See [ADR-0012](adr/0012-logical-construction.md).
 
+## Household
+
+A household is a persistent group of people with a settlement and, optionally, a home. It exists
+for the same reason a building does: it is a fact about the world that no block, entity or chunk can
+hold.
+
+```java
+record Household(HouseholdId id, SettlementId settlementId, List<PersonId> members,
+        Optional<BuildingId> home)
+```
+
+- `HouseholdId` is `max(existing) + 1`, like every other logical id, so it comes from no person, no
+  building and no clock.
+- The members are `PersonId`s in the order they joined, and the order is part of the record. A
+  household enumerates the same way in every process because the list is carried explicitly rather
+  than rebuilt from a set.
+- The home is a **building id**, not a position. Where the building stands is the building's own
+  record, so residence is `person → household → building → anchor` and no x/z is duplicated into the
+  person or the household. This is what the open question below calls a semantic location, taken
+  exactly one step: the goal is not "a person is at (x, z)" but "a person is in a household, and the
+  household is in a building".
+- **Nothing in the record can be materialized, loaded or unloaded.** A household whose every member
+  is abstract, whose home has never been projected and whose chunks have never been loaded is a
+  complete, normal household. This is the slice's whole claim, and it is the same claim the building
+  slice makes, one level up.
+- Membership is one fact, held in one direction: a household names its members, and "which household
+  is this person in" is a scan ([ADR-0014](adr/0014-households.md)). There is no reverse field to
+  keep in step, and no bed, no ownership, no rent and no economics.
+- A dead person stays a member. The household keeps the identity of somebody who has died because
+  the record is of who belonged to it, and removing them would be a modelling decision nobody has
+  needed yet — V0 has no operation that removes a member at all.
+- Households are state, not a system. Nothing ticks them, no subsystem reads them, and the only
+  things that change them are the operator commands and whatever future rule gives a settlement its
+  households ([ADR-0014](adr/0014-households.md)).
+
 ## `WorldPosition`
 
 A dimension id plus X and Z block coordinates, bounded to the vanilla world limit. It is **not** a
@@ -292,8 +327,9 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 ## Persistence projection
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
-history. It is deliberately not the live model — a projection is a stable contract, the model is
-free to refactor. Schema is at version 8. See [PERSISTENCE.md](PERSISTENCE.md) and
+buildings, households, history. It is deliberately not the live model — a projection is a stable
+contract, the model is
+free to refactor. Schema is at version 11. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -302,8 +338,8 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death. Age, family, jobs, dialogue, AI and health simulation remain absent. |
-| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death, and a minimal `Household` proves persistent membership and residence. Age, marriage, parentage, births, genealogy, jobs, schedules, dialogue, AI and health simulation remain absent. |
+| Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |
 | Deletion of settlements | The moment a settlement can cease to exist, `max(id) + 1` needs a persisted high-water mark — a schema change. |
@@ -318,7 +354,10 @@ Recorded so they stay decisions:
   current rule is intentionally the smallest one that supports interest: a person is relevant at its
   settlement's x/z anchor, and height is resolved from ready Minecraft terrain only at projection
   time. Independent travel, territory, buildings or multiple places require a deliberately different
-  location model rather than silently overloading the anchor.
+  location model rather than silently overloading the anchor. Households narrow this question without
+  answering it: `person → household → home building → anchor` is now expressible and persisted, so a
+  future interest rule can ask where somebody lives rather than only which settlement they belong to,
+  but nothing reads it yet and no person's own record gained a location.
 - **What owns settlement mutation beyond population and drift?** Founding is `WorldSimulation`;
   population and capacity are their subsystems. Rename, move, merge and destruction have no owner
   and need one explicitly.

@@ -12,6 +12,8 @@ import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
@@ -103,6 +105,7 @@ public final class SimulationCommands {
                                 .executes(SimulationCommands::inspectSettlement)))
                 .then(personCommands())
                 .then(buildingCommands())
+                .then(householdCommands())
                 .then(Commands.literal("found")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("x", IntegerArgumentType.integer())
@@ -167,6 +170,29 @@ public final class SimulationCommands {
                 .then(Commands.literal("project")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::projectBuilding)));
+    }
+
+    private static LiteralArgumentBuilder<CommandSourceStack> householdCommands() {
+        return Commands.literal("household")
+                .then(Commands.literal("create")
+                        .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::createHousehold)))
+                .then(Commands.literal("member")
+                        .then(Commands.literal("add")
+                                .then(Commands.argument("household", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("person", LongArgumentType.longArg(1L))
+                                                .executes(SimulationCommands::addHouseholdMember)))))
+                .then(Commands.literal("home")
+                        .then(Commands.literal("assign")
+                                .then(Commands.argument("household", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("building", LongArgumentType.longArg(1L))
+                                                .executes(SimulationCommands::assignHouseholdHome))))
+                        .then(Commands.literal("clear")
+                                .then(Commands.argument("household", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::clearHouseholdHome))))
+                .then(Commands.literal("info")
+                        .then(Commands.argument("id", LongArgumentType.longArg(1L))
+                                .executes(SimulationCommands::inspectHousehold)));
     }
 
     private static CompletableFuture<Suggestions> suggestBuildingTypes(
@@ -410,6 +436,101 @@ public final class SimulationCommands {
         }
     }
 
+    private static int createHousehold(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        try {
+            Household household = simulation.createHousehold(settlementId);
+            activeSave(source);
+            return reply(source, createdHouseholdLines(household));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int addHouseholdMember(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
+        PersonId personId = PersonId.of(LongArgumentType.getLong(context, "person"));
+        try {
+            Household household = simulation.addHouseholdMember(householdId, personId);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Person " + personId.value() + " joined household " + householdId.value() + ".",
+                    householdStateLine(household)));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int assignHouseholdHome(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
+        BuildingId buildingId = BuildingId.of(LongArgumentType.getLong(context, "building"));
+        try {
+            Household household = simulation.assignHouseholdHome(householdId, buildingId);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Household " + householdId.value() + " lives in building " + buildingId.value() + ".",
+                    householdStateLine(household),
+                    "The building needs no blocks for this: residence is logical state, so the household"
+                            + " lives there whether or not the construction has finished and whether or"
+                            + " not its chunk has ever been loaded."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int clearHouseholdHome(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
+        try {
+            Household household = simulation.clearHouseholdHome(householdId);
+            activeSave(source);
+            return reply(source, List.of(
+                    "Household " + householdId.value() + " has no home.",
+                    householdStateLine(household),
+                    "The building is untouched: it keeps existing, constructing and projecting on its own."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int inspectHousehold(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        HouseholdId id = HouseholdId.of(LongArgumentType.getLong(context, "id"));
+        List<String> lines = householdInfoLines(simulation, id);
+        if (lines == null) {
+            source.sendFailure(Component.literal("No household with id " + id.value() + "."));
+            return 0;
+        }
+        return reply(source, lines);
+    }
+
     // ------------------------------------------------------------------------------------------
     // Formatting: pure, server-free, and the part worth testing
     // ------------------------------------------------------------------------------------------
@@ -430,6 +551,11 @@ public final class SimulationCommands {
         lines.add("  buildings: " + simulation.buildings().size() + " ("
                 + BuildingSummary.projections(simulation.buildings().all()) + ")");
         lines.add("  construction: " + BuildingSummary.constructions(simulation.buildings().all()));
+        // Households are reported because nothing in the game shows them: no block, no entity and no
+        // chunk depends on them, so a world whose households came back looks identical from inside
+        // to one whose did not.
+        lines.add("  households: " + simulation.households().size() + " ("
+                + HouseholdSummary.describe(simulation.households().all()) + ")");
         lines.add("  historical facts: " + simulation.history().size());
         // The seed is here so an operator reproducing a surprising world can read it off the status
         // line and reproduce it. Read-only: there is no command that changes it.
@@ -564,6 +690,62 @@ public final class SimulationCommands {
                 "A projection stops at a cell that already holds something unexpected, preserving it."
                         + " Clear that block and run this command again to resume from the cells"
                         + " already confirmed.");
+    }
+
+    /** The lines {@code /citystates household create <settlement>} prints. */
+    static List<String> createdHouseholdLines(Household household) {
+        return List.of(
+                "Created household " + household.id().value() + " in settlement "
+                        + household.settlementId().value() + ".",
+                "It exists with no members and no home, and it is already persistent. Members and a home"
+                        + " are separate steps: `/citystates household member add " + household.id().value()
+                        + " <person>` and `/citystates household home assign " + household.id().value()
+                        + " <building>`.");
+    }
+
+    /** One line stating a household's membership and home, in the same shape everywhere it appears. */
+    static String householdStateLine(Household household) {
+        return "Household " + household.id().value() + " (settlement "
+                + household.settlementId().value() + ") has " + household.memberCount() + " member(s) and "
+                + (household.hasHome()
+                        ? "lives in building " + household.home().orElseThrow().value()
+                        : "no home")
+                + ".";
+    }
+
+    /**
+     * The lines {@code /citystates household info <id>} prints, or {@code null} for an unknown id.
+     *
+     * <p>Members are listed in membership order with their names, because an id is what the model
+     * stores and a name is what an operator recognises. A dead member is listed as dead rather than
+     * hidden: a household keeps the identity of somebody who has died, and reporting a dead member
+     * as a missing person would be the wrong kind of reassuring.
+     *
+     * <p>The home is reported with the building's type and, if it still exists, nothing else — the
+     * household knows a building id and the building knows where it is, which is the whole of the
+     * residence chain. A home that the world no longer holds is reported as missing rather than
+     * quietly dropped, because that is a state an operator should see.
+     */
+    static List<String> householdInfoLines(WorldSimulation simulation, HouseholdId id) {
+        return simulation.households().find(id).map(household -> {
+            List<String> lines = new ArrayList<>();
+            lines.add("Household " + household.id().value());
+            lines.add("  settlement: " + household.settlementId().value());
+            lines.add("  members: " + household.memberCount());
+            for (PersonId member : household.members()) {
+                lines.add("    person " + member.value() + " "
+                        + simulation.persons().find(member)
+                                .map(person -> person.name() + " (" + (person.alive() ? "alive" : "dead") + ")")
+                                .orElse("missing"));
+            }
+            lines.add("  home: " + household.home()
+                    .map(home -> "building " + home.value() + " ("
+                            + simulation.buildings().find(home).map(building -> building.type().toString())
+                                    .orElse("missing")
+                            + ")")
+                    .orElse("none"));
+            return List.copyOf(lines);
+        }).orElse(null);
     }
 
     /**

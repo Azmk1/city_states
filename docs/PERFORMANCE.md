@@ -345,6 +345,66 @@ is where a next lever would be, and it would be a change to the observation shap
 model. It is not worth pulling now: nothing in this project produces a hundred thousand buildings
 that are all simultaneously projecting, and the poll for a hundred thousand *finished* ones is 2.4 ms.
 
+## Measured: households are a lookup, a load and a scan
+
+2026-09-25, same environment, same throwaway-harness rule (the third and last one, deleted like the
+others). The question was what a household costs to find, to load and to change, because the model
+derives every reverse relation instead of storing one — `Household` names its members and its home,
+and "which household is this person in" and "who lives here" are linear scans by design. A derived
+relation is only honest if its cost is written down.
+
+The shapes: `lookup` is one `find(HouseholdId)` against a world loaded with `restore`, a million of
+them per row; `householdOf` is a scan for a person in the **last** household of the world, the worst
+case, a hundred of them; `restore` is the load path in bulk; `mutate` is a hundred member additions
+and home assignments against a world built by `restore`, so the loop is not itself the quadratic
+path; `addMember` is one addition in a world of that size.
+
+| Households | `restore` | `lookup` per call | `householdOf` per call | `mutate` per call | `addMember` (one call) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1.04 ms | 0.022 µs | 39 µs | 0.42 ms | 0.06 ms |
+| 10,000 | 3.52 ms | 0.008 µs | 104 µs | 1.93 ms | 0.63 ms |
+| 100,000 | 16.01 ms | 0.016 µs | 1.37 ms | 46.3 ms | 26.39 ms |
+
+Three things are worth taking from this table, and one of them is a limitation rather than a win.
+
+**Lookup is a hash map and stays constant.** Eighteen nanoseconds at a hundred thousand
+households, and the differences between the rows are smaller than the harness's own noise: a lookup
+does not know how big the world is.
+
+**The load path is linear and cheap.** A hundred thousand households restore in 16 ms, which is the
+same one-pass shape as settlements, people and buildings.
+
+**A mutation copies the world, and a derived scan reads it.** `addMember` in a hundred-thousand
+household world is 26.4 ms because the collection is copy-on-write — and `householdOf` is 1.4 ms
+because it walks up to every household. Both are linear in the world and independent of the
+household, which is the deliberate shape of these collections rather than an oversight: one
+canonical direction, no index to keep in step, no second copy of a relationship that can disagree
+with the first.
+
+### The bulk-create path is quadratic, and is not fixed here
+
+Creating households one at a time is O(n²) for the same reason founding settlements one at a time is
+([above](#measured-founding-is-quadratic)):
+
+| Households | Total to create, with one member each | Per household |
+| ---: | ---: | ---: |
+| 1,000 | 204 ms | 204 µs |
+| 10,000 | 8,050 ms | 805 µs |
+| 100,000 | not attempted — the 10,000 row says it is roughly ten minutes | — |
+
+Ten times the households is thirty-nine times the cost, and the per-household figure grows with the
+world, which is the signature. **This is recorded, not fixed**, and the reason is which operations
+exist: a household is created by an operator command and by whatever future rule gives a settlement
+their households, one household per event and a handful per settlement — hundreds over a world's
+life, where even the ten-thousand row's shape costs milliseconds in total. The fix, if a future
+feature creates households in bulk, is the same one already written down for settlements: an
+operation that builds both snapshots once, rather than a per-create optimisation. The same argument
+covers member and home mutation, which have the identical shape and the identical answer.
+
+What would change the conclusion is a feature that gives a settlement its starting households in one
+pass — a founding rule, a generator, or a bulk allocation — and the number to compare against is
+in the table above.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -372,6 +432,10 @@ Not a benchmark — a list of properties the code has by construction, each with
   and no allocation. It is a function of simulated time alone, so a building in an unloaded chunk
   progresses exactly as fast as one under a player's feet
   ([PERFORMANCE.md](PERFORMANCE.md#measured-the-construction-pass)).
+- **Households are never ticked either, and every relation about them is a lookup or a scan over
+  state that exists with no chunk, entity or block.** No subsystem reads them, so their whole cost
+  is the operator commands that change them and the one-pass load
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
 
 ## Deferred: candidate techniques, not policy
 

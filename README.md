@@ -16,8 +16,13 @@ cause. A minimal persistent `Person` now proves the next boundary: the logical p
 an entity, materializes as a villager when nearby server-side player interest makes it relevant,
 remains projected through a hysteresis band, dematerializes when nobody is relevant, and can
 materialize again with the same `PersonId` even if the entity UUID changes. Its V1 interest anchor is
-the associated settlement's existing dimension/x/z location; there is still no travel, birth, age,
-family, job, building or economy simulation.
+the associated settlement's existing dimension/x/z location. A logical `Building` exists with no
+blocks at all and can be finished *constructing* on simulated time alone, in a chunk nobody has
+ever loaded, with its physical projection left as separate, bounded, optional catch-up work. A
+`Household` then gives the model its first relation between persistent things: a group of people in
+one settlement that may live in one building, persisted and derivable without any member being
+materialized, any home being projected or any chunk being loaded. There is still no travel, birth,
+age, marriage, family, job or economy simulation.
 
 ## Target platform
 
@@ -38,6 +43,8 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
   .../person/       Person, PersonId, Persons and projection lifecycle
+  .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
+  .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
@@ -48,7 +55,8 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0004 settlements, 0005 dimension-aware locations, 0006 world history,
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness, 0011 building projection,
-              0012 logical construction, 0013 batched projection apply)
+              0012 logical construction, 0013 batched projection apply,
+              0014 households)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -123,7 +131,15 @@ expensive to retrofit later.
     every building separately and applies them together, so the cost of a cycle follows the
     buildings that have work rather than the buildings that exist
     ([ADR-0013](docs/adr/0013-batched-projection-apply.md)).
-11. **No third-party code without provenance.** Source, licence and what we took must be recorded
+11. **A relation between persistent things is persisted, not deduced.** A person belongs to a
+    household because the model was told so, and a household lives in a building because the model
+    was told so. Neither needs the other to be materialized: a household with no member in the
+    world, no blocks in its home and no chunk loaded anywhere near it is an ordinary household, and
+    residence is a chain of ids — person, household, home building, anchor — rather than a
+    coordinate copied into a person. A migration that meets a world predating households starts it
+    with none, because who lives with whom cannot be read off who shares a settlement. See
+    [docs/adr/0014-households.md](docs/adr/0014-households.md).
+12. **No third-party code without provenance.** Source, licence and what we took must be recorded
     in [docs/provenance.md](docs/provenance.md) before code is copied.
 
 ## Build, test, run
@@ -156,6 +172,11 @@ level. Not gameplay, and deliberately not a framework.
 /citystates building create <type> <settlement-id> <x> <y> <z> [dimension]
 /citystates building info <id>                 including projection progress and any conflict
 /citystates building project <id>              request or resume the physical projection
+/citystates household create <settlement-id>
+/citystates household member add <household-id> <person-id>
+/citystates household home assign <household-id> <building-id>
+/citystates household home clear <household-id>
+/citystates household info <id>                members in join order and the home, if any
 ```
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
@@ -175,7 +196,12 @@ it is projecting. `building info` reports both kinds of progress: how much const
 (`1 of 3 unit(s)`) and how many cells are confirmed, and if the projection stopped, which cell and
 what was found there — the difference between "not finishing" and "somebody's block is in the way".
 The projection never force-loads a chunk and never overwrites a block it did not place; there is no
-command to edit blocks, because the model has no operation that would. `list` and `info` show the population/capacity pair because that is what
+command to edit blocks, because the model has no operation that would. The five `household` subcommands exercise the model's only
+relations between persistent things, and they are correspondingly narrow: a household can be created,
+joined, given somewhere to live, moved out of and inspected, and there is no command that removes a
+member because the simulation has no such operation — `household info` reports a dead member as
+`(dead)` and an unprojected home by its id and kind, never by a coordinate, because neither of those
+is what residence is. `list` and `info` show the population/capacity pair because that is what
 an operator needs to tell
 "not growing" from "growing toward a target it has not reached", and `status` shows the seed so a
 surprising world can be reproduced — but there is deliberately no command to *set* capacity or to
@@ -207,25 +233,28 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 10` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 11` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v10, 2 settlement(s), 1 person(s), 2 building(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete)
+City States simulation started at tick 24000 (data schema v11, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
 whose projection has not been asked for, or whose chunk nobody is near, is the ordinary state of a
-city. Loading a world written by an older build must additionally log the upgrade, must not invent
+city. Households are reported for a stronger reason: nothing in the game shows one, so a world whose
+households failed to load is indistinguishable from a working one by looking at it. Loading a world written by an older build must additionally log the upgrade, must not invent
 history it never had, and should come back with the fields it was missing. Schema 9 worlds have no
 construction progress on a building, so every building loads as finished constructing — the only
 reading that keeps a world whose projection is already complete loadable. Schema 8 worlds have no
 buildings at all, so they load as a world with none; schema 7 people have no life-state field, so
-they load as living, and the migration never manufactures a death:
+they load as living, and the migration never manufactures a death. Schema 10 worlds have no
+households at all, so they load with none — no member, no home and no household is ever deduced
+from who shares a settlement:
 
 ```
-Upgraded simulation data from schema v8 to v10
+Upgraded simulation data from schema v8 to v11
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -236,6 +265,10 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
 - **A real semantic location for people.** V1 uses the associated settlement's x/z anchor solely as
   an interest and surface-resolution rule. Independent travel, territory, buildings or multiple places
   need a deliberate location model; they should not silently overload the settlement anchor.
+  Households narrowed this without settling it: `person → household → home → anchor` is now
+  expressible and persisted, so a future interest rule can ask where somebody lives instead of only
+  which settlement they belong to, but nothing reads it yet and no person's own record gained a
+  location ([ADR-0014](docs/adr/0014-households.md)).
 - **Licence.** `mod_license` is currently `All Rights Reserved`, the NeoForge default. This needs
   a real answer before anyone else contributes, and it constrains which projects we can copy from
   (see [docs/provenance.md](docs/provenance.md)).
@@ -274,6 +307,13 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   time is O(n²): ~5.5 s for 16,000, minutes by 100,000. A running server is unaffected (it bulk-loads
   a world and adds settlements as players found them), but a future bulk-founder would need a
   different operation. Measured figures in [docs/TESTING.md](docs/TESTING.md).
+- **Households share that shape, and it is recorded rather than fixed.** Creating households one at a
+  time is O(n²) for the same copy-on-write reason — 204 ms for 1,000, 8.1 s for 10,000 — while
+  loading 100,000 of them from a file takes 16 ms. Current operations create one household per
+  command, so a bulk household rule is what would need the bulk operation, and the numbers are in
+  [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The reverse lookups (`which household is this person
+  in`) are scans by design, measured at 39 µs, 104 µs and 1.4 ms for 1,000, 10,000 and 100,000
+  households.
 - **A projection cycle is charged for the whole world.** `Buildings.applyWork` rebuilds the
   collection's index on every call, so projecting one building costs the same index rebuild whether
   the world has 1,000 buildings or 100,000: 0.24 ms per call against 21.3 ms. A poll in which every

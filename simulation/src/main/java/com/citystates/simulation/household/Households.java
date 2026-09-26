@@ -1,0 +1,295 @@
+package com.citystates.simulation.household;
+
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.settlement.SettlementId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+
+/**
+ * The world's households: deterministic creation, lookup, enumeration, membership and residence.
+ *
+ * <p>One concrete collection for one domain object, not a repository or an index. Households are
+ * state, not systems: nothing here ticks, nothing here reads the world, and a household's existence
+ * depends on no chunk, entity or block. The ordered list is carried explicitly and is never rebuilt
+ * from a hash map's value order, so a household enumerates the same way in every process.
+ *
+ * <p><b>What this class decides, and what it cannot.</b> It owns the invariants that are about the
+ * collection itself: a household's members are distinct, a person is in at most one household, and a
+ * building is the home of at most one household. It cannot decide whether a person or a building
+ * exists, whether they belong to the household's settlement, or whether a building may serve as a
+ * home at all — those are facts about the rest of the world, and they belong to
+ * {@link com.citystates.simulation.WorldSimulation}, which is the only thing that can see people,
+ * buildings and households at once. Every mutation here is additive or a replacement of one field;
+ * nothing removes a person from a household, because V0 has no reason to and inventing that
+ * transition would mean deciding what happens to a home and to the record of who lived where.
+ *
+ * <p><b>Reverse lookups are derived.</b> A household names its members and its home; nothing stores
+ * the other direction. {@link #householdOf} and {@link #householdAtHome} answer those questions by
+ * scanning, which is what keeps one canonical direction and no index to keep in step. The scan is
+ * linear in the number of households, and so is the copy-on-write commit every mutation performs —
+ * the same shape as {@link com.citystates.simulation.settlement.Settlements} and
+ * {@link com.citystates.simulation.person.Persons} — which makes bulk creation quadratic. That was
+ * measured rather than assumed; see {@code docs/PERFORMANCE.md}.
+ *
+ * <p><b>Not thread-safe</b>, like the rest of the simulation, and only ever called from the server
+ * thread.
+ */
+public final class Households {
+
+    private Map<HouseholdId, Household> byId;
+    private List<Household> ordered;
+    private long nextId;
+
+    private Households(Map<HouseholdId, Household> byId, List<Household> ordered, long nextId) {
+        this.byId = byId;
+        this.ordered = ordered;
+        this.nextId = nextId;
+    }
+
+    /** A world with no households yet. */
+    public static Households empty() {
+        return new Households(Map.of(), List.of(), 1L);
+    }
+
+    /**
+     * Rebuilds households from persisted data — the load path.
+     *
+     * <p>Enumeration order is the given, persisted creation order. Duplicate household ids, people
+     * claimed by two households and buildings claimed as two homes are rejected rather than
+     * silently shadowed. References to the people and buildings themselves, and their settlement
+     * ownership, are checked by {@code SimulationData}, which can see every persisted list.
+     * Nothing here invents a household for a world that had none, which is what lets a save written
+     * before households existed load with an empty list rather than a fabricated history of who
+     * lived with whom.
+     */
+    public static Households restore(List<Household> households) {
+        Objects.requireNonNull(households, "households");
+        Map<HouseholdId, Household> restoredById = new LinkedHashMap<>();
+        List<Household> restoredInOrder = new ArrayList<>(households.size());
+        Map<PersonId, HouseholdId> memberOf = new HashMap<>();
+        Map<BuildingId, HouseholdId> homeOf = new HashMap<>();
+        long highestId = 0L;
+        for (Household household : households) {
+            Objects.requireNonNull(household, "household");
+            Household previous = restoredById.putIfAbsent(household.id(), household);
+            if (previous != null) {
+                throw new IllegalArgumentException("duplicate household id: " + household.id().value()
+                        + " (already held by a household of settlement "
+                        + previous.settlementId().value() + ")");
+            }
+            for (PersonId member : household.members()) {
+                HouseholdId previousHousehold = memberOf.putIfAbsent(member, household.id());
+                if (previousHousehold != null) {
+                    throw new IllegalArgumentException("person " + member.value()
+                            + " is a member of household " + previousHousehold.value()
+                            + " and of household " + household.id().value());
+                }
+            }
+            household.home().ifPresent(home -> {
+                HouseholdId previousHousehold = homeOf.putIfAbsent(home, household.id());
+                if (previousHousehold != null) {
+                    throw new IllegalArgumentException("building " + home.value()
+                            + " is the home of household " + previousHousehold.value()
+                            + " and of household " + household.id().value());
+                }
+            });
+            restoredInOrder.add(household);
+            highestId = Math.max(highestId, household.id().value());
+        }
+        return new Households(immutableSnapshot(restoredById), List.copyOf(restoredInOrder), highestId + 1L);
+    }
+
+    /**
+     * Creates one empty household owned by the given settlement, allocating its id.
+     *
+     * <p>A household exists from this moment and is immediately persistent, with no members and no
+     * home. It reads nothing and needs nothing: whether the settlement exists is the caller's
+     * question, and {@code WorldSimulation} is the caller that asks it.
+     */
+    public Household create(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        Household household = Household.empty(HouseholdId.of(nextId), settlementId);
+
+        Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);
+        updatedById.put(household.id(), household);
+        List<Household> updatedInOrder = new ArrayList<>(ordered.size() + 1);
+        updatedInOrder.addAll(ordered);
+        updatedInOrder.add(household);
+
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        this.nextId = household.id().value() + 1L;
+        return household;
+    }
+
+    public Optional<Household> find(HouseholdId id) {
+        Objects.requireNonNull(id, "id");
+        return Optional.ofNullable(byId.get(id));
+    }
+
+    /** All households, in creation order. Immutable and safe to hold across later creations. */
+    public List<Household> all() {
+        return ordered;
+    }
+
+    /** The ids of all households, in creation order. */
+    public List<HouseholdId> ids() {
+        List<HouseholdId> ids = new ArrayList<>(ordered.size());
+        for (Household household : ordered) {
+            ids.add(household.id());
+        }
+        return List.copyOf(ids);
+    }
+
+    public int size() {
+        return ordered.size();
+    }
+
+    public boolean isEmpty() {
+        return ordered.isEmpty();
+    }
+
+    /**
+     * Adds one existing person to a household, at the end of its member list.
+     *
+     * <p>Rejected, and nothing changes, if the household is unknown, if the person is already in this
+     * household, or if the person is in another one. The last is the invariant that keeps membership
+     * a single fact rather than two disagreeing ones, and it is enforced here because this class is
+     * the only thing that can see every household.
+     *
+     * <p>Whether the person exists and lives in the household's settlement is the caller's question;
+     * see {@link com.citystates.simulation.WorldSimulation#addHouseholdMember}.
+     *
+     * @throws IllegalArgumentException if the household is unknown or the person is already a member
+     *     of a household
+     */
+    public Household addMember(HouseholdId id, PersonId member) {
+        Objects.requireNonNull(member, "member");
+        Household household = require(id);
+        Optional<Household> existing = householdOf(member);
+        if (existing.isPresent()) {
+            Household other = existing.orElseThrow();
+            if (other.id().equals(household.id())) {
+                throw new IllegalArgumentException("household " + household.id().value()
+                        + " already has person " + member.value() + " as a member");
+            }
+            throw new IllegalArgumentException("person " + member.value()
+                    + " already belongs to household " + other.id().value());
+        }
+        return replace(household.withMember(member));
+    }
+
+    /**
+     * Makes a building this household's home, replacing any home it already had.
+     *
+     * <p>Idempotent: assigning the home it already has changes nothing. Rejected, and nothing
+     * changes, if the household or the building id is unknown here, or if another household already
+     * lives there — in V0 one building is one home, and two households claiming the same building is
+     * a disagreement the model has no way to resolve.
+     *
+     * <p>Whether the building exists, belongs to the same settlement and may serve as a home at all
+     * is the caller's question; see
+     * {@link com.citystates.simulation.WorldSimulation#assignHouseholdHome}.
+     */
+    public Household assignHome(HouseholdId id, BuildingId building) {
+        Objects.requireNonNull(building, "building");
+        Household household = require(id);
+        Optional<Household> occupant = householdAtHome(building);
+        if (occupant.isPresent() && !occupant.orElseThrow().id().equals(household.id())) {
+            throw new IllegalArgumentException("building " + building.value()
+                    + " is already the home of household " + occupant.orElseThrow().id().value());
+        }
+        if (household.home().filter(building::equals).isPresent()) {
+            // Already living there. Handing back the same record keeps a repeated command from
+            // looking like a change, which is what lets a caller skip a save.
+            return household;
+        }
+        return replace(household.withHome(building));
+    }
+
+    /**
+     * Removes this household's home, leaving the building alone.
+     *
+     * <p>Idempotent: clearing a home that is not set changes nothing. The building is not touched in
+     * any way — it is a logical building that keeps existing with or without residents, and its
+     * projection is not involved.
+     */
+    public Household clearHome(HouseholdId id) {
+        Household household = require(id);
+        if (!household.hasHome()) {
+            return household;
+        }
+        return replace(household.withoutHome());
+    }
+
+    /**
+     * The household this person belongs to, if any — derived by scanning, never stored.
+     *
+     * <p>Linear in the number of households, and derived from the one canonical direction: a
+     * household names its members. A second copy of this relationship is exactly the kind of state
+     * that can disagree with the first, and nothing needs it at these scales.
+     */
+    public Optional<Household> householdOf(PersonId member) {
+        Objects.requireNonNull(member, "member");
+        for (Household household : ordered) {
+            if (household.isMember(member)) {
+                return Optional.of(household);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * The household that lives in this building, if any — derived by scanning, never stored.
+     *
+     * <p>This is the residence relation read backwards, and it is the whole of V0's answer to "who
+     * lives here". A building with no household is not a home; a household with no building has no
+     * home.
+     */
+    public Optional<Household> householdAtHome(BuildingId building) {
+        Objects.requireNonNull(building, "building");
+        for (Household household : ordered) {
+            if (household.home().filter(building::equals).isPresent()) {
+                return Optional.of(household);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Preserve insertion order in the lookup snapshot as well as in the enumeration. */
+    private static Map<HouseholdId, Household> immutableSnapshot(Map<HouseholdId, Household> source) {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(source));
+    }
+
+    private Household require(HouseholdId id) {
+        return find(id).orElseThrow(
+                () -> new IllegalArgumentException("no household with id " + id.value()));
+    }
+
+    /**
+     * Replaces one household in both collections, rebuilding each exactly once.
+     *
+     * <p>Copy-on-write, in the same shape as the world's other collections: the lookup snapshot keeps
+     * insertion order, and the creation-ordered list keeps its order and keeps the same instance for
+     * every household that did not change. O(n) per mutation, which is a deliberate, measured
+     * property of these collections rather than an oversight — see {@code docs/PERFORMANCE.md}.
+     */
+    private Household replace(Household household) {
+        Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);
+        updatedById.put(household.id(), household);
+        List<Household> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Household existing : ordered) {
+            updatedInOrder.add(existing.id().equals(household.id()) ? household : existing);
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        return household;
+    }
+}

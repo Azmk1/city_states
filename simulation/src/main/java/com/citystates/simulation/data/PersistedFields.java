@@ -119,6 +119,39 @@ public final class PersistedFields {
     /** The kind found in the conflicting cell, in the core's own vocabulary. */
     public static final String BUILDING_CONFLICT_KIND = "observed";
 
+    /**
+     * The logical-household list. Absent before schema 11, where it meant no households existed.
+     *
+     * <p>Absence can only ever have meant an empty list, so no household, no membership and no
+     * residence is ever manufactured for a world that predates them.
+     */
+    public static final String HOUSEHOLDS = "households";
+
+    /** Household id, nested inside each household record. */
+    public static final String HOUSEHOLD_ID = "id";
+
+    /** The settlement a household belongs to. */
+    public static final String HOUSEHOLD_SETTLEMENT = "settlement";
+
+    /**
+     * The people in a household, in the order they joined.
+     *
+     * <p>A list rather than a set, because membership order is part of the household's identity:
+     * two households with the same members in a different order are different records, and the
+     * order is carried explicitly so it never comes from a hash map's iteration.
+     */
+    public static final String HOUSEHOLD_MEMBERS = "members";
+
+    /**
+     * The building a household lives in.
+     *
+     * <p>Absent whenever the household has no home. This is genuinely absent-or-present data rather
+     * than a defaultable value: a household with no home is a complete, normal household, and
+     * saying so by omitting the field is the honest encoding. A building id, never a position —
+     * where the building stands is the building's own record.
+     */
+    public static final String HOUSEHOLD_HOME = "home";
+
     /** Settlement id. */
     public static final String SETTLEMENT_ID = "id";
 

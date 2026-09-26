@@ -3,11 +3,16 @@ package com.citystates.simulation.data;
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.history.HistoricalFact;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -37,10 +42,12 @@ import java.util.Set;
  * @param settlements every settlement in the world
  * @param people every logical person in the world
  * @param buildings every logical building in the world, with any projection progress
+ * @param households every logical household in the world, with its members and its home
  * @param history every recorded historical fact, oldest first
  */
 public record SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
-        List<Person> people, List<Building> buildings, List<HistoricalFact> history) {
+        List<Person> people, List<Building> buildings, List<Household> households,
+        List<HistoricalFact> history) {
 
     /**
      * The seed given to a world that has never had one: a brand new world, and every world
@@ -72,9 +79,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>8</b> — adds logical person life state and typed death history.
      *   <li><b>9</b> — adds logical buildings and their per-cell projection progress.
      *   <li><b>10</b> — adds logical construction progress to each building.
+     *   <li><b>11</b> — adds logical households: membership and an optional home building.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 10;
+    public static final int CURRENT_VERSION = 11;
 
     public SimulationData {
         if (tick < 0L) {
@@ -83,25 +91,29 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         Objects.requireNonNull(settlements, "settlements");
         Objects.requireNonNull(people, "people");
         Objects.requireNonNull(buildings, "buildings");
+        Objects.requireNonNull(households, "households");
         Objects.requireNonNull(history, "history");
         // Defensive copies: reject null elements and make the data immune to later mutation of the
         // caller's lists, which matters because save data is handed to the game's own writer.
         settlements = List.copyOf(settlements);
         people = List.copyOf(people);
         buildings = List.copyOf(buildings);
+        households = List.copyOf(households);
         history = List.copyOf(history);
 
         Set<SettlementId> settlementIds = new HashSet<>();
         for (Settlement settlement : settlements) {
             settlementIds.add(settlement.id());
         }
-        Set<BuildingId> buildingIds = new HashSet<>();
+        Map<PersonId, SettlementId> personOwners = new HashMap<>();
         for (Person person : people) {
             if (!settlementIds.contains(person.settlementId())) {
                 throw new IllegalArgumentException("person " + person.id().value()
                         + " references missing settlement " + person.settlementId().value());
             }
+            personOwners.putIfAbsent(person.id(), person.settlementId());
         }
+        Map<BuildingId, SettlementId> buildingOwners = new HashMap<>();
         for (Building building : buildings) {
             if (!settlementIds.contains(building.settlementId())) {
                 throw new IllegalArgumentException("building " + building.id().value()
@@ -110,32 +122,112 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             // Duplicate identity would silently shadow in any index built on load, so it is
             // rejected here as well as in Buildings.restore: this is the shape handed to the game's
             // writer, and it is the last point at which a corrupt list can be caught.
-            if (!buildingIds.add(building.id())) {
+            if (buildingOwners.putIfAbsent(building.id(), building.settlementId()) != null) {
                 throw new IllegalArgumentException("duplicate building id: " + building.id().value());
+            }
+        }
+        checkHouseholds(households, settlementIds, personOwners, buildingOwners);
+    }
+
+    /**
+     * Rejects a household list that cannot describe one consistent world.
+     *
+     * <p>These are the checks that need every list at once — that a household's settlement exists,
+     * that each of its members exists and belongs to that same settlement, that its home exists and
+     * belongs to that settlement too, and that no person and no building is claimed twice. They are
+     * made here as well as in {@link com.citystates.simulation.household.Households#restore} because
+     * this is the shape handed to the game's writer: it is the last point at which a corrupt list
+     * can be caught before it reaches disk.
+     *
+     * <p>Deliberately <b>not</b> checked here: whether the home building's kind may serve as a home.
+     * That is a rule about what a household may be assigned, enforced by the domain operation that
+     * assigns it, and a save file is not the place to re-litigate it — a world that holds such a
+     * home must keep loading even if a later build answers the question differently.
+     */
+    private static void checkHouseholds(List<Household> households, Set<SettlementId> settlementIds,
+            Map<PersonId, SettlementId> personOwners, Map<BuildingId, SettlementId> buildingOwners) {
+        Set<HouseholdId> householdIds = new HashSet<>();
+        Map<PersonId, HouseholdId> memberOf = new HashMap<>();
+        Map<BuildingId, HouseholdId> homeOf = new HashMap<>();
+        for (Household household : households) {
+            if (!settlementIds.contains(household.settlementId())) {
+                throw new IllegalArgumentException("household " + household.id().value()
+                        + " references missing settlement " + household.settlementId().value());
+            }
+            if (!householdIds.add(household.id())) {
+                throw new IllegalArgumentException("duplicate household id: " + household.id().value());
+            }
+            for (PersonId member : household.members()) {
+                SettlementId settlement = personOwners.get(member);
+                if (settlement == null) {
+                    throw new IllegalArgumentException("household " + household.id().value()
+                            + " references missing person " + member.value());
+                }
+                if (!settlement.equals(household.settlementId())) {
+                    throw new IllegalArgumentException("household " + household.id().value()
+                            + " belongs to settlement " + household.settlementId().value()
+                            + " but member " + member.value() + " belongs to settlement "
+                            + settlement.value());
+                }
+                HouseholdId already = memberOf.putIfAbsent(member, household.id());
+                if (already != null) {
+                    throw new IllegalArgumentException("person " + member.value()
+                            + " is a member of household " + already.value() + " and of household "
+                            + household.id().value());
+                }
+            }
+            if (household.home().isEmpty()) {
+                continue;
+            }
+            BuildingId home = household.home().orElseThrow();
+            SettlementId settlement = buildingOwners.get(home);
+            if (settlement == null) {
+                throw new IllegalArgumentException("household " + household.id().value()
+                        + " references missing building " + home.value());
+            }
+            if (!settlement.equals(household.settlementId())) {
+                throw new IllegalArgumentException("household " + household.id().value()
+                        + " belongs to settlement " + household.settlementId().value()
+                        + " but its home " + home.value() + " belongs to settlement "
+                        + settlement.value());
+            }
+            HouseholdId resident = homeOf.putIfAbsent(home, household.id());
+            if (resident != null) {
+                throw new IllegalArgumentException("building " + home.value()
+                        + " is the home of household " + resident.value() + " and of household "
+                        + household.id().value());
             }
         }
     }
 
-    /** Compatibility constructor for pre-building data; it creates no buildings. */
+    /** Compatibility constructor for pre-household data; it creates no households. */
+    public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
+            List<Person> people, List<Building> buildings, List<HistoricalFact> history) {
+        this(dataVersion, tick, seed, settlements, people, buildings, List.of(), history);
+    }
+
+    /** Compatibility constructor for pre-building data; it creates no buildings or households. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<Person> people, List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, people, List.of(), history);
+        this(dataVersion, tick, seed, settlements, people, List.of(), List.of(), history);
     }
 
     /** Compatibility constructor for pre-person simulation fixtures; it creates no people. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, List.of(), List.of(), history);
+        this(dataVersion, tick, seed, settlements, List.of(), List.of(), List.of(), history);
     }
 
     /** Data for a world that has never been simulated. */
     public static SimulationData fresh() {
-        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of(), List.of());
+        return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of(),
+                List.of(), List.of());
     }
 
     /** The same data at a different tick, preserving the schema version, seed and everything else. */
     public SimulationData withTick(long newTick) {
-        return new SimulationData(dataVersion, newTick, seed, settlements, people, buildings, history);
+        return new SimulationData(dataVersion, newTick, seed, settlements, people, buildings, households,
+                history);
     }
 
     /** Whether this data is already written in the schema this build produces. */

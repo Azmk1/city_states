@@ -40,7 +40,11 @@ import java.util.Objects;
  * buildings and takes an empty list, so no building and no projection progress is ever
  * manufactured for a world that never had one. A building in a schema 9 world has no
  * construction progress recorded and takes it as finished, which is the only reading that
- * keeps such a world loadable — see {@code docs/adr/0012-logical-construction.md}.
+ * keeps such a world loadable — see {@code docs/adr/0012-logical-construction.md}. And a world
+ * with no {@code households} list predates logical households and takes an empty list: nobody
+ * is married into a household, made a member of one, or moved into a building by an upgrade,
+ * because a household is something that was recorded and not something that can be deduced
+ * from who lives in the same settlement — see {@code docs/adr/0014-households.md}.
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
@@ -76,7 +80,8 @@ public final class SimulationDataMigrations {
             6, data -> stampAs(7, data),
             7, data -> stampAs(8, data),
             8, data -> stampAs(9, data),
-            9, data -> stampAs(10, data));
+            9, data -> stampAs(10, data),
+            10, data -> stampAs(11, data));
 
     private SimulationDataMigrations() {
     }
@@ -90,7 +95,7 @@ public final class SimulationDataMigrations {
     private static SimulationData stampAs(int version, SimulationData data) {
         return new SimulationData(
                 version, data.tick(), data.seed(), data.settlements(), data.people(), data.buildings(),
-                data.history());
+                data.households(), data.history());
     }
 
     /**

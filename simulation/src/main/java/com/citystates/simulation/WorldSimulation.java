@@ -8,6 +8,9 @@ import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -18,6 +21,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -76,6 +80,15 @@ public final class WorldSimulation {
      */
     public Buildings buildings() {
         return context.buildings();
+    }
+
+    /**
+     * The world's households. Owned by the context, and like people and buildings they are state
+     * rather than a system: nothing advances them, and a household's members and home change only
+     * when a domain operation below says so.
+     */
+    public Households households() {
+        return context.households();
     }
 
     /** The world's history. Owned by the context; this is a convenience accessor for the glue. */
@@ -228,6 +241,123 @@ public final class WorldSimulation {
      */
     public List<Buildings.ProjectionStep> applyBuildingWorkBatch(List<Buildings.ProjectionRequest> requests) {
         return context.buildings().applyWorkBatch(requests);
+    }
+
+    /**
+     * Creates an empty household owned by an existing settlement.
+     *
+     * <p>The whole of "a household exists": one id, one settlement, no members and no home yet, and
+     * immediately persistent. Nothing is read, nothing is loaded and no person or building is
+     * involved — a household can be declared in a world where every one of its future members is
+     * abstract and its future home has no block in it.
+     *
+     * @throws IllegalArgumentException if the settlement does not exist, so a household can never
+     *     belong to a settlement the world does not have
+     */
+    public Household createHousehold(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        if (context.settlements().find(settlementId).isEmpty()) {
+            throw new IllegalArgumentException("no settlement with id " + settlementId.value());
+        }
+        return context.households().create(settlementId);
+    }
+
+    /**
+     * Adds one living person to an existing household.
+     *
+     * <p>The checks this operation exists for are the ones no single collection can make:
+     *
+     * <ul>
+     *   <li>the person exists, so a household can never name a person the world does not have;
+     *   <li>the person is in the household's settlement, because a household is a fact about one
+     *       settlement's people and a member living elsewhere would be a settlement boundary that
+     *       nothing enforces;
+     *   <li>the person is alive. A dead person is a retained identity rather than a deleted one, so
+     *       a household that already holds one keeps it — nothing removes a member — but a death is
+     *       not something the model lets a household undo by acquiring the person afterwards.
+     * </ul>
+     *
+     * <p>Whether the person is already in this household or in another one is
+     * {@link Households#addMember}'s question, and it is rejected there rather than here because the
+     * collection is the only thing that can see every household.
+     */
+    public Household addHouseholdMember(HouseholdId id, PersonId personId) {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(personId, "personId");
+        Household household = requireHousehold(id);
+        Person person = context.persons().find(personId).orElseThrow(
+                () -> new IllegalArgumentException("no person with id " + personId.value()));
+        if (!person.alive()) {
+            throw new IllegalArgumentException("person " + personId.value()
+                    + " is dead and cannot join a household");
+        }
+        if (!person.settlementId().equals(household.settlementId())) {
+            throw new IllegalArgumentException("person " + personId.value() + " belongs to settlement "
+                    + person.settlementId().value() + " but household " + id.value()
+                    + " belongs to settlement " + household.settlementId().value());
+        }
+        return context.households().addMember(id, personId);
+    }
+
+    /**
+     * Makes an existing building a household's home, replacing any home it already had.
+     *
+     * <p>Idempotent for the home it already has. The checks are the ones that need to see buildings
+     * and households together: the building exists, it belongs to the same settlement as the
+     * household, and {@link BuildingType#mayServeAsHome()} says its kind may be lived in at all.
+     * Whether the building is already another household's home is
+     * {@link Households#assignHome}'s question.
+     *
+     * <p>Nothing about the building changes and nothing about the physical world is involved: a
+     * household may live in a building that has not been projected, whose construction is not
+     * finished, and whose chunk nobody has ever loaded. Residence is a logical fact about a logical
+     * building, which is exactly what makes it survive all three of those.
+     */
+    public Household assignHouseholdHome(HouseholdId id, BuildingId buildingId) {
+        Objects.requireNonNull(id, "id");
+        Objects.requireNonNull(buildingId, "buildingId");
+        Household household = requireHousehold(id);
+        Building building = context.buildings().find(buildingId).orElseThrow(
+                () -> new IllegalArgumentException("no building with id " + buildingId.value()));
+        if (!building.settlementId().equals(household.settlementId())) {
+            throw new IllegalArgumentException("building " + buildingId.value()
+                    + " belongs to settlement " + building.settlementId().value() + " but household "
+                    + id.value() + " belongs to settlement " + household.settlementId().value());
+        }
+        if (!building.type().mayServeAsHome()) {
+            throw new IllegalArgumentException("a building of type " + building.type()
+                    + " cannot be a household's home");
+        }
+        return context.households().assignHome(id, buildingId);
+    }
+
+    /**
+     * Leaves a household with no home, without touching the building and without dissolving the
+     * household: its members stay members, and the building keeps existing on its own terms.
+     */
+    public Household clearHouseholdHome(HouseholdId id) {
+        Objects.requireNonNull(id, "id");
+        return context.households().clearHome(id);
+    }
+
+    /**
+     * The household a person belongs to, if any.
+     *
+     * <p>This is the first link of the only residence chain the model has: a person belongs to a
+     * household, the household may name a home, and the home is a logical building whose own record
+     * says where it stands. Nothing was added to {@link Person} to make that possible and nothing
+     * needs to be — a person's record still holds no location, no household and no block coordinate,
+     * and a residence is never a position. Derived from the one canonical direction, by scanning;
+     * see {@link Households#householdOf}.
+     */
+    public Optional<Household> householdOf(PersonId personId) {
+        Objects.requireNonNull(personId, "personId");
+        return context.households().householdOf(personId);
+    }
+
+    private Household requireHousehold(HouseholdId id) {
+        return context.households().find(id).orElseThrow(
+                () -> new IllegalArgumentException("no household with id " + id.value()));
     }
 
     /**

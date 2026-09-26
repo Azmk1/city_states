@@ -2,6 +2,7 @@ package com.citystates.simulation;
 
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.Objects;
@@ -26,38 +27,47 @@ public final class SimulationContext {
     private final Settlements settlements;
     private final Persons persons;
     private final Buildings buildings;
+    private final Households households;
     private final WorldHistory history;
     private final SimulationRandom random;
     private SimulationTime time;
 
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
-            SimulationRandom random, Persons persons, Buildings buildings) {
+            SimulationRandom random, Persons persons, Buildings buildings, Households households) {
         this.time = Objects.requireNonNull(time, "time");
         this.world = Objects.requireNonNull(world, "world");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
         this.persons = Objects.requireNonNull(persons, "persons");
         this.buildings = Objects.requireNonNull(buildings, "buildings");
+        this.households = Objects.requireNonNull(households, "households");
         this.history = Objects.requireNonNull(history, "history");
         this.random = Objects.requireNonNull(random, "random");
+    }
+
+    /** Compatibility constructor for simulations that do not own households. */
+    public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
+            SimulationRandom random, Persons persons, Buildings buildings) {
+        this(time, world, settlements, history, random, persons, buildings, Households.empty());
     }
 
     /** Compatibility constructor for simulations that do not own buildings. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
             SimulationRandom random, Persons persons) {
-        this(time, world, settlements, history, random, persons, Buildings.empty());
+        this(time, world, settlements, history, random, persons, Buildings.empty(), Households.empty());
     }
 
     /** Compatibility constructor for simulations that do not own people. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
             SimulationRandom random) {
-        this(time, world, settlements, history, random, Persons.empty(), Buildings.empty());
+        this(time, world, settlements, history, random, Persons.empty(), Buildings.empty(),
+                Households.empty());
     }
 
     /** A context whose randomness comes from the documented default seed. */
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history) {
         this(time, world, settlements, history,
                 new SimulationRandom(com.citystates.simulation.data.SimulationData.DEFAULT_SEED),
-                Persons.empty(), Buildings.empty());
+                Persons.empty(), Buildings.empty(), Households.empty());
     }
 
     /**
@@ -103,6 +113,14 @@ public final class SimulationContext {
      */
     public Buildings buildings() {
         return buildings;
+    }
+
+    /**
+     * The world's households. State like the rest: nothing here ticks, and a household exists with
+     * no materialized person, no projected home and no loaded chunk anywhere near it.
+     */
+    public Households households() {
+        return households;
     }
 
     /**

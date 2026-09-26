@@ -57,12 +57,20 @@ Each of these has at least one test that fails if the property is broken.
 | Re-requesting a conflicted projection resumes from the confirmed cells and does not discard progress | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
 | A cell in an unloaded chunk is skipped, confirms nothing, and is still unloaded afterwards | `BuildingProjectionTest`, `BuildingProjectionGameTest` |
 | Buildings are state, not a system: a finished building costs one status check and is never polled | `BuildingProjectionTest` |
-| A building's progress survives save/reload, and a v8 file migrates to v9 with no building manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| A building's progress survives save/reload, and a v8 file migrates to the current schema with no building manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A building's construction starts at zero work, advances only on the hourly cadence, and completes with no world access at all | `BuildingConstructionTest` |
 | A projection does no work — and no harm — before the construction is complete, and a record that says otherwise is rejected | `BuildingConstructionTest`, `BuildingProjectionGameTest` |
 | Mid-construction and completed-but-unprojected progress both survive a save/reload exactly | `BuildingConstructionTest`, `SimulationDataCodecTest` |
 | A real chunk that is not loaded is left unloaded through three in-game hours of construction, and blocks appear only once it is loaded | `BuildingConstructionGameTest` |
 | The reported construction and projection breakdowns always cover every building | `BuildingSummaryTest` |
+| A household exists, is owned and persists with no materialized member, no projected home and no loaded chunk | `HouseholdsTest` |
+| A person belongs to at most one household, and membership order is join order and survives a reload | `HouseholdsTest`, `SimulationDataCodecTest` |
+| A household's members and its home belong to its own settlement, every reference exists and restore rejects duplicate identities or reverse relations | `HouseholdsTest`, `SimulationDataCodecTest` |
+| One building is the home of at most one household, and clearing a home releases it without touching the building | `HouseholdsTest` |
+| A household names its members and its home; the reverse questions are derived, never stored | `HouseholdsTest` |
+| A dead person stays a household member, and a dead person cannot join one | `HouseholdsTest` |
+| A pre-household file loads with zero households, and no member, home or household is manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
+| The reported household breakdown always covers every household and every member | `HouseholdSummaryTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -204,6 +212,44 @@ its value is that the *whole* rule is one story rather than a set of independent
 - the daily step preserves creation order, and a settlement at capacity is left untouched while its
   neighbours are not.
 
+The household rules ([ADR-0014](adr/0014-households.md)) are pinned as a group, because the whole
+value of the slice is that a set of relations holds at once and independently of the world:
+
+- a household is created with one id, one settlement, no members and no home, and its id is
+  `max(existing) + 1` and continues after a reload rather than restarting;
+- several people belong to one household **in the order they joined**, and the order is what comes
+  back after a save — asserted as a list, not as a set;
+- a person belongs to at most one household: joining a second one is refused and changes nothing;
+  adding the same person to the same household twice is refused for the same reason;
+- the household record itself rejects a duplicate member, so a corrupt record cannot be constructed
+  even by a caller that bypassed the collection;
+- a member must exist and live in the household's settlement, and an unknown household or an unknown
+  person is refused rather than silently created;
+- a **dead** person remains a member and is still found by the derived membership scan, while a dead
+  person cannot join a household — a death is not something a household acquires afterwards;
+- a household lives in a building without touching it: the building is not replaced, and it is still
+  a valid home with no blocks, no projection and a chunk that has never been loaded;
+- one building is the home of at most one household; assigning the same home twice changes nothing
+  (identity, not equality — the record is returned unchanged); moving releases the previous home
+  without touching that building; clearing a home leaves members and building alone;
+- the reverse questions are answered by scanning the one canonical direction: a person's household,
+  and a person's home reached through their household;
+- households survive save/reload and a restart with **no** member materialized and no home projected,
+  and `restore` refuses duplicate household ids;
+- `SimulationData` refuses a household in a missing settlement, a missing or cross-settlement member,
+  a missing or cross-settlement home, duplicate household ids, duplicate members, a person in two
+  households and a building that is two households' home — the checks that need every list at once,
+  made where the list is assembled for the writer;
+- **restoring an empty list gives an empty world, not an invented one**, and a schema 10 document
+  gains no households — the same "recorded, not deduced" rule history follows;
+- and a household's creation, membership and residence leave settlements, people, buildings and
+  history **object-identical**: nothing else in the world was perturbed by any of it.
+
+There is no GameTest for households, and the reason is worth stating rather than implying: a
+household reaches no level. It has no block, no entity and no chunk, so there is no seam between the
+core and the world for an in-game test to cross. What the adapter contributes is the codec and the
+load path, and both are covered by the glue tests below.
+
 ## Glue integration tests
 
 `:neoforge:test` runs JUnit against the Minecraft classpath, configured by ModDevGradle's
@@ -248,6 +294,11 @@ What it pins:
   back out, and a document claiming a complete projection on an unfinished building is rejected;
   a dead person and death fact round-trip, while a real schema 7 document with neither field loads
   every person as alive and every undiscriminated fact as the founding type, manufacturing no death;
+- schema 11 writes a `households` list with each household's settlement, ordered members and home,
+  and omits `home` entirely for a household that has none; an unknown member, duplicate household id,
+  duplicate member, member or home outside the household's settlement, a person in two households and
+  a building that is two households' home are all rejected rather than repaired; a real schema 10
+  document with no `households` field loads with **zero households** and writes an empty list back out;
 
 ## What the command tests cover, and what they cannot
 
@@ -590,6 +641,36 @@ A fourth dedicated-server pass on 2026-09-25 verified the construction slice end
   only route that can reach it.
 - **A clean stop.** `stop` over RCON produced `Stopping server` and `All dimensions are saved`.
 
+A fifth dedicated-server pass on 2026-09-25 covered the household slice, and it is the first pass
+with a working RCON client, so the whole live command surface could be driven rather than inferred:
+
+- **The real v9 → v11 migration, twice over.** The development world was still schema v9 with 2
+  settlements, 31 people and 3 historical facts. The real server logged `Upgraded simulation data
+  from schema v9 to v11` — two steps in one load — and came back with all of it, `0 building(s)` and
+  `0 household(s)`: `households: none`. Nothing was invented for a world that predates households,
+  which is the property the migration exists to have.
+- **Households present on disk, loaded whole.** A schema v11 file holding three households — one with
+  two members and a home, one with a member and no home, one empty — was loaded by the real server,
+  which logged `3 household(s)` and `households: 1 with a home, 2 without, 3 member(s)`, and whose
+  `/citystates household info` then returned both members **in join order** with the home reported as
+  `building 1 (hall)`. A restart after the poll had run reported the identical three households.
+- **The live model, including every refusal.** Over RCON: `household create 1` returned the new id and
+  its "no members and no home" state; `household member add 4 1` was refused with *person 1 already
+  belongs to household 1*; `member add 4 26` was refused with *person 26 is dead and cannot join a
+  household*; `member add 4 2` and `member add 4 3` were refused as cross-settlement; and
+  `home assign 4 1` was refused with *building 1 is already the home of household 1*. Each refusal is
+  the operation's own message reaching an operator, with the world unchanged by the attempt.
+- **Residence with no blocks, no projection and no construction.** `building create hall 1 -48 96
+  -96` produced building 2 at `0 of 3 unit(s) (not started)` and `not_started (0 of 17 cell(s)
+  confirmed)`, and `household home assign 4 2` succeeded against it — the reply saying in as many
+  words that the building needs no blocks for this. `home clear 4` then released it, and the building
+  was untouched by either.
+- **A restart preserved identity, membership and residence.** After `save-all flush` and `stop`, the
+  next start logged `4 household(s)` and `households: 2 with a home, 2 without, 3 member(s)`, and
+  `/citystates household info 4` returned the household created by the command with its home
+  `building 2 (hall)` intact — id, membership and residence all from disk, with zero errors and no
+  second migration.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -789,6 +870,33 @@ flat in the world's size. The batch has its own tests, both core and in-game, in
 above; the figures stay here as they were recorded, with the new ones beside them in
 [PERFORMANCE.md](PERFORMANCE.md).
 
+### The household collection: a lookup, a load and a scan
+
+Measured 2026-09-25 with a throwaway harness (deleted afterwards, like the others), at 1,000, 10,000
+and 100,000 households. The question was what a household costs to find, to load and to change, and
+the answer has one deliberate limitation in it — the reverse relations are derived by scanning:
+
+| Households | `restore` (load) | `find` by id | `householdOf(person)` | one member/home mutation |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1.04 ms | 0.022 µs | 39 µs | 0.42 ms |
+| 10,000 | 3.52 ms | 0.008 µs | 104 µs | 1.93 ms |
+| 100,000 | 16.01 ms | 0.016 µs | 1.37 ms | 46.3 ms |
+
+Lookup by id is constant and the load path is linear, which is what a hash map and one pass give. The
+mutation column is linear in the world because the collection is copy-on-write, exactly as
+settlements and people are, and the scan column is linear because `householdOf` walks the households
+rather than consulting a second copy of the relation. Neither is a bottleneck on any path that
+exists — 1.4 ms is the worst case in a hundred-thousand-household world, on a question no subsystem
+asks — and both are recorded rather than assumed, because a derived relation is only honest if its
+cost is written down.
+
+Creating households one at a time is O(n²) for the same reason founding settlements is: **204 ms for
+1,000 and 8,050 ms for 10,000**, which puts 100,000 at roughly ten minutes and out of reach of a
+harness that has to finish. This is recorded, not fixed: current operations create one household per
+command, so the shape is not reachable at those sizes, and the fix for a future bulk rule is the one
+already written down for bulk founding — an operation that builds both snapshots once. Full figures
+and the reasoning are in [PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan).
+
 **The measurement lesson repeats itself.** The earlier projection figure was a poll in which every
 building was finished, so it never paid for writing a cell and reported 0.012 µs per building. That
 was true and it was the wrong shape to generalise from, exactly as the first drift comparison was
@@ -816,5 +924,9 @@ tested" from "not testable yet"; this section is the former.
   for the growth to mean anything;
 - no test that founding stays affordable at large counts, because founding is currently O(n²) by
   design and the cost is measured and recorded in [PERFORMANCE.md](PERFORMANCE.md) rather than
-  defended. A bulk-founding feature would need both.
+  defended. A bulk-founding feature would need both;
+- no test for household membership *removal*, because there is no operation that removes a member —
+  the slice deliberately does not decide what happens to a household, its other members or its home
+  when someone leaves. When something needs that transition, it needs the decision first and the test
+  second, and the note is here so it is not discovered as an omission.
 

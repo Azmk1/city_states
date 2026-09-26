@@ -21,6 +21,7 @@ import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
@@ -106,11 +107,20 @@ class SimulationCommandsTest {
         assertNotNull(building.getChild("create"));
         assertNotNull(building.getChild("info"));
         assertNotNull(building.getChild("project"));
-        assertEquals(6, root.getChildren().size());
+        var household = root.getChild("household");
+        assertNotNull(household);
+        assertNotNull(household.getChild("create"));
+        assertNotNull(household.getChild("member"));
+        assertNotNull(household.getChild("home"));
+        assertNotNull(household.getChild("info"));
+        assertEquals(7, root.getChildren().size());
         assertEquals(4, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
+        // And a household may be created, added to, given somewhere to live and inspected. Nothing
+        // removes a member, because no operation does.
+        assertEquals(4, household.getChildren().size());
     }
 
     /**
@@ -144,6 +154,37 @@ class SimulationCommandsTest {
         assertEquals(70, IntegerArgumentType.getInteger(context, "y"));
         assertEquals(8, IntegerArgumentType.getInteger(context, "z"));
         assertEquals("minecraft:the_nether", StringArgumentType.getString(context, "dimension"));
+    }
+
+    /**
+     * The household command line an operator types has to parse.
+     *
+     * <p>Same reasoning as the building commands: the argument names and order are the surface, so a
+     * change to them fails here rather than in someone's hands. The tree is deliberately small — a
+     * household can be created, added to, given somewhere to live, moved out of and inspected, and
+     * no command removes a member, because no operation does.
+     */
+    @Test
+    void theHouseholdCommandsParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates household create 1",
+                "citystates household member add 1 2",
+                "citystates household home assign 1 3",
+                "citystates household home clear 1",
+                "citystates household info 1")) {
+            ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
+            assertTrue(parsed.getExceptions().isEmpty(), command + ": " + parsed.getExceptions());
+        }
+
+        CommandContext<CommandSourceStack> context =
+                dispatcher.parse("citystates household member add 4 5", source)
+                        .getContext().build("citystates household member add");
+        assertEquals(4L, LongArgumentType.getLong(context, "household"));
+        assertEquals(5L, LongArgumentType.getLong(context, "person"));
     }
 
     /**
@@ -419,6 +460,106 @@ class SimulationCommandsTest {
         assertTrue(finished.contains("construction 3 of 3 unit(s) (complete)"), finished);
         assertTrue(finished.contains("The construction is complete, so the projection may place"),
                 finished);
+    }
+
+    /**
+     * Household inspection reports membership order, the names behind the ids, and the home.
+     *
+     * <p>A dead member is shown as dead rather than hidden: the household keeps the identity, and an
+     * operator looking at the household should see what the model actually holds. The home is named
+     * by building id and type, never by a coordinate — where the building stands is the building's
+     * own record, which is the whole of the residence chain.
+     */
+    @Test
+    void householdInfoShowsMembershipInOrderAndTheHome() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), marco.id());
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+
+        String declared = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+        assertTrue(declared.contains("Household 1"), declared);
+        assertTrue(declared.contains("settlement: 1"), declared);
+        assertTrue(declared.contains("members: 2"), declared);
+        assertTrue(declared.indexOf("Marco") < declared.indexOf("Lucia"),
+                "members are listed in the order they joined: " + declared);
+        assertTrue(declared.contains("alive"), declared);
+        assertTrue(declared.contains("home: building " + building.id().value() + " (hall)"), declared);
+
+        // A death is reported, not hidden, and an empty household says so.
+        var projection = simulation.materializePerson(lucia.id());
+        simulation.recordPersonDeath(lucia.id(), projection.projectionEpoch());
+        String afterDeath = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+        assertTrue(afterDeath.contains("Lucia (dead)"), afterDeath);
+        assertTrue(afterDeath.contains("members: 2"), "a death does not remove a member");
+
+        simulation.createHousehold(SettlementId.of(1L));
+        String homeless = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, HouseholdId.of(2L)));
+        assertTrue(homeless.contains("home: none"), homeless);
+        assertTrue(homeless.contains("members: 0"), homeless);
+
+        assertNull(SimulationCommands.householdInfoLines(simulation, HouseholdId.of(404L)));
+    }
+
+    /** The replies to the mutating household commands state what changed and what it now holds. */
+    @Test
+    void householdRepliesStateWhatChangedAndWhatTheHouseholdNowHolds() {
+        WorldSimulation simulation = grownWorld();
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+
+        String created = String.join("\n",
+                SimulationCommands.createdHouseholdLines(simulation.createHousehold(SettlementId.of(1L))));
+        assertTrue(created.contains("Created household 1 in settlement 1"), created);
+        assertTrue(created.contains("no members and no home"), created);
+
+        var household = simulation.addHouseholdMember(HouseholdId.of(1L), lucia.id());
+        assertTrue(SimulationCommands.householdStateLine(household)
+                .contains("has 1 member(s) and no home"),
+                SimulationCommands.householdStateLine(household));
+
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(0, 0), 64);
+        var housed = simulation.assignHouseholdHome(HouseholdId.of(1L), building.id());
+        assertTrue(SimulationCommands.householdStateLine(housed)
+                .contains("has 1 member(s) and lives in building 1"),
+                SimulationCommands.householdStateLine(housed));
+    }
+
+    /**
+     * Status reports households even though nothing in the world can show them.
+     *
+     * <p>This is the same argument as the buildings' construction line, for a state that is even
+     * more invisible: a world whose households failed to load is indistinguishable from a working
+     * one by looking at it, so the count and the breakdown have to appear together.
+     */
+    @Test
+    void statusReportsHouseholds() {
+        WorldSimulation simulation = grownWorld();
+
+        assertTrue(statusOf(simulation).contains("households: 0 (none)"), statusOf(simulation));
+
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(0, 0), 64);
+        var household = simulation.createHousehold(SettlementId.of(1L));
+        simulation.addHouseholdMember(household.id(), lucia.id());
+        simulation.assignHouseholdHome(household.id(), building.id());
+
+        assertTrue(statusOf(simulation).contains("households: 1 (1 with a home, 0 without, 1 member(s))"),
+                statusOf(simulation));
+    }
+
+    private static String statusOf(WorldSimulation simulation) {
+        return String.join("\n",
+                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false));
     }
 
     /**

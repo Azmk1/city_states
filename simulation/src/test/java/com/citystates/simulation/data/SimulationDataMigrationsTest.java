@@ -6,6 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
+import com.citystates.simulation.building.Building;
+import com.citystates.simulation.building.BuildingId;
+import com.citystates.simulation.building.BuildingProjection;
+import com.citystates.simulation.building.BuildingType;
+import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.settlement.Settlement;
@@ -97,7 +102,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(10, migrated.dataVersion());
+        assertEquals(11, migrated.dataVersion());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.people().isEmpty(), "migration must not invent people");
@@ -113,7 +118,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeven);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(10, migrated.dataVersion());
+        assertEquals(11, migrated.dataVersion());
         assertEquals(List.of(living), migrated.people());
         assertTrue(migrated.people().get(0).alive());
         assertTrue(migrated.history().isEmpty(), "migration must not invent a death fact");
@@ -137,12 +142,40 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEight);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(10, migrated.dataVersion());
+        assertEquals(11, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertEquals(List.of(living), migrated.people());
         assertTrue(migrated.buildings().isEmpty(), "migration must not invent buildings");
+    }
+
+    /**
+     * A v10 world keeps everything it had and gains no households at all.
+     *
+     * <p>A household is something that was recorded, never something that can be deduced. Every
+     * person in an upgraded world shares a settlement with every other person in it, and turning
+     * that into a household — one household per settlement, or one per person, or any other rule —
+     * would be inventing a domestic arrangement nobody ever recorded. So the list arrives empty, and
+     * a world that has people, buildings and progress keeps all three exactly as they were.
+     */
+    @Test
+    void migratesVersionTenInventingNoHouseholdsThatNeverExisted() {
+        List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));
+        Person lucia = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 2L, false);
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        SimulationData versionTen = new SimulationData(
+                10, 4800L, 4242L, settlements, List.of(lucia), List.of(hall), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTen);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(11, migrated.dataVersion());
+        assertEquals(List.of(lucia), migrated.people(), "people are carried forward untouched");
+        assertEquals(List.of(hall), migrated.buildings(), "buildings are carried forward untouched");
+        assertTrue(migrated.households().isEmpty(), "migration must not invent households");
     }
 
     /**
