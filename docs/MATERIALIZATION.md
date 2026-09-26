@@ -192,9 +192,11 @@ remains present while no entity is loaded. Automatic interest is server glue obs
 positions; it is not a new source of logical truth. Actual projection death is different: it enters
 the core as a typed, current-epoch operation, commits the terminal state and records one fact.
 
-**North star beyond the slice.** People will eventually need richer life transitions, but age,
-families and health simulation remain absent. Entity disappearance from an unload, ordinary removal
-or dematerialization must never manufacture logical death.
+**North star beyond the slice.** People will eventually need richer life transitions, but age, births,
+fertility, genetics and health simulation remain absent, and kinship ([ADR-0015](adr/0015-kinship.md))
+is a logical fact with no physical projection at all: parents and a spouse are ids, they survive
+death, and nothing about them is materialized, observed or written back. Entity disappearance from an
+unload, ordinary removal or dematerialization must never manufacture logical death.
 
 ## Conservative building reconciliation
 

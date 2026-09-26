@@ -44,11 +44,10 @@ import java.util.Optional;
  * <ul>
  *   <li><b>Fields that older schemas did not have are optional on read and always written on
  *       write.</b> Schema 1 files have no settlement list, schema 2 files have no dimension on a
- *       location and no history, schema 3 files have no population, schema 4 files have no
- *       subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
- *       files have no buildings, schema 9 files have no construction progress on a building, and
- *       schema 10 files have no households; all
- *       of them must still decode. The
+ *       location and no history, schema 3 files have no population, schema 4 files have no     * subsistence capacity, schema 5 files have no seed, schema 6 files have no people, schema 8
+     * files have no buildings, schema 9 files have no construction progress on a building, schema
+     * 10 files have no households, and schema 11 files have no kinship; all of them must still
+     * decode. The
  *       default a missing field takes is its historical meaning — see the comments on each field —
  *       and files written now always carry them.
  *   <li><b>Invalid values throw.</b> The core's constructors reject bad data, and letting that
@@ -125,6 +124,25 @@ final class SimulationDataCodec {
     private static final MapCodec<Boolean> ALIVE_CODEC = Codec.BOOL
             .optionalFieldOf(PersistedFields.PERSON_LIFE_STATE)
             .xmap(optionalAlive -> optionalAlive.orElse(true), Optional::of);
+
+    /**
+     * Kinship added in schema 12. A missing parent list means no parent relationships were
+     * recorded, and spouse links are optional because only paired people carry the canonical link.
+     * Wrapping the write-side list in {@code Optional.of} keeps even an empty parent list explicit.
+     */
+    private static final MapCodec<List<PersonId>> PARENTS_CODEC = Codec.LONG
+            .listOf().optionalFieldOf(PersistedFields.PERSON_PARENTS)
+            .xmap(optional -> optional.orElse(List.of()).stream().map(PersonId::of).toList(),
+                    parents -> Optional.of(parents.stream().map(PersonId::value).toList()));
+
+    private static final MapCodec<Optional<PersonId>> SPOUSE_CODEC = Codec.LONG
+            .optionalFieldOf(PersistedFields.PERSON_SPOUSE)
+            .xmap(optional -> optional.map(PersonId::of),
+                    spouse -> spouse.map(PersonId::value));
+
+    private static MapCodec<List<PersonId>> personParentsCodec() {
+        return PARENTS_CODEC.xmap(ids -> ids, ids -> ids);
+    }
 
     /**
      * A closed set of names mapped to a core enum, with an unknown name reported as a decode
@@ -305,9 +323,12 @@ final class SimulationDataCodec {
                     Codec.LONG.fieldOf(PersistedFields.PERSON_PROJECTION_EPOCH)
                             .forGetter(Person::projectionEpoch),
                     Codec.BOOL.fieldOf(PersistedFields.PERSON_PROJECTION_ACTIVE)
-                            .forGetter(Person::projectionActive))
-            .apply(instance, (id, name, settlement, alive, epoch, active) -> new Person(
-                    PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active)));
+                            .forGetter(Person::projectionActive),
+                    personParentsCodec().forGetter(Person::parents),
+                    SPOUSE_CODEC.forGetter(Person::canonicalSpouse))
+            .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse) -> new Person(
+                    PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
+                    parents, spouse)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

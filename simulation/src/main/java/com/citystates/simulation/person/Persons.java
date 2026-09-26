@@ -3,6 +3,7 @@ package com.citystates.simulation.person;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -10,32 +11,39 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * The world's people: deterministic creation, lookup, enumeration and projection lifecycle.
+ * The world's people: deterministic creation, lookup, enumeration, projection lifecycle and kinship.
  *
  * <p>This is one concrete collection for one domain object, not a generic repository. People are
  * state, not systems: nothing here ticks. The ordered list is carried explicitly and is never
  * rebuilt from a hash-map value order. Death is a fenced domain transition, not deletion.
+ *
+ * <p>Parent ids are stored on the child. A spouse id is stored only on the lower-id endpoint, and the
+ * reverse query is derived from that canonical link. Restore validates references, uniqueness,
+ * parent limits and cycles, and that no person is claimed by more than one spouse pair.
  */
 public final class Persons {
 
     private Map<PersonId, Person> byId;
     private List<Person> ordered;
+    private Map<PersonId, PersonId> spouseOwnerById;
     private long nextId;
 
-    private Persons(Map<PersonId, Person> byId, List<Person> ordered, long nextId) {
+    private Persons(Map<PersonId, Person> byId, List<Person> ordered,
+            Map<PersonId, PersonId> spouseOwnerById, long nextId) {
         this.byId = byId;
         this.ordered = ordered;
+        this.spouseOwnerById = spouseOwnerById;
         this.nextId = nextId;
     }
 
     /** A world with no people yet. */
     public static Persons empty() {
-        return new Persons(Map.of(), List.of(), 1L);
+        return new Persons(Map.of(), List.of(), Map.of(), 1L);
     }
 
     /**
      * Rebuilds people from persisted data. Enumeration order is the given, persisted creation order;
-     * duplicate ids are rejected rather than silently shadowed.
+     * duplicate ids or invalid kinship are rejected rather than silently shadowed or repaired.
      */
     public static Persons restore(List<Person> people) {
         Objects.requireNonNull(people, "people");
@@ -52,7 +60,9 @@ public final class Persons {
             restoredInOrder.add(person);
             highestId = Math.max(highestId, person.id().value());
         }
-        return new Persons(immutableSnapshot(restoredById), List.copyOf(restoredInOrder), highestId + 1L);
+        Map<PersonId, PersonId> spouseOwnerById = buildSpouseLookup(restoredById, restoredInOrder);
+        return new Persons(immutableSnapshot(restoredById), List.copyOf(restoredInOrder),
+                immutableSnapshot(spouseOwnerById), highestId + 1L);
     }
 
     /** Creates one person with the next deterministic id. */
@@ -96,6 +106,115 @@ public final class Persons {
 
     public boolean isEmpty() {
         return ordered.isEmpty();
+    }
+
+    /**
+     * Appends one parent to the child's ordered parent ids.
+     *
+     * <p>The collection owns the child-local invariants and the ancestry check. Existence of both
+     * people is also checked here because the collection is the authoritative identity index.
+     */
+    public Person assignParent(PersonId childId, PersonId parentId) {
+        Objects.requireNonNull(childId, "childId");
+        Objects.requireNonNull(parentId, "parentId");
+        Person child = require(childId);
+        require(parentId);
+        if (childId.equals(parentId)) {
+            throw new IllegalArgumentException("person " + childId.value() + " cannot be their own parent");
+        }
+        if (child.parents().contains(parentId)) {
+            throw new IllegalArgumentException("person " + parentId.value()
+                    + " is already a parent of person " + childId.value());
+        }
+        if (child.parents().size() >= Person.MAX_PARENTS) {
+            throw new IllegalArgumentException("person " + childId.value() + " already has "
+                    + Person.MAX_PARENTS + " parents");
+        }
+        if (hasAncestor(parentId, childId)) {
+            throw new IllegalArgumentException("assigning person " + parentId.value() + " as a parent of "
+                    + childId.value() + " would create a direct ancestry cycle");
+        }
+        return replace(child.withParent(parentId));
+    }
+
+    /**
+     * Establishes one exclusive spouse pair, storing one canonical link on the lower-id endpoint.
+     */
+    public Person establishSpouse(PersonId firstId, PersonId secondId) {
+        Objects.requireNonNull(firstId, "firstId");
+        Objects.requireNonNull(secondId, "secondId");
+        Person first = require(firstId);
+        Person second = require(secondId);
+        if (firstId.equals(secondId)) {
+            throw new IllegalArgumentException("person " + firstId.value() + " cannot be their own spouse");
+        }
+        Optional<PersonId> firstSpouse = spouseOf(firstId);
+        Optional<PersonId> secondSpouse = spouseOf(secondId);
+        if (firstSpouse.isPresent() || secondSpouse.isPresent()) {
+            throw new IllegalArgumentException("a person in a spouse pair cannot be assigned a second spouse"
+                    + " (person " + firstId.value() + ": " + describe(firstSpouse)
+                    + ", person " + secondId.value() + ": " + describe(secondSpouse) + ")");
+        }
+        Person canonical = firstId.value() < secondId.value() ? first : second;
+        PersonId spouse = firstId.value() < secondId.value() ? secondId : firstId;
+        Person updated = canonical.withCanonicalSpouse(spouse);
+        Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
+        updatedById.put(updated.id(), updated);
+        List<Person> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Person existing : ordered) {
+            updatedInOrder.add(existing.id().equals(updated.id()) ? updated : existing);
+        }
+        Map<PersonId, PersonId> updatedSpouseOwnerById = new LinkedHashMap<>(spouseOwnerById);
+        updatedSpouseOwnerById.put(spouse, canonical.id());
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        this.spouseOwnerById = immutableSnapshot(updatedSpouseOwnerById);
+        return updated;
+    }
+
+    /**
+     * The parents recorded on a person, in assignment order. Unknown people have no query result.
+     */
+    public Optional<List<PersonId>> parentsOf(PersonId childId) {
+        Objects.requireNonNull(childId, "childId");
+        return find(childId).map(Person::parents);
+    }
+
+    /**
+     * Children naming this person as a parent, derived by scanning the creation-ordered people.
+     * No reverse child list is stored on a parent, so there is only one persisted direction.
+     */
+    public Optional<List<PersonId>> childrenOf(PersonId parentId) {
+        Objects.requireNonNull(parentId, "parentId");
+        if (!byId.containsKey(parentId)) {
+            return Optional.empty();
+        }
+        List<PersonId> children = new ArrayList<>();
+        for (Person person : ordered) {
+            if (person.parents().contains(parentId)) {
+                children.add(person.id());
+            }
+        }
+        return Optional.of(List.copyOf(children));
+    }
+
+    /**
+     * The one current spouse, answered from the lower-id endpoint's canonical link.
+     *
+     * <p>The spouse link is deliberately stored only once. On the owning endpoint this is O(1); on
+     * the other endpoint it scans the creation-ordered list, so no reverse map duplicates persisted
+     * state.
+     */
+    public Optional<PersonId> spouseOf(PersonId personId) {
+        Objects.requireNonNull(personId, "personId");
+        Person person = byId.get(personId);
+        if (person == null) {
+            return Optional.empty();
+        }
+        if (person.canonicalSpouse().isPresent()) {
+            return person.canonicalSpouse();
+        }
+        return Optional.ofNullable(spouseOwnerById.get(personId));
     }
 
     /** Starts the one projection generation currently allowed for this person. */
@@ -151,13 +270,136 @@ public final class Persons {
         return invalidated;
     }
 
+    /**
+     * The deliberately small cycle rule: following parent edges upward may never reach the child.
+     *
+     * <p>This walk terminates because every visit follows one of at most two stored parent ids and
+     * the visited set bounds it by the number of people. It also rejects malformed pre-existing
+     * cycles during restore.
+     */
+    private static boolean hasAncestor(PersonId personId, PersonId candidateAncestor,
+            Map<PersonId, Person> people) {
+        List<PersonId> pending = new ArrayList<>();
+        java.util.HashSet<PersonId> visited = new java.util.HashSet<>();
+        pending.add(personId);
+        while (!pending.isEmpty()) {
+            PersonId current = pending.remove(pending.size() - 1);
+            if (!visited.add(current)) {
+                continue;
+            }
+            if (current.equals(candidateAncestor)) {
+                return true;
+            }
+            Person person = people.get(current);
+            if (person != null) {
+                pending.addAll(person.parents());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Revalidates cross-person facts before a persisted projection is written. The ordered list
+     * supplies deterministic traversal; the map is only an identity lookup.
+     */
+    public static void validateKinship(Map<PersonId, Person> peopleById, List<Person> ordered) {
+        buildSpouseLookup(peopleById, ordered);
+    }
+
+    private static Map<PersonId, PersonId> buildSpouseLookup(
+            Map<PersonId, Person> peopleById, List<Person> ordered) {
+        Objects.requireNonNull(peopleById, "peopleById");
+        Objects.requireNonNull(ordered, "ordered");
+        Map<PersonId, PersonId> spouseOf = new HashMap<>();
+        for (Person person : ordered) {
+            Objects.requireNonNull(person, "person");
+            if (peopleById.get(person.id()) != person) {
+                throw new IllegalArgumentException("person index does not match ordered person "
+                        + person.id().value());
+            }
+            for (PersonId parentId : person.parents()) {
+                if (!peopleById.containsKey(parentId)) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " references missing parent " + parentId.value());
+                }
+            }
+            person.canonicalSpouse().ifPresent(spouseId -> {
+                if (!peopleById.containsKey(spouseId)) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " references missing spouse " + spouseId.value());
+                }
+                if (spouseOf.putIfAbsent(person.id(), spouseId) != null) {
+                    throw new IllegalArgumentException("person " + person.id().value()
+                            + " has multiple persisted spouse links");
+                }
+                PersonId previousPartner = spouseOf.putIfAbsent(spouseId, person.id());
+                if (previousPartner != null) {
+                    throw new IllegalArgumentException("person " + spouseId.value()
+                            + " is claimed by more than one persisted spouse pair");
+                }
+            });
+        }
+        validateParentAcyclic(peopleById, ordered);
+        Map<PersonId, PersonId> spouseOwners = new LinkedHashMap<>();
+        for (Person person : ordered) {
+            person.canonicalSpouse().ifPresent(spouseId -> spouseOwners.put(spouseId, person.id()));
+        }
+        return immutableSnapshot(spouseOwners);
+    }
+
+    /** Iterative depth-first traversal avoids call-stack limits on a deep but valid lineage. */
+    private static void validateParentAcyclic(Map<PersonId, Person> peopleById, List<Person> ordered) {
+        Map<PersonId, Byte> state = new HashMap<>(); // 1 = visiting, 2 = complete
+        List<PersonId> path = new ArrayList<>();
+        Map<PersonId, Integer> nextParentIndex = new HashMap<>();
+        for (Person root : ordered) {
+            if (state.getOrDefault(root.id(), (byte) 0) == 2) {
+                continue;
+            }
+            path.add(root.id());
+            state.put(root.id(), (byte) 1);
+            nextParentIndex.put(root.id(), 0);
+            while (!path.isEmpty()) {
+                PersonId currentId = path.get(path.size() - 1);
+                Person current = peopleById.get(currentId);
+                int nextIndex = nextParentIndex.get(currentId);
+                if (nextIndex == current.parents().size()) {
+                    state.put(currentId, (byte) 2);
+                    path.remove(path.size() - 1);
+                    nextParentIndex.remove(currentId);
+                    continue;
+                }
+                PersonId parentId = current.parents().get(nextIndex);
+                nextParentIndex.put(currentId, nextIndex + 1);
+                byte parentState = state.getOrDefault(parentId, (byte) 0);
+                if (parentState == 1) {
+                    throw new IllegalArgumentException("persisted parent links contain an ancestry cycle"
+                            + " through person " + parentId.value());
+                }
+                if (parentState == 0) {
+                    state.put(parentId, (byte) 1);
+                    path.add(parentId);
+                    nextParentIndex.put(parentId, 0);
+                }
+            }
+        }
+    }
+
+    private static String describe(Optional<PersonId> spouse) {
+        return spouse.map(id -> Long.toString(id.value())).orElse("none");
+    }
+
     /** Preserve insertion order in the lookup snapshot as well as in {@link #ordered}. */
-    private static Map<PersonId, Person> immutableSnapshot(Map<PersonId, Person> source) {
+    private static <K, V> Map<K, V> immutableSnapshot(Map<K, V> source) {
         return Collections.unmodifiableMap(new LinkedHashMap<>(source));
     }
 
     private Person require(PersonId id) {
         return find(id).orElseThrow(() -> new IllegalArgumentException("no person with id " + id.value()));
+    }
+
+    private boolean hasAncestor(PersonId personId, PersonId candidateAncestor) {
+        return hasAncestor(personId, candidateAncestor, byId);
     }
 
     private Person replace(Person person) {

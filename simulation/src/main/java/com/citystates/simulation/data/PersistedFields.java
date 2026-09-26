@@ -49,6 +49,12 @@ public final class PersistedFields {
     /** Whether the current projection generation is active. */
     public static final String PERSON_PROJECTION_ACTIVE = "projection_active";
 
+    /** Ordered parent ids; absent before schema 12, where it means no kinship was recorded. */
+    public static final String PERSON_PARENTS = "parents";
+
+    /** Canonical spouse id stored only on the lower-id endpoint; absent when there is no pair. */
+    public static final String PERSON_SPOUSE = "spouse";
+
     /** The logical-building list. Absent before schema 9, where it meant no buildings existed. */
     public static final String BUILDINGS = "buildings";
 

@@ -405,6 +405,61 @@ What would change the conclusion is a feature that gives a settlement its starti
 pass — a founding rule, a generator, or a bulk allocation — and the number to compare against is
 in the table above.
 
+## Measured: kinship is a lookup, a derived index and one validation pass
+
+2026-09-25, same environment, and the same throwaway-harness rule with one difference worth stating:
+this harness is committed as `MeasureKinshipCostTest` — a test that asserts the one thing that must
+stay true (a deep ancestry cycle is still refused) and prints the rest, read with `--info`. The
+earlier benchmarks were deleted after use because a `main` under a scratch directory is not something
+anyone can re-run; a measurement whose method is a test in the repository can be re-derived by
+anyone with the same Gradle command, and it costs about a second. There is still no threshold, no
+CI timing gate and no benchmark dependency.
+
+**The first version was measured and one number was a real bottleneck.** A person's spouse is stored
+once, on the lower-id endpoint, so the first implementation answered the upper endpoint by scanning
+the creation-ordered people. At 100,000 people that is 1.88 ms per spouse lookup:
+
+| People | `restore` (raw `Persons.restore`) | `parentsOf` per call | reverse `spouseOf` per call (scan) |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 2.304 ms | 130.1 ns | 4,600.3 ns |
+| 10,000 | 12.149 ms | 48.7 ns | 40,448.3 ns |
+| 100,000 | 141.468 ms | 6.8 ns | **1,881,148.7 ns** |
+
+**This measurement changed the design, and it is the one place in the slice where it did.**
+`Persons` now keeps a derived map from the upper id to the lower id, rebuilt by `Persons.restore`
+from the canonical field and never persisted ([ADR-0015](adr/0015-kinship.md)). The same harness
+re-run after the change, with the canonical and reverse endpoints probed separately, measured
+113.7 ns and 64.7 ns at 1,000 people, 19.5 ns and 19.1 ns at 10,000, and 6.7 ns and 3.5 ns at
+100,000.
+
+The harness was then reshaped for the committed form — the canonical probe was dropped (it is the
+same field read), and `restore` now exercises the whole load-side shape, `Persons.restore` plus
+`Households.restore` plus `WorldHistory.restore`, because that is what a server load does. Its final
+figures:
+
+| People | `restore` + validation | `parentsOf` per call | reverse `spouseOf` per call (indexed) | ancestry check, lineage of `min(n, 10,000)` |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 6.493 ms | 105.3 ns | 127.0 ns | 1,000 deep: 1.689 ms (rejected) |
+| 10,000 | 15.907 ms | 41.5 ns | 21.7 ns | 10,000 deep: 4.984 ms (rejected) |
+| 100,000 | 45.501 ms | 5.4 ns | 2.5 ns | 10,000 deep: 2.705 ms (rejected) |
+
+The population shape is a chain (person `i` names `i-1` as a parent) with every odd id married to the
+next even id, so lookup, index build and validation are all paid on the same data the measurement
+reports.
+
+**Read the lookup column, not the load column.** The per-call figures are flat in the world's size,
+which is the property the indexed shape has and the scan did not: 127 ns at a thousand people versus
+2.5 ns at a hundred thousand is the harness warming up, not the world getting faster. The `restore`
+figure is dominated by allocation and JIT: the same load path measured 141 ms, 111 ms and 45.5 ms in
+three runs of code that differs only in how the reverse direction is answered, so the honest claim is
+"a hundred thousand people load and validate in tens of milliseconds", not any one of those numbers.
+
+**What was deliberately not changed.** `childrenOf` still scans creation-ordered people, because no
+operation consults it and no measurement put it on a hot path; the same is true of the household
+reverse lookups. Nothing was added for parent lookup: it is a field read on a record the caller
+already has. No graph index, closure cache or relationship framework was introduced, and the derived
+spouse index is a cache over one persisted field built at load, not a second source of truth.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:
@@ -436,6 +491,13 @@ Not a benchmark — a list of properties the code has by construction, each with
   state that exists with no chunk, entity or block.** No subsystem reads them, so their whole cost
   is the operator commands that change them and the one-pass load
   ([PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan)).
+- **Kinship is a field read and one bounded walk, never a graph query.** A person's parents are ids
+  on the record and their spouse is one canonical link, so both directions are lookups whose cost
+  does not follow the world's size; the only derived index in the project is the spouse reverse map,
+  rebuilt from that one field at load and never persisted. A cycle check walks parent edges once with
+  a visited set, so it is bounded by the lineage it walks, and restore validates every stored edge
+  and refuses a cycle in one linear pass
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).
 
 ## Deferred: candidate techniques, not policy
 

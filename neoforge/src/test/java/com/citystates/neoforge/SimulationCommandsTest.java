@@ -102,6 +102,8 @@ class SimulationCommandsTest {
         assertNotNull(person.getChild("info"));
         assertNotNull(person.getChild("materialize"));
         assertNotNull(person.getChild("dematerialize"));
+        assertNotNull(person.getChild("parent"));
+        assertNotNull(person.getChild("spouse"));
         var building = root.getChild("building");
         assertNotNull(building);
         assertNotNull(building.getChild("create"));
@@ -114,7 +116,7 @@ class SimulationCommandsTest {
         assertNotNull(household.getChild("home"));
         assertNotNull(household.getChild("info"));
         assertEquals(7, root.getChildren().size());
-        assertEquals(4, person.getChildren().size());
+        assertEquals(6, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -225,6 +227,8 @@ class SimulationCommandsTest {
         for (String command : List.of(
                 "citystates person create Lucia 1",
                 "citystates person info 1",
+                "citystates person parent 3 1",
+                "citystates person spouse 1 2",
                 "citystates person materialize 1 8 64 8",
                 "citystates person dematerialize 1")) {
             ParseResults<CommandSourceStack> parsed = dispatcher.parse(command, source);
@@ -378,6 +382,9 @@ class SimulationCommandsTest {
         assertTrue(active.contains("Person 1"), active);
         assertTrue(active.contains("name: Lucia"), active);
         assertTrue(active.contains("settlement: 1"), active);
+        assertTrue(active.contains("parents: none"), active);
+        assertTrue(active.contains("children: none"), active);
+        assertTrue(active.contains("spouse: none"), active);
         assertTrue(active.contains("life: alive"), active);
         assertTrue(active.contains("projection epoch: " + materialized.projectionEpoch()), active);
         assertTrue(active.contains("projection: active"), active);
@@ -393,6 +400,26 @@ class SimulationCommandsTest {
         assertTrue(deadPerson.contains("life: dead"), deadPerson);
         assertTrue(deadPerson.contains("projection: none"), deadPerson);
         assertNull(SimulationCommands.personInfoLines(simulation, com.citystates.simulation.person.PersonId.of(404L)));
+    }
+
+    @Test
+    void personInfoReportsParentsChildrenAndSymmetricSpouseIds() {
+        WorldSimulation simulation = grownWorld();
+        var parent = simulation.createPerson("Parent", SettlementId.of(1L));
+        var child = simulation.createPerson("Child", SettlementId.of(1L));
+        var spouse = simulation.createPerson("Spouse", SettlementId.of(1L));
+        simulation.assignParent(child.id(), parent.id());
+        simulation.establishSpouse(spouse.id(), parent.id());
+
+        String parentInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, parent.id()));
+        String childInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, child.id()));
+        String spouseInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, spouse.id()));
+
+        assertTrue(parentInfo.contains("children: " + child.id().value()), parentInfo);
+        assertTrue(parentInfo.contains("spouse: " + spouse.id().value()), parentInfo);
+        assertTrue(childInfo.contains("parents: " + parent.id().value()), childInfo);
+        assertTrue(childInfo.contains("spouse: none"), childInfo);
+        assertTrue(spouseInfo.contains("spouse: " + parent.id().value()), spouseInfo);
     }
 
     /**

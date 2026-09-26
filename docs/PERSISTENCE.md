@@ -45,7 +45,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `11`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `12`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -63,6 +63,8 @@ payload is `SimulationData`:
 | `people[].life_state` | bool | Logical life state. Absent before schema 8, where it means alive. |
 | `people[].projection_epoch` | long | Monotonic projection generation, `>= 0`. |
 | `people[].projection_active` | bool | Whether that exact generation may have a physical projection. Restart invalidates it. |
+| `people[].parents` | list of long | Parent ids, in the order they were assigned; at most two. **Always written**, including when empty. Absent before schema 12, where it means no parents were recorded. |
+| `people[].spouse` | long | The spouse's id, present only on the pair's **lower-id endpoint**; the other endpoint stores nothing. **Absent** when the person has no spouse. |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
 | `history[].type` | string | Closed-union discriminator: `settlement_founded` or `person_died`. Absent before schema 8, where it means `settlement_founded`. |
 | `history[].at` | long | Simulation tick the fact became true at. |
@@ -97,7 +99,10 @@ when empty.** A document this build writes has all five fields whether or not th
 them, so a reader
 learns the schema's shape from the file rather than from the version number plus an assumption.
 Defaultable
-scalar fields are explicit too: every person has `life_state`, and every history fact has `type`.
+scalar fields are explicit too: every person has `life_state` and an explicit `parents` list, and
+every history fact has `type`. The one deliberate exception is `people[].spouse`, whose **absence**
+is its meaning — one canonical link per pair, absent on everybody else — so writing it as an empty
+value would be inventing a distinction the model does not have.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
 missing" silently dropped an empty `history` from every file this build wrote. The codec uses the
@@ -139,6 +144,15 @@ home never having been projected, its members never having been materialized and
 having been loaded. It also means a home whose blocks were demolished by a player loads back
 unchanged, for exactly the reason a demolished building loads back complete.
 
+Kinship is one level further in, and it is the smallest relation in the file. A person's parents are
+a list on the child — the order is the order they were assigned in — and a spouse pair is **one**
+long, written on the pair's lower-id endpoint, with the reverse direction derived at load rather than
+stored. That is what makes a one-sided spouse impossible to persist: there is no second field to
+disagree with the first, and the loader refuses a file in which one person holds two links or two
+people claim the same person. Nothing about kinship is a location, a household or a physical fact;
+a dead person's kinship is written exactly as a living person's, because death is a field and not a
+removal ([ADR-0015](adr/0015-kinship.md)).
+
 ### Schema history
 
 | Version | Shape | Written by |
@@ -154,6 +168,7 @@ unchanged, for exactly the reason a demolished building loads back complete.
 | 9 | + `buildings`, with per-cell projection progress and an optional conflict | the building-projection build |
 | 10 | + `construction_work` / `construction_required` on each building | the logical-construction build |
 | 11 | + `households`, with an ordered member list and an optional home building | the household build |
+| 12 | + `parents` and `spouse` on each person | the kinship build |
 
 ## When it is written
 
@@ -182,7 +197,10 @@ most a hard crash can lose is a few minutes of simulation.
    deriving one from the clock or contents would invent data, and a missing `people` list decodes as
    empty because a pre-schema-7 world could not have recorded logical people. A missing person
    `life_state` means alive because schema 7 had only living people; a missing history `type` means
-   `settlement_founded` because schemas 3–7 had only that fact type.
+   `settlement_founded` because schemas 3–7 had only that fact type. A missing person `parents` list
+   means no parents and a missing `spouse` means no spouse, because a pre-schema-12 file recorded no
+   kinship in any form: parentage is not readable from a settlement and a household is not a
+   marriage.
 
    A building with no `construction_work` is **finished constructing**, and a missing
    `construction_required` is 3. This is a stated modelling decision rather than a fact recovered
@@ -200,17 +218,24 @@ most a hard crash can lose is a few minutes of simulation.
    living together. The migration therefore invents nothing — no household, no member, no home — and
    it is not permitted to ([ADR-0014](adr/0014-households.md)). That is the difference between a
    readable absence and a fabricated one, and it is why schema 11 needed no defaulting rule for a
-   field that *means* something.
+   field that *means* something. The kinship fields are the same case one schema later: no parent
+   and no spouse can be deduced for an existing world, so a schema 11 file upgrades with both left
+   empty ([ADR-0015](adr/0015-kinship.md)).
 3. `SimulationDataMigrations.migrate(...)` brings it to `CURRENT_VERSION`; if a migration ran, the
    server logs `Upgraded simulation data from schema vN to vM`.
 4. `Settlements.restore(...)` rebuilds settlements, `Persons.restore(...)` rebuilds people and
    `Buildings.restore(...)` rebuilds buildings, rejecting duplicate identities and missing settlement
-   references; `Households.restore(...)` rebuilds households in persisted order, rejecting duplicate
+   references; `Persons.restore` additionally rejects an unknown parent or spouse, more than one
+   persisted spouse link on one person, a person claimed by two spouse pairs, and a cycle in the
+   stored parent links — one iterative traversal that also builds the derived spouse index;
+   `Households.restore(...)` rebuilds households in persisted order, rejecting duplicate
    household ids, people claimed by two households, or a building claimed as two homes.
-   Both before and after that, `SimulationData`'s own constructor checks every household against the
-   settlements, people and buildings in the same document: an unknown settlement, an unknown member,
-   an unknown home, a member or home from a different settlement, a person in two households or a
-   building that is the home of two is a document we do not understand, not one to repair.
+   Both before and after that, `SimulationData`'s own constructor checks every household and every
+   kinship reference against the settlements, people and buildings in the same document: an unknown
+   settlement, an unknown member, an unknown home, a member or home from a different settlement, a
+   person in two households, a building that is the home of two, or a parent or spouse that does not
+   exist is a document we do not understand, not one to repair, and the kinship check is re-run
+   before the assembled document is handed to the writer.
 5. `WorldHistory.restore(...)` rebuilds the closed fact union, rejecting unknown types, facts that
    are out of chronological order, and death facts that do not carry a dead snapshot.
 6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
@@ -245,6 +270,9 @@ most a hard crash can lose is a few minutes of simulation.
 | A household member or home from a different settlement than the household | Same as above. The same rule as a person's settlement, one level further out. |
 | A person who is a member of two households, or a building that is the home of two | Same as above. Membership and residence are single facts, and a file holding two answers is not silently resolved by keeping the first. |
 | A duplicate household id | Same as above. Two households sharing an id would shadow each other in any index. |
+| A parent or spouse id that names no person | Same as above. A reference to nobody is not a relationship with somebody unknown. |
+| A person holding two persisted spouse links, or two pairs claiming one person | Same as above. A spouse is one fact held one way; a file with two answers is not resolved by keeping either. |
+| A cycle in the persisted parent links | Same as above. Kinship is acyclic by construction, and a file that is not is corrupt rather than reordered or truncated. |
 
 The common rule: a file we do not fully understand is never written over. The cost is one session of
 simulation progress and a log line for the operator; the alternative is silently replacing a
@@ -278,19 +306,23 @@ migration that has to transform data. **A step always produces the literal versi
 Version 2 → 3 (dimension-aware locations and history), version 3 → 4 (population), version 4 → 5
 (subsistence capacity), version 5 → 6 (seed), version 6 → 7 (people), version 7 → 8 (life state
 and typed history), version 8 → 9 (buildings with per-cell projection progress), version 9 → 10
-(construction progress) and version 10 → 11 (households) are the same shape for the same reason,
+(construction progress), version 10 → 11 (households) and version 11 → 12 (parents and one
+canonical spouse) are the same shape for the same reason,
 plus the standing rule below.
 **A step stamps the version and carries the payload forward; it never manufactures data.** Absent
 fields get their historical meaning while the document is decoded — no settlements meant no
 settlements, no dimension meant the overworld, no history meant nothing recorded, no population or
 capacity meant the founding baseline, no seed meant the documented legacy default, no people list
 meant no people, no person life state meant alive, no fact type meant the sole founding type, no
-building list meant no buildings and no household list meant no households — so
+building list meant no buildings, no household list meant no households and no `parents` or `spouse`
+meant no kinship — so
 by the time a step runs the payload already has the current shape. The consequence worth stating plainly: a v2
 world with settlements and no history migrates to a v3 world with settlements and **no history**,
 even though every founding time is known and a fact could be reconstructed from it. History means
 "this was recorded", not "this can be deduced". The same sentence is why a pre-schema-11 world gains
-no households: they would have to be deduced from who shares a settlement. A step must also never
+no households: they would have to be deduced from who shares a settlement. It is also why a
+pre-schema-12 world gains no parents and no spouse: neither can be read off a settlement, a building
+or a household. A step must also never
 drop a field it did not
 create, even if the old schema looks like it could not have contained it. See
 [adr/0005-dimension-aware-locations.md](adr/0005-dimension-aware-locations.md),
@@ -299,8 +331,9 @@ create, even if the old schema looks like it could not have contained it. See
 [adr/0009-subsistence-capacity.md](adr/0009-subsistence-capacity.md),
 [adr/0010-deterministic-randomness.md](adr/0010-deterministic-randomness.md),
 [adr/0011-building-projection.md](adr/0011-building-projection.md),
-[adr/0012-logical-construction.md](adr/0012-logical-construction.md) and
-[adr/0014-households.md](adr/0014-households.md).
+[adr/0012-logical-construction.md](adr/0012-logical-construction.md),
+[adr/0014-households.md](adr/0014-households.md) and
+[adr/0015-kinship.md](adr/0015-kinship.md).
 
 **Renaming or restructuring a field.** Bump the version and migrate. The field names in
 `PersistedFields` are contract, not implementation detail.
@@ -339,7 +372,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 2400 (data schema v9, 2 settlement(s), 1 person(s), 1 building(s), 1 historical fact(s), 2 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building projections: 1 not_started)
+City States simulation started at tick 526800 (data schema v12, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 3 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -361,4 +394,8 @@ with an empty one, and — the property that actually matters — **a v8→v9 mi
 settlement, person and fact byte-identical**, because a schema that adds one collection has no
 reason to touch anything else. That was verified against a real dedicated server on 2026-09-25: a
 world holding 2 settlements, 31 people and 3 historical facts logged
-`Upgraded simulation data from schema v8 to schema v9` and came back with all of them.
+`Upgraded simulation data from schema v8 to schema v9` and came back with all of them. The same
+check on 2026-09-25 exercised the newest link against that same real world: it logged
+`Upgraded simulation data from schema v9 to v12` — the whole chain in one load — reported its 31
+people with no parents and no spouse invented, and wrote both fields back out on the next save. A
+v11 file should behave identically: no kinship appears until a domain operation establishes it.

@@ -71,6 +71,11 @@ Each of these has at least one test that fails if the property is broken.
 | A dead person stays a household member, and a dead person cannot join one | `HouseholdsTest` |
 | A pre-household file loads with zero households, and no member, home or household is manufactured | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | The reported household breakdown always covers every household and every member | `HouseholdSummaryTest` |
+| A person's parents are stored once, on the child, at most two, in assignment order; a self, duplicate or third parent is refused | `KinshipTest`, `SimulationDataCodecTest` |
+| A spouse pair is one canonical link on the lower id, and either endpoint's `spouseOf` answers it; a second spouse is refused | `KinshipTest`, `SimulationDataCodecTest`, `SimulationCommandsTest` |
+| An ancestry cycle is refused on assignment and rejected again on restore, whatever created it | `KinshipTest`, `SimulationDataCodecTest` |
+| Death retains parents and spouse; a kinship operation leaves households untouched and a household operation leaves kinship untouched | `KinshipTest` |
+| A pre-kinship file loads with no parents and no spouse, and a missing reference, a double claim or a persisted cycle is rejected rather than repaired | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
@@ -245,6 +250,33 @@ value of the slice is that a set of relations holds at once and independently of
 - and a household's creation, membership and residence leave settlements, people, buildings and
   history **object-identical**: nothing else in the world was perturbed by any of it.
 
+The kinship rules ([ADR-0015](adr/0015-kinship.md)) are pinned as a group, because the value of the
+slice is that one relation holds under every way it can be attacked:
+
+- a person carries up to two parents **in the order they were assigned**, and the order is what comes
+  back after a save — asserted as a list, not a set;
+- the child's record refuses a self-parent, a duplicate parent and a third parent, and the collection
+  refuses an assignment that would close an ancestry cycle, naming the person it would close through;
+- a spouse pair is stored once, on the lower id, and `spouseOf` answers the same spouse from **both**
+  endpoints — symmetry by construction rather than a field somebody has to remember to update on both
+  sides;
+- a person with a spouse cannot be given a second one from either side, and a self-spouse is refused
+  by the record itself;
+- death keeps every kinship fact: a dead person is still a parent of their children and still a
+  spouse, and no household is touched by any of it;
+- a kinship operation leaves households, settlements, buildings and history **object-identical**, and
+  no household operation changes a parent or a spouse — the two relations are independent by
+  construction, not by convention;
+- save/reload returns the exact parent list, order included, and the same one canonical spouse link;
+- `restore` refuses a missing parent or spouse, a person with two persisted links, two pairs claiming
+  one person and a persisted ancestry cycle, and a schema 11 document loads with no parents and no
+  spouse at all — the encoded form of "recorded, not deduced".
+
+There is no GameTest for kinship, for the same reason there is none for households: an abstract
+relation reaches no level. It has no block, no entity and no chunk, so there is no seam between the
+core and the world for an in-game test to cross. What the adapter contributes is the codec and the
+command surface, and both are covered in the glue below.
+
 There is no GameTest for households, and the reason is worth stating rather than implying: a
 household reaches no level. It has no block, no entity and no chunk, so there is no seam between the
 core and the world for an in-game test to cross. What the adapter contributes is the codec and the
@@ -299,6 +331,12 @@ What it pins:
   duplicate member, member or home outside the household's settlement, a person in two households and
   a building that is two households' home are all rejected rather than repaired; a real schema 10
   document with no `households` field loads with **zero households** and writes an empty list back out;
+- schema 12 writes each person's ordered `parents` list — always, including when it is empty — and a
+  `spouse` only on the pair's lower-id endpoint, so an absent `spouse` is a person with no spouse
+  rather than a missing field; a real schema 11 document with neither field loads every person with
+  no parents and no spouse and writes both back out, while a document with a missing parent or spouse
+  reference, a person holding two spouse links, a person claimed by two pairs or a persisted ancestry
+  cycle is rejected rather than repaired;
 
 ## What the command tests cover, and what they cannot
 
@@ -671,6 +709,33 @@ with a working RCON client, so the whole live command surface could be driven ra
   `building 2 (hall)` intact — id, membership and residence all from disk, with zero errors and no
   second migration.
 
+A sixth dedicated-server pass on 2026-09-25 covered the kinship slice. The development world was
+still the schema v9 save with 2 settlements, 31 people and 3 historical facts, so the pass began by
+exercising the whole migration chain in one load:
+
+- **The real v9 → v12 migration, with nothing invented.** The server logged `Upgraded simulation data
+  from schema v9 to v12` and then `2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3
+  historical fact(s)`. `/citystates person info 2` returned `parents: none`, `children: none`,
+  `spouse: none`: a world that recorded no kinship came back with none, and no relationship was
+  deduced from a settlement, a household or a death fact.
+- **The live commands, and symmetry reached from both ends.** `person parent 2 1` and
+  `person parent 2 3` made two parents, in that order, and `person spouse 2 3` established the pair.
+  `person info 2` then returned `parents: 1, 3`, `children: none`, `spouse: 3`, while `person info 3`
+  returned `parents: none`, `children: 2`, `spouse: 2` — the same pair read from the other endpoint,
+  and the child list derived rather than stored.
+- **Every refusal, as the operation's own message.** `person parent 2 2` → *person 2 cannot be their
+  own parent*; a repeated `person parent 2 1` → *person 1 is already a parent of person 2*;
+  `person parent 2 4` → *person 2 already has 2 parents*; `person parent 1 2` → *assigning person 2 as
+  a parent of 1 would create a direct ancestry cycle*; `person spouse 2 2` → *person 2 cannot be
+  their own spouse*; and `person spouse 2 4` → *a person in a spouse pair cannot be assigned a second
+  spouse (person 2: 3, person 4: none)*. Each refusal left the world unchanged.
+- **Save, stop, restart.** `save-all flush` wrote the file and `stop` shut the server down; the next
+  start logged `data schema v12` with no second upgrade. `person info 2` returned `parents: 1, 3` and
+  `spouse: 3`, `person info 3` returned `children: 2` and `spouse: 2`, and re-running
+  `person spouse 2 3` was refused as a second spouse from both endpoints. A one-sided result was not
+  possible to produce because the file stores one field and the reverse direction is derived from
+  it. Both sessions ended with zero error, exception or severe lines.
+
 ## What these layers have already caught
 
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
@@ -696,8 +761,11 @@ the one place a flake hides.
 timing threshold, and adding one is not justified until there is a regression that a threshold
 would actually catch. Most figures below came from a throwaway `main` compiled against the already built `simulation`
 classes and run from a scratch directory; the V1 relevance figure used a throwaway JUnit method
-against the real NeoForge adapter. Neither harness is committed; the methods are reproduced here so
-the numbers can be re-derived.
+against the real NeoForge adapter. Those harnesses were deleted after use and their methods are
+reproduced here so the numbers can be re-derived. The kinship figures are the deliberate exception:
+that harness is committed as `MeasureKinshipCostTest`, a test that asserts the one property it must
+(a deep ancestry cycle is refused) and prints the rest, because a measurement whose method is a test
+in the repository can be re-derived by anyone with one Gradle command.
 
 Environment for the 2026-09-25 run:
 
@@ -897,6 +965,36 @@ command, so the shape is not reachable at those sizes, and the fix for a future 
 already written down for bulk founding — an operation that builds both snapshots once. Full figures
 and the reasoning are in [PERFORMANCE.md](PERFORMANCE.md#measured-households-are-a-lookup-a-load-and-a-scan).
 
+### The kinship links: one field, one derived index, one validation pass
+
+Measured 2026-09-25 by the committed `MeasureKinshipCostTest` (run with `--info`), at 1,000, 10,000
+and 100,000 people, in a chain-shaped population where every person names the previous one as a
+parent and every odd id is married to the next even id:
+
+| People | `restore` + validation | `parentsOf` per call | reverse `spouseOf` per call | ancestry check at depth `min(n, 10,000)` |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 6.493 ms | 105.3 ns | 127.0 ns | 1,000 deep: 1.689 ms (rejected) |
+| 10,000 | 15.907 ms | 41.5 ns | 21.7 ns | 10,000 deep: 4.984 ms (rejected) |
+| 100,000 | 45.501 ms | 5.4 ns | 2.5 ns | 10,000 deep: 2.705 ms (rejected) |
+
+**This measurement found a real bottleneck, and it is the one place in the slice where it changed
+the design.** The first implementation stored the spouse link once — that part was never in doubt —
+and answered the other endpoint by scanning the creation-ordered people. That scan measured
+**4,600 ns at 1,000 people, 40,448 ns at 10,000 and 1,881,149 ns (1.88 ms) at 100,000**, and an
+affordable answer on both endpoints is the whole point of a symmetric relation. `Persons` now keeps
+a derived map from the upper id to the lower id, rebuilt by `restore` from the canonical field and
+never persisted. The same harness re-measured it at 113.7 ns, 19.5 ns and 6.7 ns before being
+reshaped into its committed form. The before figures, the intermediate ones and the reasoning are
+all in [PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)
+and [ADR-0015](adr/0015-kinship.md); nothing was overwritten.
+
+**What was deliberately not changed.** `childrenOf` still scans creation order, exactly like the
+household reverse lookups: no subsystem asks it, and no measurement put it on a hot path. Parent
+lookup was never slow — it is a field read. And the load column is dominated by allocation and JIT
+(the same path measured 141 ms, 111 ms and 45.5 ms across three runs of code that differs only in
+how the reverse direction is answered), so it is recorded as "tens of milliseconds at a hundred
+thousand people", not as a precise regression.
+
 **The measurement lesson repeats itself.** The earlier projection figure was a poll in which every
 building was finished, so it never paid for writing a cell and reported 0.012 µs per building. That
 was true and it was the wrong shape to generalise from, exactly as the first drift comparison was
@@ -928,5 +1026,9 @@ tested" from "not testable yet"; this section is the former.
 - no test for household membership *removal*, because there is no operation that removes a member —
   the slice deliberately does not decide what happens to a household, its other members or its home
   when someone leaves. When something needs that transition, it needs the decision first and the test
-  second, and the note is here so it is not discovered as an omission.
+  second, and the note is here so it is not discovered as an omission;
+- no test for *removing or replacing* a kinship relation, because there is no such operation either:
+  no divorce, no widowhood transition, no parent removal. The refusal to add a second spouse is
+  tested; the transition from a spouse to an ex-spouse is not decided, and is deliberately deferred
+  with the rest of the relationship lifecycle ([ADR-0015](adr/0015-kinship.md)).
 

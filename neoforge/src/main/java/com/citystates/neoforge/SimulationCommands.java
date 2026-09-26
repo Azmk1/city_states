@@ -126,6 +126,14 @@ public final class SimulationCommands {
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectPerson)))
+                .then(Commands.literal("parent")
+                        .then(Commands.argument("child", LongArgumentType.longArg(1L))
+                                .then(Commands.argument("parent", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::assignParent))))
+                .then(Commands.literal("spouse")
+                        .then(Commands.argument("first", LongArgumentType.longArg(1L))
+                                .then(Commands.argument("second", LongArgumentType.longArg(1L))
+                                        .executes(SimulationCommands::establishSpouse))))
                 .then(Commands.literal("materialize")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .then(Commands.argument("position", BlockPosArgument.blockPos())
@@ -309,6 +317,44 @@ public final class SimulationCommands {
             return 0;
         }
         return reply(source, lines);
+    }
+
+    private static int assignParent(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId childId = PersonId.of(LongArgumentType.getLong(context, "child"));
+        PersonId parentId = PersonId.of(LongArgumentType.getLong(context, "parent"));
+        try {
+            simulation.assignParent(childId, parentId);
+            activeSave(source);
+            return reply(source, List.of("Person " + parentId.value() + " is now a parent of person "
+                    + childId.value() + "."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int establishSpouse(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        PersonId firstId = PersonId.of(LongArgumentType.getLong(context, "first"));
+        PersonId secondId = PersonId.of(LongArgumentType.getLong(context, "second"));
+        try {
+            simulation.establishSpouse(firstId, secondId);
+            activeSave(source);
+            return reply(source, List.of("Person " + firstId.value() + " and person "
+                    + secondId.value() + " are now spouses."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
     }
 
     private static int materializePerson(CommandContext<CommandSourceStack> context) {
@@ -623,13 +669,26 @@ public final class SimulationCommands {
 
     /** The lines {@code /citystates person info <id>} prints, or {@code null} for an unknown id. */
     static List<String> personInfoLines(WorldSimulation simulation, PersonId id) {
-        return simulation.persons().find(id).map(person -> List.of(
-                "Person " + person.id().value(),
-                "  name: " + person.name(),
-                "  settlement: " + person.settlementId().value(),
-                "  life: " + (person.alive() ? "alive" : "dead"),
-                "  projection epoch: " + person.projectionEpoch(),
-                "  projection: " + (person.projectionActive() ? "active" : "none"))).orElse(null);
+        return simulation.persons().find(id).map(person -> {
+            String parents = simulation.parentsOf(id).orElse(List.of()).stream()
+                    .map(parent -> Long.toString(parent.value()))
+                    .collect(java.util.stream.Collectors.joining(", "));
+            String children = simulation.childrenOf(id).orElse(List.of()).stream()
+                    .map(child -> Long.toString(child.value()))
+                    .collect(java.util.stream.Collectors.joining(", "));
+            String spouse = simulation.spouseOf(id).map(spouseId -> Long.toString(spouseId.value()))
+                    .orElse("none");
+            return List.of(
+                    "Person " + person.id().value(),
+                    "  name: " + person.name(),
+                    "  settlement: " + person.settlementId().value(),
+                    "  parents: " + (parents.isEmpty() ? "none" : parents),
+                    "  children: " + (children.isEmpty() ? "none" : children),
+                    "  spouse: " + spouse,
+                    "  life: " + (person.alive() ? "alive" : "dead"),
+                    "  projection epoch: " + person.projectionEpoch(),
+                    "  projection: " + (person.projectionActive() ? "active" : "none"));
+        }).orElse(null);
     }
 
     /**

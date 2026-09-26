@@ -32,7 +32,7 @@ has an argument attached.
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     └── ConstructionSubsystem      every in-game hour
                 ├── Settlements / Settlement         state, never ticked
-                ├── Persons / Person                 state, never ticked
+                ├── Persons / Person                 state, never ticked; parents and one spouse
                 ├── Buildings / Building             state, never ticked
                 │     └── Construction / projection  two progress records, in that order
                 ├── Households / Household           state, never ticked; members + optional home
@@ -107,12 +107,15 @@ history, and the glue can
 read them but not write them: every mutation goes through a domain operation on
 `WorldSimulation` ([ADR-0004](adr/0004-settlements.md),
 [ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md),
-[ADR-0014](adr/0014-households.md)).
+[ADR-0014](adr/0014-households.md), [ADR-0015](adr/0015-kinship.md)).
 
 A household is the sharpest current case of the principle, because nothing physical can even
 *hint* at one: who lives with whom, and which building they live in, is state the model was told
 and never state the world can be read for. A person is a member of a household because a domain
 operation said so, and no amount of observing entities, blocks or chunks could establish it.
+Kinship is the same case between two people: that somebody is another's parent or spouse is a fact
+with one canonical owner — the child for a parent, the pair's lower id for a spouse — and the other
+direction is derived, so there is no second copy to disagree with the model or with the file.
 
 ### Minecraft physical state can create legitimate observations
 
@@ -238,7 +241,7 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 11. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 12. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
@@ -290,10 +293,11 @@ Not "planned" — absent, with an argument recorded:
   decision in the ADRs and the most expensive to reverse. A feature-specific deterministic event
   queue is not categorically rejected: it must be earned by a concrete sparse feature, and a
   universal discrete-event engine remains out of scope.
-- **No person demographics or society.** `Person` is only the identity/lifecycle proof: alive/dead and
-  projection state, with no age, family, job, inventory, personality, dialogue, AI, migration or
-  health simulation. No buildings, resources, food, economy, trade, territory, kingdoms, politics,
-  war, weather or disasters exist either.
+- **No person demographics or society.** `Person` proves identity, lifecycle and one relation —
+  parentage and one spouse, recorded as ids and nothing more — with no age, birth, fertility,
+  genetics, ceremony, divorce, inheritance, job, inventory, personality, dialogue, AI, migration or
+  health simulation behind it ([ADR-0015](adr/0015-kinship.md)). No resources, food, economy, trade,
+  territory, kingdoms, politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but
   the synthetic cost does not justify an index. When a measured tick-budget problem or second feature
   needs repeated near-player lookup, the index will live in the feature that owns incrementally

@@ -21,8 +21,11 @@ blocks at all and can be finished *constructing* on simulated time alone, in a c
 ever loaded, with its physical projection left as separate, bounded, optional catch-up work. A
 `Household` then gives the model its first relation between persistent things: a group of people in
 one settlement that may live in one building, persisted and derivable without any member being
-materialized, any home being projected or any chunk being loaded. There is still no travel, birth,
-age, marriage, family, job or economy simulation.
+materialized, any home being projected or any chunk being loaded. Kinship adds the first relation
+*between two people*: a person may name up to two parents and one spouse by `PersonId`, each relation
+is held in exactly one canonical direction, and it survives abstraction, save/reload and death
+without touching an entity, a chunk or a household. There is still no travel, birth, age, marriage
+ceremony, divorce, inheritance, job or economy simulation.
 
 ## Target platform
 
@@ -42,7 +45,7 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
   .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
                     SubsistenceDriftSubsystem, WorldPosition, WorldDimension
-  .../person/       Person, PersonId, Persons and projection lifecycle
+  .../person/       Person, PersonId, Persons; projection lifecycle and kinship
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../history/      HistoricalFact, SettlementFounded, WorldHistory
@@ -56,7 +59,7 @@ docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 000
               0007 population, 0008 admin commands, 0009 subsistence capacity,
               0010 deterministic randomness, 0011 building projection,
               0012 logical construction, 0013 batched projection apply,
-              0014 households)
+              0014 households, 0015 kinship)
 docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -141,6 +144,12 @@ expensive to retrofit later.
     [docs/adr/0014-households.md](docs/adr/0014-households.md).
 12. **No third-party code without provenance.** Source, licence and what we took must be recorded
     in [docs/provenance.md](docs/provenance.md) before code is copied.
+13. **A relation between two persistent people has one canonical owner.** A person's parents are
+    stored on the child, in the order they were assigned; a spouse pair is stored once, on the
+    lower id, and the other endpoint's answer is derived from that one field — so no relation can be
+    one-sided after an operation, a save or a restore, and no second copy can disagree. Kinship is
+    ids only: it requires no entity, chunk, household or location, death keeps it, and it records no
+    history. See [docs/adr/0015-kinship.md](docs/adr/0015-kinship.md).
 
 ## Build, test, run
 
@@ -166,7 +175,9 @@ level. Not gameplay, and deliberately not a framework.
 /citystates info <id>                   one settlement, including the history about it
 /citystates found <name> <x> <z> [dimension]
 /citystates person create <name> <settlement-id>
-/citystates person info <id>
+/citystates person info <id>                   including parents, children and the spouse, if any
+/citystates person parent <child-id> <parent-id>
+/citystates person spouse <first-id> <second-id>
 /citystates person materialize <id> <x> <y> <z>
 /citystates person dematerialize <id>
 /citystates building create <type> <settlement-id> <x> <y> <z> [dimension]
@@ -183,11 +194,14 @@ level. Not gameplay, and deliberately not a framework.
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
-The four `person` subcommands remain the explicit debugging surface; materialization uses an
+The six `person` subcommands remain the explicit debugging surface; materialization uses an
 already-loaded operator-supplied block position and never force-loads a chunk. An explicit
 materialize/dematerialize takes ownership from the automatic player-interest policy, so debugging a
-projection does not make it disappear when the operator later walks away. There is no arbitrary
-person state-edit command. A building is declared logically by one command and built physically by
+projection does not make it disappear when the operator later walks away. `person parent` and
+`person spouse` are additive only: each establishes one relation, refuses exactly what the model
+refuses — a self, duplicate or third parent, a cycle, a second spouse — and there is no command that
+removes a parent or ends a spouse pair, because the simulation has no such operation. There is no
+arbitrary person state-edit command. A building is declared logically by one command and built physically by
 another, which is the whole point of the slice: `building create` places nothing and returns a
 building that already exists, is already saved, and is already constructing. `building project` is
 what asks for blocks, and it may be run before the construction is finished — the request stands and
@@ -233,12 +247,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 11` with a
+The simulation data file is compressed NBT whose payload should read `data_version: 12` with a
 tick matching how long the server has been running (at most one save interval behind). Restarting
 must log the tick it resumed from, and what it loaded:
 
 ```
-City States simulation started at tick 24000 (data schema v11, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
+City States simulation started at tick 24000 (data schema v12, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 3 historical fact(s), 3 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
 The two building breakdowns are separate because they can legitimately disagree: a finished building
@@ -251,10 +265,12 @@ reading that keeps a world whose projection is already complete loadable. Schema
 buildings at all, so they load as a world with none; schema 7 people have no life-state field, so
 they load as living, and the migration never manufactures a death. Schema 10 worlds have no
 households at all, so they load with none — no member, no home and no household is ever deduced
-from who shares a settlement:
+from who shares a settlement. Schema 11 worlds have no kinship fields, so they load with no parents
+and no spouse; nothing is deduced from a settlement or a household, and both fields are written back
+out on the next save:
 
 ```
-Upgraded simulation data from schema v8 to v11
+Upgraded simulation data from schema v9 to v12
 ```
 
 See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, and
@@ -314,6 +330,13 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   [docs/PERFORMANCE.md](docs/PERFORMANCE.md). The reverse lookups (`which household is this person
   in`) are scans by design, measured at 39 µs, 104 µs and 1.4 ms for 1,000, 10,000 and 100,000
   households.
+- **Kinship has no lifecycle.** A parent link and a spouse pair can be established and never removed:
+  no divorce, no widowhood transition, no parent removal, no adoption, no second marriage. The
+  refusal to add a second spouse is tested and delivered; what happens to an existing pair when
+  somebody dies, or when a society needs divorce, is deliberately undecided, and the first feature
+  that needs it owns that decision ([ADR-0015](docs/adr/0015-kinship.md)). Kinship also records no
+  history facts — a parent assignment is ordinary state movement — and where a family fact would
+  belong in history is a question for a feature that has one.
 - **A projection cycle is charged for the whole world.** `Buildings.applyWork` rebuilds the
   collection's index on every call, so projecting one building costs the same index rebuild whether
   the world has 1,000 buildings or 100,000: 0.24 ms per call against 21.3 ms. A poll in which every

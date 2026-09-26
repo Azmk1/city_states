@@ -82,13 +82,20 @@ public final class SimulationDataMigrations {
             8, data -> stampAs(9, data),
             9, data -> stampAs(10, data),
             10, data -> stampAs(11, data));
+    private static final Map<Integer, Step> KINSHIP_STEP = Map.of(11, data -> stampAs(12, data));
+
+    private static Map<Integer, Step> steps() {
+        java.util.HashMap<Integer, Step> steps = new java.util.HashMap<>(STEPS);
+        steps.putAll(KINSHIP_STEP);
+        return Map.copyOf(steps);
+    }
 
     private SimulationDataMigrations() {
     }
 
     /** Upgrades data to {@link SimulationData#CURRENT_VERSION}. */
     public static SimulationData migrate(SimulationData data) {
-        return migrate(data, STEPS, SimulationData.CURRENT_VERSION);
+        return migrate(data, steps(), SimulationData.CURRENT_VERSION);
     }
 
     /** Records that the document is now written in {@code version}, changing nothing else. */

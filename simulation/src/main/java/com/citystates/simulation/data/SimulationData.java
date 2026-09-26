@@ -7,6 +7,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
+import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.HashMap;
@@ -80,9 +81,10 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *   <li><b>9</b> — adds logical buildings and their per-cell projection progress.
      *   <li><b>10</b> — adds logical construction progress to each building.
      *   <li><b>11</b> — adds logical households: membership and an optional home building.
+     *   <li><b>12</b> — adds ordered parent ids and one canonical spouse link to each person.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 11;
+    public static final int CURRENT_VERSION = 12;
 
     public SimulationData {
         if (tick < 0L) {
@@ -106,13 +108,19 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
             settlementIds.add(settlement.id());
         }
         Map<PersonId, SettlementId> personOwners = new HashMap<>();
+        Map<PersonId, Person> peopleById = new HashMap<>();
         for (Person person : people) {
             if (!settlementIds.contains(person.settlementId())) {
                 throw new IllegalArgumentException("person " + person.id().value()
                         + " references missing settlement " + person.settlementId().value());
             }
-            personOwners.putIfAbsent(person.id(), person.settlementId());
+            SettlementId previousOwner = personOwners.putIfAbsent(person.id(), person.settlementId());
+            if (previousOwner != null) {
+                throw new IllegalArgumentException("duplicate person id: " + person.id().value());
+            }
+            peopleById.put(person.id(), person);
         }
+        Persons.validateKinship(peopleById, people);
         Map<BuildingId, SettlementId> buildingOwners = new HashMap<>();
         for (Building building : buildings) {
             if (!settlementIds.contains(building.settlementId())) {

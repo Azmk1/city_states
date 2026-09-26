@@ -138,6 +138,31 @@ public final class WorldSimulation {
         return context.persons().create(name, settlementId);
     }
 
+    /** Assigns one existing parent to an existing child, preserving parent assignment order. */
+    public Person assignParent(PersonId childId, PersonId parentId) {
+        return context.persons().assignParent(childId, parentId);
+    }
+
+    /** Establishes an exclusive, symmetric spouse relationship between two existing people. */
+    public Person establishSpouse(PersonId firstId, PersonId secondId) {
+        return context.persons().establishSpouse(firstId, secondId);
+    }
+
+    /** The assigned parent ids, in their explicit order; empty for an unknown person. */
+    public Optional<List<PersonId>> parentsOf(PersonId childId) {
+        return context.persons().parentsOf(childId);
+    }
+
+    /** The children naming this person as a parent, in person creation order. */
+    public Optional<List<PersonId>> childrenOf(PersonId parentId) {
+        return context.persons().childrenOf(parentId);
+    }
+
+    /** A person's current spouse, equally queryable from either endpoint. */
+    public Optional<PersonId> spouseOf(PersonId personId) {
+        return context.persons().spouseOf(personId);
+    }
+
     /**
      * Starts one new physical projection generation for an existing person.
      *

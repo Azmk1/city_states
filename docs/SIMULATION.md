@@ -122,11 +122,15 @@ A deliberately tiny logical record exists to prove that identity survives materi
 ```java
 record Person(
     PersonId id, String name, SettlementId settlementId, boolean alive,
-    long projectionEpoch, boolean projectionActive)
+    long projectionEpoch, boolean projectionActive,
+    List<PersonId> parents, Optional<PersonId> canonicalSpouse)
 ```
 
 - `PersonId` is a deterministic `max(existing) + 1`, independent of entity UUIDs.
 - A person belongs to an existing settlement and is persistent state, not a system.
+- The last two fields are the whole of kinship: up to two parent ids in assignment order, and a
+  spouse id stored only on the lower-id endpoint of a pair. Neither depends on life state, a
+  household, an entity or a location ([Kinship](#kinship)).
 - `projectionEpoch` advances on every materialization, whether V1 player-interest or explicit
   operator driven. A physical entity is valid only when its metadata carries the same id and current
   epoch.
@@ -142,9 +146,48 @@ record Person(
   semantic anchor from the existing `Settlement` referenced by `settlementId`. That adapter rule is
   not logical state, is not persisted on the person, and cannot write a physical position back.
 
-There is deliberately no age, family, job, inventory, schedule, dialogue, AI, health simulation,
-migration or travel. The Minecraft-side projection and its one physical death observation are
+There is deliberately no age, job, inventory, schedule, dialogue, AI, health simulation, migration or
+travel. Kinship is the one family fact that exists — parentage and one spouse, recorded and nothing
+more — and there is no birth, ceremony, divorce, inheritance or social behaviour behind it
+([Kinship](#kinship)). The Minecraft-side projection and its one physical death observation are
 described in [MATERIALIZATION.md](MATERIALIZATION.md).
+
+## Kinship
+
+Kinship is the model's first relation *between two people*, and it is deliberately only two facts:
+parentage and one spouse.
+
+```java
+List<PersonId> parents                 // at most two, in assignment order
+Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
+```
+
+- **One canonical direction per relation.** Parent ids are stored on the child; there is no child
+  list on a parent, and `childrenOf` derives one by scanning creation order. A spouse pair is one id
+  on the lower-id endpoint; `spouseOf` answers from that canonical link on the owning endpoint and
+  from a derived, never-persisted index on the other, so the two answers cannot disagree and a
+  one-sided relation cannot be written to disk ([ADR-0015](adr/0015-kinship.md)).
+- **The limits are the model.** At most two parents and at most one current spouse. `assignParent`
+  refuses a self-parent, a duplicate parent and a third parent; `establishSpouse` refuses a
+  self-spouse and a person who already has one, naming both endpoints and what each already holds.
+  There is no removal, no divorce and no replacement.
+- **Cycles are refused twice.** An assignment walks the candidate parent's ancestors and rejects the
+  edge that would reach the child; restore validates every stored parent edge with an iterative
+  traversal, so a hand-edited file cannot introduce one either. The walk is iterative on purpose — a
+  deep but valid lineage must not depend on the call stack — and it is deliberately not a genealogy
+  engine: no closure cache, no descendant index, no ancestor queries.
+- **Kinship does not require households, blocks or entities.** Spouses and parents need not share a
+  household, no kinship operation creates or moves one, and related people may live in different
+  settlements. A kinship operation leaves households, settlements, buildings and history
+  object-identical, and a household operation leaves kinship untouched.
+- **Death keeps it.** A dead person is still a parent and still a spouse; `die()` carries both fields
+  forward and no operation removes a relationship when somebody dies. V0 has no widowhood
+  transition.
+- **Kinship is state, not history.** No fact is recorded for a parent assignment or a spouse pair:
+  ordinary state movement is exactly what [History](#history) does not log.
+- **Nothing ticks it.** No subsystem reads kinship, so its whole cost is the operator commands, the
+  one-pass load validation and the lookups an inspection makes
+  ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).
 
 ## Building
 
@@ -329,7 +372,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
 contract, the model is
-free to refactor. Schema is at version 11. See [PERSISTENCE.md](PERSISTENCE.md) and
+free to refactor. Schema is at version 12. See [PERSISTENCE.md](PERSISTENCE.md) and
 [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -338,7 +381,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death, and a minimal `Household` proves persistent membership and residence. Age, marriage, parentage, births, genealogy, jobs, schedules, dialogue, AI and health simulation remain absent. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection and terminal death, a minimal `Household` proves persistent membership and residence, and kinship records parentage and one spouse. Everything *behind* those facts remains absent: age, pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, surnames, jobs, schedules, dialogue, AI and health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason. |
 | Territory, kingdoms, politics, war, weather, disasters | Same. Recorded in [ADR-0004](adr/0004-settlements.md) as a deliberate omission. |
 | Movement of any kind | Nobody travels yet, so there is nothing to route. |

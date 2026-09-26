@@ -102,7 +102,6 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSix);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(11, migrated.dataVersion());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
         assertTrue(migrated.people().isEmpty(), "migration must not invent people");
@@ -118,7 +117,6 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeven);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(11, migrated.dataVersion());
         assertEquals(List.of(living), migrated.people());
         assertTrue(migrated.people().get(0).alive());
         assertTrue(migrated.history().isEmpty(), "migration must not invent a death fact");
@@ -142,7 +140,6 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEight);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(11, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(4242L, migrated.seed());
         assertEquals(settlements, migrated.settlements());
@@ -172,7 +169,6 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionTen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(11, migrated.dataVersion());
         assertEquals(List.of(lucia), migrated.people(), "people are carried forward untouched");
         assertEquals(List.of(hall), migrated.buildings(), "buildings are carried forward untouched");
         assertTrue(migrated.households().isEmpty(), "migration must not invent households");
@@ -189,6 +185,31 @@ class SimulationDataMigrationsTest {
      * upgraded world and every brand new one — takes the same fixed constant, and the value is
      * asserted here so that changing the policy is a visible, deliberate edit.
      */
+    @Test
+    void migratesVersionElevenWithoutManufacturingKinshipAndCarriesAllOtherState() {
+        Settlement settlement = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        Person parent = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), 2L, false);
+        Person child = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), 0L, false);
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        SimulationData versionEleven = new SimulationData(11, 4800L, 4242L,
+                List.of(settlement), List.of(parent, child), List.of(hall), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionEleven);
+
+        assertEquals(12, migrated.dataVersion());
+        assertEquals(versionEleven.tick(), migrated.tick());
+        assertEquals(versionEleven.seed(), migrated.seed());
+        assertEquals(versionEleven.settlements(), migrated.settlements());
+        assertEquals(versionEleven.people(), migrated.people());
+        assertEquals(versionEleven.buildings(), migrated.buildings());
+        assertEquals(versionEleven.households(), migrated.households());
+        assertEquals(versionEleven.history(), migrated.history());
+        assertTrue(migrated.people().stream().allMatch(person -> person.parents().isEmpty()
+                && person.canonicalSpouse().isEmpty()), "old saves acquire no fabricated kinship");
+    }
+
     @Test
     void migratesVersionFiveTakingTheDocumentedLegacySeed() {
         List<Settlement> settlements = List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 137L));

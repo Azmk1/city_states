@@ -100,6 +100,92 @@ class SimulationDataCodecTest {
     }
 
     @Test
+    void roundTripsKinshipThroughNbtWithCanonicalSymmetricSpouseAndOrderedParents() {
+        SimulationData data = dataWithKinship();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded);
+        assertEquals(List.of(PersonId.of(2L), PersonId.of(1L)), decoded.people().get(2).parents());
+        assertEquals(Optional.of(PersonId.of(2L)), decoded.people().get(0).canonicalSpouse());
+        assertTrue(decoded.people().get(1).canonicalSpouse().isEmpty(),
+                "the upper-id endpoint does not persist a duplicate spouse link");
+        Persons restored = Persons.restore(decoded.people());
+        assertEquals(Optional.of(PersonId.of(2L)), restored.spouseOf(PersonId.of(1L)));
+        assertEquals(Optional.of(PersonId.of(1L)), restored.spouseOf(PersonId.of(2L)),
+                "restore derives the other direction from the one canonical link");
+    }
+
+    @Test
+    void writesOrderedParentsAndOnlyTheCanonicalSpouseField() {
+        CompoundTag encoded = encode(dataWithKinship());
+        CompoundTag lowerIdSpouse = person(encoded, 0);
+        CompoundTag higherIdSpouse = person(encoded, 1);
+        CompoundTag child = person(encoded, 2);
+
+        assertTrue(lowerIdSpouse.contains(PersistedFields.PERSON_PARENTS),
+                "the empty parent list is written explicitly");
+        assertTrue(lowerIdSpouse.contains(PersistedFields.PERSON_SPOUSE));
+        assertFalse(higherIdSpouse.contains(PersistedFields.PERSON_SPOUSE),
+                "the spouse pair has one on-disk source of truth");
+        assertEquals(List.of(2L, 1L), child.getList(PersistedFields.PERSON_PARENTS).orElseThrow().stream()
+                .map(tag -> ((net.minecraft.nbt.LongTag) tag).longValue()).toList());
+        assertFalse(child.contains(PersistedFields.PERSON_SPOUSE));
+    }
+
+    @Test
+    void schemaElevenPeopleLoadWithoutManufacturedKinship() {
+        CompoundTag writtenByVersionEleven = encode(dataWithKinship());
+        writtenByVersionEleven.putInt(PersistedFields.DATA_VERSION, 11);
+        ListTag people = writtenByVersionEleven.getList(PersistedFields.PEOPLE).orElseThrow();
+        for (Tag tag : people) {
+            CompoundTag person = (CompoundTag) tag;
+            person.remove(PersistedFields.PERSON_PARENTS);
+            person.remove(PersistedFields.PERSON_SPOUSE);
+        }
+
+        SimulationData decoded = decode(writtenByVersionEleven);
+        SimulationData migrated = SimulationDataMigrations.migrate(decoded);
+
+        assertEquals(12, migrated.dataVersion());
+        assertTrue(migrated.people().stream().allMatch(person -> person.parents().isEmpty()
+                && person.canonicalSpouse().isEmpty()));
+        assertEquals(dataWithKinship().settlements(), migrated.settlements());
+        assertEquals(dataWithKinship().buildings(), migrated.buildings());
+        assertEquals(dataWithKinship().households(), migrated.households());
+        assertEquals(dataWithKinship().history(), migrated.history());
+        assertEquals(dataWithKinship().people().stream().map(Person::id).toList(),
+                migrated.people().stream().map(Person::id).toList());
+    }
+
+    @Test
+    void rejectsCorruptKinshipReferencesDuplicatesCyclesAndAmbiguousSpouseClaims() {
+        CompoundTag missingParent = encode(dataWithKinship());
+        person(missingParent, 2).getList(PersistedFields.PERSON_PARENTS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(99L));
+        assertUndecodable(missingParent, "a missing parent id");
+
+        CompoundTag duplicateParent = encode(dataWithKinship());
+        person(duplicateParent, 2).getList(PersistedFields.PERSON_PARENTS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(2L));
+        assertUndecodable(duplicateParent, "a duplicate parent id");
+
+        CompoundTag ancestryCycle = encode(dataWithKinship());
+        person(ancestryCycle, 0).getList(PersistedFields.PERSON_PARENTS).orElseThrow()
+                .add(net.minecraft.nbt.LongTag.valueOf(3L));
+        assertUndecodable(ancestryCycle, "a parent cycle in persisted data");
+
+        CompoundTag missingSpouse = encode(dataWithKinship());
+        person(missingSpouse, 0).putLong(PersistedFields.PERSON_SPOUSE, 99L);
+        assertUndecodable(missingSpouse, "a missing spouse id");
+
+        CompoundTag ambiguousSpouse = encode(dataWithKinship());
+        person(ambiguousSpouse, 0).putLong(PersistedFields.PERSON_SPOUSE, 3L);
+        person(ambiguousSpouse, 1).putLong(PersistedFields.PERSON_SPOUSE, 3L);
+        assertUndecodable(ambiguousSpouse, "one person claimed by two canonical spouse pairs");
+    }
+
+    @Test
     void roundTripsDeadPersonAndDeathHistoryThroughNbt() {
         SimulationData data = dataWithDeath();
 
@@ -649,6 +735,23 @@ class SimulationDataCodecTest {
         assertThrows(RuntimeException.class, () -> SimulationDataCodec.CODEC.parse(NbtOps.INSTANCE, corrupted));
     }
 
+    private static SimulationData dataWithKinship() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        settlements.create("Ravenna", SimulationTime.of(3600L),
+                WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
+        Person lowerSpouse = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 4L, false,
+                List.of(), Optional.of(PersonId.of(2L)));
+        Person higherSpouse = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty());
+        Person child = new Person(PersonId.of(3L), "Child", SettlementId.of(2L), true, 0L, false,
+                List.of(PersonId.of(2L), PersonId.of(1L)), Optional.empty());
+        Person grandchild = new Person(PersonId.of(4L), "Grandchild", SettlementId.of(2L), false, 0L, false,
+                List.of(PersonId.of(3L)), Optional.empty());
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(lowerSpouse, higherSpouse, child, grandchild), List.of(), List.of(), List.of());
+    }
+
     private static SimulationData dataWithTwoSettlements() {
         Settlements settlements = Settlements.empty();
         settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
@@ -1117,6 +1220,10 @@ class SimulationDataCodecTest {
     /** The household list in a freshly encoded document, so a test can corrupt one field. */
     private static CompoundTag household(CompoundTag document, int index) {
         return (CompoundTag) document.getList(PersistedFields.HOUSEHOLDS).orElseThrow().get(index);
+    }
+
+    private static CompoundTag person(CompoundTag document, int index) {
+        return (CompoundTag) document.getList(PersistedFields.PEOPLE).orElseThrow().get(index);
     }
 
     /** A building may not reference a settlement the world does not have. */
