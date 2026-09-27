@@ -367,6 +367,33 @@ final class SimulationDataCodec {
                     .xmap(optional -> optional.orElse(0L), Optional::of);
 
     /**
+     * The total modelled demand across a household's <i>current</i> consecutive shortage days.
+     *
+     * <p>Written only when that episode's depth is known, and written as a pair with the
+     * allocation below. The two together are the whole of what a shortage episode records: they
+     * are counted arithmetic over the daily results already computed by the food subsystem, they
+     * mean nothing beyond that, and nothing in the simulation reads them to decide anything yet.
+     * The derived shortfall and the derived fulfilment are deliberately not stored — they are
+     * functions of these two numbers and would be a second, diverging copy of the same fact.
+     *
+     * <p>Absent is a real, expected state and it is not a zero. A household that has never been
+     * short has no episode; a household carrying a streak restored from schema 19 has an episode
+     * whose depth was never recorded, and writing zero for it would assert that a household in a
+     * live shortage has been fed nothing. See {@code docs/adr/0027-shortage-episodes.md}.
+     */
+    private static final MapCodec<Optional<Long>> HOUSEHOLD_FOOD_EPISODE_DEMAND_CODEC =
+            Codec.LONG.optionalFieldOf(PersistedFields.HOUSEHOLD_FOOD_EPISODE_DEMAND);
+
+    /**
+     * The total food allocated to a household across the same days as
+     * {@link #HOUSEHOLD_FOOD_EPISODE_DEMAND_CODEC} above; see there. It is stored beside the
+     * demand rather than a shortfall because "ten unmet units" says nothing about severity: a
+     * household short one unit a day and one short nineteen are not the same event.
+     */
+    private static final MapCodec<Optional<Long>> HOUSEHOLD_FOOD_EPISODE_ALLOCATED_CODEC =
+            Codec.LONG.optionalFieldOf(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED);
+
+    /**
      * A logical household: identity, settlement, members and an optional home.
      *
      * <p>Members are a list of person ids in membership order, and the home is a building id, so
@@ -397,39 +424,58 @@ final class SimulationDataCodec {
                             household -> household.foodSecurity().lastDay()
                                     .map(FoodSecurity.DailyAllocation::allocated)),
                     HOUSEHOLD_FOOD_SHORTAGE_DAYS_CODEC.forGetter(
-                            household -> household.foodSecurity().consecutiveShortageDays()))
-            .apply(instance, (id, settlement, members, home, foodDemand, foodAllocated, shortageDays) ->
+                            household -> household.foodSecurity().consecutiveShortageDays()),
+                    HOUSEHOLD_FOOD_EPISODE_DEMAND_CODEC.forGetter(
+                            household -> household.foodSecurity().shortageEpisode()
+                                    .map(FoodSecurity.ShortageEpisode::demand)),
+                    HOUSEHOLD_FOOD_EPISODE_ALLOCATED_CODEC.forGetter(
+                            household -> household.foodSecurity().shortageEpisode()
+                                    .map(FoodSecurity.ShortageEpisode::allocated)))
+            .apply(instance, (id, settlement, members, home, foodDemand, foodAllocated, shortageDays,
+                    episodeDemand, episodeAllocated) ->
                     new Household(
                             HouseholdId.of(id), SettlementId.of(settlement),
                             members.stream().map(PersonId::of).toList(), home,
-                            foodSecurityOf(id, foodDemand, foodAllocated, shortageDays))));
+                            foodSecurityOf(id, foodDemand, foodAllocated, shortageDays,
+                                    episodeDemand, episodeAllocated))));
 
     /**
-     * Rebuilds one household's food security from the three stored fields.
+     * Rebuilds one household's food security from the five stored fields.
      *
-     * <p>The demand and the allocation are a pair and are treated as one: a file with one and not the
-     * other is refused rather than resolved, because half an observation is not a smaller truth, it
-     * is a corrupt document. A file with neither is a household that has never completed a daily
-     * allocation, which is what a schema 18 or earlier file says and is a complete and honest state.
+     * <p>The last day and the shortage episode are each a <i>pair</i>, and a file holding one half of
+     * either is refused rather than resolved, because half an observation is not a smaller truth, it
+     * is a corrupt document. A file with neither pair is the honest shape of a household with no
+     * history: a schema 19 or earlier household, which knew its streak but never its episode depth,
+     * or one that has not yet completed a daily allocation.
+     *
+     * <p>Both absent pairs are the same encoding, and the streak is what separates their meanings —
+     * a zero streak with no episode is "nothing is happening", a nonzero streak with no episode is
+     * "something is happening and its depth was never recorded". That is why an absent episode is
+     * not defaulted to zero: a zero would claim a household in a live shortage was being fed
+     * nothing at all, which is the one thing a migration must never assert.
      *
      * <p>Everything else is {@link FoodSecurity}'s own business: the arithmetic refuses a negative
-     * demand, an allocation above the demand, a negative streak, and a streak that could not have
-     * accumulated given the day it ends on.
+     * demand, an allocation above the demand, a negative streak, a streak that could not have
+     * accumulated given the day it ends on, and an episode recorded beside a zero streak.
      */
     private static FoodSecurity foodSecurityOf(long householdId, Optional<Long> demand,
-            Optional<Long> allocated, long shortageDays) {
+            Optional<Long> allocated, long shortageDays, Optional<Long> episodeDemand,
+            Optional<Long> episodeAllocated) {
         if (demand.isPresent() != allocated.isPresent()) {
             throw new IllegalArgumentException("household " + householdId + " stores "
                     + (demand.isPresent() ? "food_demand" : "food_allocated")
                     + " without the other: a completed daily allocation is a pair");
         }
-        if (demand.isEmpty()) {
-            return new FoodSecurity(Optional.empty(), shortageDays);
+        if (episodeDemand.isPresent() != episodeAllocated.isPresent()) {
+            throw new IllegalArgumentException("household " + householdId + " stores "
+                    + (episodeDemand.isPresent() ? "food_episode_demand" : "food_episode_allocated")
+                    + " without the other: a shortage episode is a pair");
         }
+        Optional<FoodSecurity.ShortageEpisode> episode = episodeDemand
+                .map(total -> new FoodSecurity.ShortageEpisode(total, episodeAllocated.orElseThrow()));
         return new FoodSecurity(
-                Optional.of(new FoodSecurity.DailyAllocation(demand.orElseThrow(),
-                        allocated.orElseThrow())),
-                shortageDays);
+                demand.map(day -> new FoodSecurity.DailyAllocation(day, allocated.orElseThrow())),
+                shortageDays, episode);
     }
 
     /**

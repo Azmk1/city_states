@@ -1,6 +1,7 @@
 package com.citystates.simulation.settlement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationTime;
@@ -40,6 +41,16 @@ import org.junit.jupiter.api.Test;
  * are shuffled first, so their ids do not follow iteration order. The store is deliberately short of
  * the demand, because a world where every household is fed takes a different branch through the
  * streak rule than one where none is.
+ *
+ * <p>The episode's arithmetic is measured as the gap between two loops of the <i>same</i> shape run
+ * in the <i>same</i> phase: one applying each day's result to a household that is short for the
+ * first time and therefore <i>starts</i> an episode, the other applying the same results to
+ * households already carrying one and therefore <i>adds</i> two exact sums to it. Both are walked
+ * once untimed before either is measured, because measured in the order written the first came out
+ * about five times slower than the second and swapping the loops swapped the numbers with them —
+ * at this size the result list is several megabytes and whichever loop walks it first pays for it.
+ * The second commit is printed as the whole accumulating write but is deliberately <b>not</b>
+ * differenced against the first commit, which pays for a fresh collection's growth and its garbage.
  */
 class MeasureFoodSecurityCostTest {
 
@@ -57,6 +68,9 @@ class MeasureFoodSecurityCostTest {
     private static final int NAIVE_LIMIT = 10_000;
 
     private static final int ROUNDS = 5;
+
+    /** How long an episode the accumulating loop is carrying, so its arithmetic is the real one. */
+    private static final int EPISODE_DAYS_CARRIED = 5;
 
     /** Two living members per household, so two households per settlement demand four. */
     private static final long DEMAND_PER_HOUSEHOLD = 2L;
@@ -77,11 +91,16 @@ class MeasureFoodSecurityCostTest {
             long derive = Long.MAX_VALUE;
             long allocate = Long.MAX_VALUE;
             long updateArithmetic = Long.MAX_VALUE;
+            long accumulateArithmetic = Long.MAX_VALUE;
             long results = 0L;
             long householdsHere;
             {
                 Fixture readOnly = restoredWorld(settlements, householdsPerSettlement);
                 householdsHere = readOnly.households.all().size();
+                // Before either loop is timed, and on a small scratch fixture. The update rule's
+                // compilation otherwise lands on whichever loop runs first, and min-of-rounds does
+                // not fix that: it happens in round zero, so every round inherits it.
+                warmUpUpdateRule();
                 for (int round = 0; round < ROUNDS; round++) {
                     long start = System.nanoTime();
                     Map<SettlementId, List<HouseholdFoodAllocation.Demand>> demands =
@@ -104,20 +123,55 @@ class MeasureFoodSecurityCostTest {
                     }
                     long afterAllocate = System.nanoTime();
 
-                    // The update rule on its own, with no collection involved at all.
+                    // The update rule on its own, with no collection involved at all, in the two
+                    // branches that are not the same amount of work. The first loop is a household's
+                    // first shortage day, which *starts* an episode; the second is the sixth, which
+                    // *adds* two exact sums to one.
+                    //
+                    // Each loop is walked once untimed before either is measured. That is not
+                    // decoration: measured in the order written, the first loop came out around five
+                    // times slower than the second, and swapping the two loops swapped the numbers
+                    // with them. The cause is the result list, not the arithmetic — at 100,000
+                    // settlements it is 200,000 records, several megabytes, and whichever loop walks
+                    // it first pays for pulling it in while the second finds it already warm. With
+                    // both walked first, neither figure is measuring the other's cache misses.
+                    FoodSecurity[] running = withEpisode(foodResults, EPISODE_DAYS_CARRIED);
+                    for (int index = 0; index < foodResults.size(); index++) {
+                        Households.DailyFoodResult result = foodResults.get(index);
+                        running[index].afterDay(result.demand(), result.allocated());
+                    }
+                    for (Households.DailyFoodResult result : foodResults) {
+                        FoodSecurity.UNOBSERVED.afterDay(result.demand(), result.allocated());
+                    }
+                    long afterFirstDay = System.nanoTime();
                     for (Households.DailyFoodResult result : foodResults) {
                         FoodSecurity.UNOBSERVED.afterDay(result.demand(), result.allocated());
                     }
                     long afterArithmetic = System.nanoTime();
+                    for (int index = 0; index < foodResults.size(); index++) {
+                        Households.DailyFoodResult result = foodResults.get(index);
+                        running[index].afterDay(result.demand(), result.allocated());
+                    }
+                    long afterAccumulate = System.nanoTime();
 
                     derive = Math.min(derive, afterDerive - start);
                     allocate = Math.min(allocate, afterAllocate - afterDerive);
-                    updateArithmetic = Math.min(updateArithmetic, afterArithmetic - afterAllocate);
+                    updateArithmetic = Math.min(updateArithmetic, afterArithmetic - afterFirstDay);
+                    accumulateArithmetic = Math.min(accumulateArithmetic,
+                            afterAccumulate - afterArithmetic);
                     results = foodResults.size();
                 }
             }
 
-            // The commit, once, against a world that has not been written yet.
+            // The commit, once, against a world that has not been written yet, and then a second
+            // commit on the same world after restocking it.
+            //
+            // The two are the measurement this harness now exists for. On the first day a household
+            // that goes short *starts* an episode, and on the second it *adds* to one — the two
+            // `addExact` calls and the extra record are the whole of the new arithmetic, and a
+            // first-day-only figure would never execute them. Same world, same data, same code path,
+            // one day apart, so the pair is a like-for-like reading of what accumulating an episode
+            // costs rather than a difference between two different pieces of work.
             Fixture forBatch = restoredWorld(settlements, householdsPerSettlement);
             Commits batched = commitOnce(forBatch, true);
             String naiveColumns;
@@ -138,16 +192,25 @@ class MeasureFoodSecurityCostTest {
                         + " speedup=not measured";
             }
 
+            // Only after the like-for-like comparison above, which needs the batch world to still
+            // be holding day one.
+            restock(forBatch);
+            Commits accumulating = commitOnce(forBatch, true);
+
             System.out.println("foodsecurity n=" + settlements
                     + " households=" + householdsHere
                     + " deriveDemand=" + millis(derive)
                     + " buildResults=" + millis(allocate)
                     + " updateArithmetic=" + millis(updateArithmetic)
+                    + " accumulateArithmetic=" + millis(accumulateArithmetic)
+                    + " episodeArithmetic=" + millis(accumulateArithmetic - updateArithmetic)
                     + " resultCount=" + results
                     + " batchedCommit=" + millis(batched.nanos)
                     + " batchedAlloc=" + mib(batched.bytes)
+                    + " secondDayCommit=" + millis(accumulating.nanos)
                     + naiveColumns
-                    + " totalPass=" + millis(derive + allocate + updateArithmetic + batched.nanos));
+                    + " totalPass=" + millis(derive + allocate + updateArithmetic
+                            + batched.nanos + accumulating.nanos));
 
             assertEquals((long) settlements * householdsPerSettlement, householdsHere,
                     "the fixture holds one household per pair of settlements");
@@ -178,9 +241,17 @@ class MeasureFoodSecurityCostTest {
                 shortHouseholds++;
                 assertEquals(1L, security.consecutiveShortageDays(),
                         "a first short day starts a streak at one, not zero");
+                // One day of an episode, so the totals are that day's own numbers and nothing else.
+                assertTrue(security.episodeSeverityKnown(),
+                        "an episode the simulation watched from its first day is a known one");
+                assertEquals(security.lastDay().orElseThrow().demand(), security.episodeDemand());
+                assertEquals(security.lastDay().orElseThrow().allocated(),
+                        security.episodeAllocated());
             } else {
                 fedHouseholds++;
                 assertEquals(0L, security.consecutiveShortageDays());
+                assertFalse(security.episodeSeverityKnown(),
+                        "a household made whole has no episode, and an ended one is not kept");
             }
         }
         // Three food against a demand of four: each settlement's two households of two tie on
@@ -190,6 +261,25 @@ class MeasureFoodSecurityCostTest {
         assertEquals(1_000L, fedHouseholds, "and the other was made whole, both branches of the rule");
         assertEquals(0L, fixture.settlements.all().get(0).resources().quantity(ResourceKind.FOOD),
                 "and the food left the ledger");
+
+        // A second day on the same world is the accumulating branch, and the totals must now be the
+        // sum of two days rather than the last one. This is what the second timing above measures.
+        restock(fixture);
+        commitOnce(fixture, true);
+
+        long twoDayEpisodes = 0L;
+        for (Household household : fixture.households.all()) {
+            FoodSecurity security = household.foodSecurity();
+            if (security.consecutiveShortageDays() == 2L) {
+                twoDayEpisodes++;
+                assertEquals(2L * security.lastDay().orElseThrow().demand(), security.episodeDemand(),
+                        "a household of the same size on both days accumulates twice its demand");
+                assertEquals(2L * security.lastDay().orElseThrow().allocated(),
+                        security.episodeAllocated());
+            }
+        }
+        assertEquals(1_000L, twoDayEpisodes,
+                "and a household made whole on the second day starts over rather than accumulating");
     }
 
     // ------------------------------------------------------------------------------------------
@@ -264,6 +354,65 @@ class MeasureFoodSecurityCostTest {
                     .add(new HouseholdFoodAllocation.Demand(household.id(), living));
         }
         return demands;
+    }
+
+    /**
+     * Runs both branches of the update rule until they stop being compiled, and discards the answer.
+     *
+     * <p>Deliberately the same two loops in the same order as the timed ones, on a fixture far
+     * smaller than either scale, so the only thing the timed loops then differ on is the branch.
+     */
+    private static void warmUpUpdateRule() {
+        List<Households.DailyFoodResult> scratch = new ArrayList<>();
+        for (int index = 0; index < 4_096; index++) {
+            scratch.add(new Households.DailyFoodResult(HouseholdId.of(index + 1L), 2L, 1L));
+        }
+        FoodSecurity[] running = withEpisode(scratch, EPISODE_DAYS_CARRIED);
+        for (int round = 0; round < 50; round++) {
+            for (Households.DailyFoodResult result : scratch) {
+                FoodSecurity.UNOBSERVED.afterDay(result.demand(), result.allocated());
+            }
+            for (int index = 0; index < scratch.size(); index++) {
+                Households.DailyFoodResult result = scratch.get(index);
+                running[index].afterDay(result.demand(), result.allocated());
+            }
+        }
+    }
+
+    /**
+     * One household record per result, each already carrying a five-day shortage episode.
+     *
+     * <p>Built by running the real update rule, not by constructing records by hand, so the loop
+     * being timed is adding to records of exactly the shape the daily pass produces.
+     */
+    private static FoodSecurity[] withEpisode(List<Households.DailyFoodResult> results, int days) {
+        FoodSecurity[] running = new FoodSecurity[results.size()];
+        for (int index = 0; index < results.size(); index++) {
+            Households.DailyFoodResult result = results.get(index);
+            FoodSecurity security = FoodSecurity.UNOBSERVED;
+            for (int day = 0; day < days; day++) {
+                security = security.afterDay(result.demand(), result.allocated());
+            }
+            running[index] = security;
+        }
+        return running;
+    }
+
+    /**
+     * Puts the store back to {@link #FOOD_PER_SETTLEMENT} everywhere, outside any timed region.
+     *
+     * <p>Without it the second day would allocate nothing at all, every household would go short
+     * rather than splitting as it does now, and the second timing would be measuring a different
+     * distribution of work from the first instead of the same work one episode further along.
+     */
+    private static void restock(Fixture fixture) {
+        List<Settlements.ResourceChange> restock = new ArrayList<>(
+                fixture.settlements.all().size());
+        for (Settlement settlement : fixture.settlements.all()) {
+            restock.add(Settlements.ResourceChange.credit(settlement.id(), ResourceKind.FOOD,
+                    FOOD_PER_SETTLEMENT));
+        }
+        fixture.settlements.applyResourceChanges(restock);
     }
 
     private static String millis(long nanos) {

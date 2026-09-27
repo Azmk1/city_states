@@ -223,6 +223,36 @@ public final class PersistedFields {
      */
     public static final String HOUSEHOLD_FOOD_SHORTAGE_DAYS = "food_shortage_days";
 
+    /**
+     * Total modelled demand across the household's current consecutive shortage days.
+     *
+     * <p>Absent means the cumulative depth of the running shortage is <b>not known</b>, which is
+     * either because no shortage is happening or because the household was saved before this state
+     * existed and the earlier days were never recorded. {@link #HOUSEHOLD_FOOD_SHORTAGE_DAYS} is
+     * what tells those two apart, and it is why this pair is optional rather than defaulted to zero:
+     * a schema 19 household with a live streak knows it is short and does not know by how much, and
+     * writing {@code 0} here would claim it was being fed nothing at all.
+     *
+     * <p>Added in schema 20. Never derived by multiplying the last day by the streak: a household's
+     * demand changes as people are born and die, so that product would be a plausible-looking
+     * number that no day ever recorded.
+     *
+     * <p>Always paired with {@link #HOUSEHOLD_FOOD_EPISODE_ALLOCATED}; a file with one without the
+     * other is refused.
+     */
+    public static final String HOUSEHOLD_FOOD_EPISODE_DEMAND = "food_episode_demand";
+
+    /**
+     * Total allocated across the household's current consecutive shortage days.
+     *
+     * <p>Stored beside the episode's demand rather than as a shortfall of it, because the two
+     * separate "how much did it ask for" from "how close did it get", and ten unmet units means
+     * something quite different to a household of two than to a household of twenty.
+     *
+     * <p>Paired with {@link #HOUSEHOLD_FOOD_EPISODE_DEMAND} and absent with it.
+     */
+    public static final String HOUSEHOLD_FOOD_EPISODE_ALLOCATED = "food_episode_allocated";
+
     /** Settlement id. */
     public static final String SETTLEMENT_ID = "id";
 

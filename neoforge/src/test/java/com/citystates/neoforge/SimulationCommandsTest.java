@@ -24,6 +24,7 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
@@ -1306,10 +1307,73 @@ class SimulationCommandsTest {
         String info = String.join("\n",
                 SimulationCommands.householdInfoLines(simulation, household.id()));
 
-        assertTrue(info.contains("food security: partial - 4 / 6, short 2, shortage streak 2 day(s)"),
-                info);
+        assertTrue(info.contains("food security: partial - 4 / 6, short 2, shortage streak 2 day(s)"
+                + ", episode 8 / 12 supplied, short 4 (67%)"), info);
         assertTrue(info.contains("consecutive days allocated less than demanded"), info);
         assertTrue(info.contains("it currently means nothing at all"), info);
+    }
+
+    @Test
+    void aHouseholdViewSaysAnEpisodeDepthIsUnknownRatherThanPrintingAnInventedOne() {
+        // A household loaded from a file written before the episode existed: the shortage is known
+        // and so is its length, and the cumulative depth was never written. The line has to say
+        // that. Printing the last day times the streak would be a number no allocation ever produced.
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        for (int index = 0; index < 4; index++) {
+            simulation.addHouseholdMember(household.id(),
+                    simulation.createPerson("M" + index, id).id());
+        }
+        WorldSimulation loaded = withLegacyShortage(simulation, household.id(), 9L);
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(loaded, household.id()));
+
+        assertTrue(info.contains("shortage streak 9 day(s)"), info);
+        assertTrue(info.contains("earlier episode severity unknown"), info);
+        assertFalse(info.contains("episode 18 / 36"),
+                "the tempting repair, and a claim about nine days nobody measured:\\n" + info);
+    }
+
+    /**
+     * The same world reloaded with one household's food security replaced by a legacy shortage.
+     *
+     * <p>Built through {@link Households#restore} on purpose: an unknown episode is a property of a
+     * loaded file and cannot be reached by running the simulation, because every episode the
+     * simulation has ever watched is a known one.
+     */
+    private static WorldSimulation withLegacyShortage(WorldSimulation simulation, HouseholdId id,
+            long streak) {
+        Household restored = simulation.households().find(id).orElseThrow();
+        Household legacy = new Household(restored.id(), restored.settlementId(),
+                restored.members(), restored.home(),
+                new FoodSecurity(Optional.of(new FoodSecurity.DailyAllocation(4L, 2L)), streak,
+                        Optional.empty()));
+        return new WorldSimulation(new SimulationContext(SimulationTime.of(simulation.tickCount()),
+                NO_WORLD, simulation.settlements(), WorldHistory.empty(),
+                new SimulationRandom(0L), simulation.persons(), simulation.buildings(),
+                Households.restore(List.of(legacy))), List.of());
+    }
+
+    @Test
+    void aHouseholdViewWithNoShortageRunningSaysNothingAtAllAboutAnEpisode() {
+        // An ended episode is not kept, so there is nothing to print. Silence is the honest form:
+        // a household that was fully supplied yesterday has no episode, and printing 0/0 would make
+        // it indistinguishable from one whose episode had ended today.
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 1L, 0L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 1L, 1L)));
+
+        String info = String.join("\n",
+                SimulationCommands.householdInfoLines(simulation, household.id()));
+
+        assertFalse(info.contains("episode"), info);
     }
 
     @Test
@@ -1329,6 +1393,8 @@ class SimulationCommandsTest {
         assertTrue(info.contains("food security: full - 1 / 1, shortage streak 0 day(s)"),
                 "a household fed yesterday is not short, and saying 'streak 0' is how an operator"
                         + " tells that from a household with no history at all:\\n" + info);
+        assertFalse(info.contains("episode"),
+                "and there is no episode to report, because an ended one is not kept:\\n" + info);
     }
 
     @Test

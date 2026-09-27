@@ -121,7 +121,22 @@ public final class SimulationDataMigrations {
             // has a streak of zero which is true rather than convenient. The decoder has already given
             // every household an absent observation, so there is nothing left for this step to do but
             // record that the file is now written in the current schema.
-            Map.entry(18, data -> stampAs(19, data)));
+            Map.entry(18, data -> stampAs(19, data)),
+            // A schema 19 household kept its last day and its streak, and nothing about how severe
+            // the running shortage had been. Those totals are not derivable from what it did keep: a
+            // file that recorded `lastDay 4/6` with a streak of 9 cannot tell you what the eight
+            // days before it were, because a household's demand moves as people are born and die.
+            // Multiplying the last day by the streak is the tempting repair and it is a fabrication —
+            // a plausible number that no day ever recorded.
+            //
+            // So the step fabricates nothing, and the decoder leaves the episode pair absent. A
+            // household with a zero streak then means "no shortage is happening", and a household
+            // with a nonzero streak means "a shortage is happening and its depth is unknown" — the
+            // streak is what tells those apart, so no extra flag is stored and no combination of
+            // fields can mean two things at once. Both keep the last day and streak they had, which
+            // are facts the file really did record. The totals become knowable again, exactly and
+            // from its first day, once a full or zero-demand day ends the episode.
+            Map.entry(19, data -> stampAs(20, data)));
 
     private SimulationDataMigrations() {
     }

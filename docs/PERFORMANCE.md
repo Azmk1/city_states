@@ -1134,6 +1134,63 @@ only one fixture of a size is reachable at a time. Confirmed by measurement rath
 suite passes clean at the previous checkpoint, fails with this harness and the default heap, and
 passes with the heap raised. A larger heap cannot make a wrong assertion pass.
 
+## Measured: the shortage episode's arithmetic, added to the same write
+
+Recorded 2026-09-26, the same `MeasureFoodSecurityCostTest` and the same fixture as the section
+above, after the household gained a cumulative shortage episode. The table above is left as it was
+recorded: it is the same harness, so its `streak arithmetic` column is a like-for-like reading of the
+loop that existed before the episode did, and the new table below is the same measurement again with
+the episode's cost separated out. Neither replaces the other.
+
+Two columns are new, and the reason for two is that the obvious way to measure this is wrong.
+
+**What does not work: differencing the two commits.** Committing twice to one world, a day apart,
+looks like the clean comparison — same world, same data, one of the days accumulates and one starts.
+It is not. The first commit into a fresh `Households` pays for the collection's growth, the
+first-touch of its two snapshots and the garbage the first pass creates, and a second commit into an
+already-warm one does not. The second commit is still printed as the whole accumulating write, and
+is deliberately **not** differenced against the first. The numbers show why: at 100,000 the second
+commit came out *faster* than the first (412 ms against 500 ms on one run, 615 ms against 449 ms on
+another), which says only that warm is cheaper than cold.
+
+**What does work: two loops of the same shape, both walked before either is timed.** `updateArithmetic`
+applies each day's result to a household short for the first time, which *starts* an episode;
+`accumulateArithmetic` applies the same results to households already carrying a five-day episode,
+which *adds* two exact sums and one record. Same call count, same loop, same phase.
+
+Both loops are walked once untimed before either is measured, and that is not tidiness. Measured in
+the order written, the first loop came out about **five times** slower than the second — and swapping
+the two loops swapped the numbers with them. The cause is the result list, not the arithmetic: at
+200,000 households it is several megabytes of records, and whichever loop walks it first pays to pull
+it in. Warm each first, and the two figures become stable, correctly signed, and repeatable across
+runs. A harness that reported the unwarmed difference would have reported the cache.
+
+| settlements | households | first-day arithmetic | accumulating arithmetic | the episode's share | batched commit | whole pass |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 0.240 ms | 0.339 ms | 0.099 ms | 22.768 ms | 32.462 ms |
+| 10,000 | 20,000 | 0.968 ms | 1.277 ms | 0.309 ms | 58.520 ms | 107.118 ms |
+| 100,000 | 200,000 | 3.338 ms | 6.525 ms | 3.187 ms | 449.150 ms | 1,218.644 ms |
+
+A second run of the same command gave 0.240/0.339, 0.968/1.277 and 3.640/7.261 ms for the two
+arithmetic columns, so the last row is repeatable to within about 10% and the first two to within
+noise. The first-day column is also the same column the table above records, and it has not moved:
+before the episode existed it read 0.843, 0.925 and 1.443 ms.
+
+### The expectation held, and it held for a boring reason
+
+The brief's expectation was that the episode's arithmetic would be negligible against the immutable
+batch commit. It is, and by more than the arithmetic itself explains:
+
+- At 200,000 households the **whole** accumulating update is **6.5 ms**, against a **449 ms** commit —
+  1.4% of the commit, and 0.5% of the 1,219 ms daily pass.
+- The episode's **additional** cost over the starting branch is **3.2 ms**, or **0.26%** of the pass.
+- Per household that is about **16 ns** for the two `addExact` sums and the extra record.
+
+The batch is still the thing to look at, and it is still one rebuild rather than 200,000, and the
+naive shape is still three orders of magnitude worse. The episode did not change that, and no index,
+cache or second batch mechanism was added — there was nothing to justify one. **The architecture is
+unchanged because the measurement said it should be**, which is the only reason it is unchanged.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

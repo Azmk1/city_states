@@ -1556,11 +1556,37 @@ public final class SimulationCommands {
         lines.add("  food security: " + day.fulfillment().description()
                 + " - " + day.allocated() + " / " + day.demand()
                 + (day.shortfall() > 0L ? ", short " + day.shortfall() : "")
-                + ", shortage streak " + security.consecutiveShortageDays() + " day(s)");
+                + ", shortage streak " + security.consecutiveShortageDays() + " day(s)"
+                + episodeClause(security));
         lines.add("    the streak counts consecutive days allocated less than demanded. It is not"
                 + " days without food and it currently means nothing at all: no hunger, no health,"
                 + " no mortality, no effect on population.");
         return lines;
+    }
+
+    /**
+     * The current shortage episode, appended to a food-security line, or nothing at all.
+     *
+     * <p>Printed only while a shortage is running, because an ended episode is not kept and there
+     * is therefore nothing to print. The two totals are printed as the whole numbers they are, with
+     * the shortfall between them, and the ratio last and in parentheses — the ratio is a formatted
+     * reading of two integers and is not stored anywhere.
+     *
+     * <p>A household loaded from a save file written before the episode existed has a real, known
+     * streak and an unknown depth, and the line says exactly that rather than printing a number it
+     * would have to invent. "Unknown" is a fact about the file, and an operator deciding whether it
+     * matters needs to be able to see it is there.
+     */
+    private static String episodeClause(FoodSecurity security) {
+        if (!security.inShortageEpisode()) {
+            return "";
+        }
+        if (!security.episodeSeverityKnown()) {
+            return ", earlier episode severity unknown (this save file never recorded it)";
+        }
+        return ", episode " + security.episodeAllocated() + " / " + security.episodeDemand()
+                + " supplied, short " + security.episodeShortfall()
+                + " (" + percent(security.episodeFulfillmentRatio()) + ")";
     }
 
     /**
@@ -1659,7 +1685,8 @@ public final class SimulationCommands {
                         + " day(s), last day "
                         + security.lastDay().orElseThrow().fulfillment().description()
                         + " - " + security.lastDay().orElseThrow().allocated() + " / "
-                        + security.lastDay().orElseThrow().demand());
+                        + security.lastDay().orElseThrow().demand()
+                        + episodeClause(security));
             }
         }
         if (observed == 0L) {

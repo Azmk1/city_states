@@ -210,6 +210,130 @@ class HouseholdFoodSecurityTest {
     }
 
     // ----------------------------------------------------------------------------------------
+    // The cumulative shortage episode, across boundaries
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void aFirstShortageDayCreatesAKnownOneDayEpisode() {
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 4);
+
+        tickOneDay(world);
+
+        FoodSecurity security = world.foodSecurityOf(household.id());
+        assertTrue(security.inShortageEpisode());
+        assertTrue(security.episodeSeverityKnown());
+        assertEquals(4L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
+        assertEquals(4L, security.episodeShortfall());
+    }
+
+    @Test
+    void consecutiveBoundariesAccumulateTheActualDaysNotABaseline() {
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 4);
+        stock(world, 2L);
+        tickOneDay(world);
+        assertEquals(2L, world.foodSecurityOf(household.id()).episodeAllocated());
+
+        stock(world, 3L);
+        tickOneDay(world);
+
+        FoodSecurity security = world.foodSecurityOf(household.id());
+        assertEquals(2L, security.consecutiveShortageDays());
+        assertEquals(8L, security.episodeDemand());
+        assertEquals(5L, security.episodeAllocated());
+        assertEquals(3L, security.episodeShortfall());
+    }
+
+    @Test
+    void aMembershipChangeKeepsEarlierTotalsAndSizesOnlyTheDaysAfterIt() {
+        // A member arrives on the second day. The first day was a household of four and stays
+        // exactly that in the totals; the second is a household of five and is counted as one.
+        // Retroactively restating the first day as a five-member day would invent a shortage the
+        // allocation system never priced.
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 4);
+        stock(world, 2L);
+        tickOneDay(world);
+        assertEquals(4L, world.foodSecurityOf(household.id()).episodeDemand());
+
+        Person person = world.createPerson("Late", household.settlementId());
+        world.addHouseholdMember(household.id(), person.id());
+        stock(world, 3L);
+        tickOneDay(world);
+
+        FoodSecurity security = world.foodSecurityOf(household.id());
+        assertEquals(2L, security.consecutiveShortageDays());
+        assertEquals(9L, security.episodeDemand(), "four demanded on day one, five on day two");
+        assertEquals(5L, security.episodeAllocated());
+    }
+
+    @Test
+    void aDeathKeepsEarlierTotalsAndSizesOnlyTheDaysAfterIt() {
+        // The mirror of the arrival case, and the rule that matters: a death changes what the
+        // household wants from tomorrow and rewrites nothing about what it wanted yesterday.
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 3);
+        stock(world, 1L);
+        tickOneDay(world);
+        assertEquals(3L, world.foodSecurityOf(household.id()).episodeDemand());
+
+        world.recordLogicalDeath(household.members().get(0));
+        stock(world, 1L);
+        tickOneDay(world);
+
+        FoodSecurity security = world.foodSecurityOf(household.id());
+        assertEquals(2L, security.consecutiveShortageDays());
+        assertEquals(5L, security.episodeDemand(), "three demanded on day one, two on day two");
+        assertEquals(2L, security.episodeAllocated());
+    }
+
+    @Test
+    void aFullDayClearsTheEpisodeAndTheNextShortageStartsFromZero() {
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 4);
+        stock(world, 2L);
+        tickOneDay(world);
+        stock(world, 2L);
+        tickOneDay(world);
+        assertEquals(8L, world.foodSecurityOf(household.id()).episodeDemand());
+
+        // Exactly four, so the store is empty afterwards and the next day is short again.
+        stock(world, 4L);
+        tickOneDay(world);
+        FoodSecurity afterReset = world.foodSecurityOf(household.id());
+        assertEquals(0L, afterReset.consecutiveShortageDays());
+        assertEquals(Optional.empty(), afterReset.shortageEpisode());
+        assertEquals(0L, afterReset.episodeDemand());
+
+        // And the next episode is known from its first day, because there is no earlier portion
+        // left to be missing.
+        tickOneDay(world);
+        assertTrue(world.foodSecurityOf(household.id()).episodeSeverityKnown());
+    }
+
+    @Test
+    void oneBoundaryAddsExactlyOneDayToTheEpisode() {
+        // Two accumulation passes on one boundary would double a household's episode the way it
+        // would double its streak. The episode is asserted rather than the streak because a doubled
+        // episode is the larger error.
+        WorldSimulation world = world(1);
+        Household household = household(world, 1, 4);
+        tickOneDay(world);
+        assertEquals(4L, world.foodSecurityOf(household.id()).episodeDemand());
+
+        for (int tick = 1; tick < DAY; tick++) {
+            world.tick();
+        }
+
+        assertEquals(4L, world.foodSecurityOf(household.id()).episodeDemand(),
+                "only the boundary adds a day, so the totals are the same after a full day");
+        tickOneDay(world);
+        assertEquals(8L, world.foodSecurityOf(household.id()).episodeDemand());
+    }
+
+    // ----------------------------------------------------------------------------------------
     // The record is the allocation, not a second opinion about it
     // ----------------------------------------------------------------------------------------
 
@@ -325,6 +449,12 @@ class HouseholdFoodSecurityTest {
         assertEquals(6L, after.lastDay().orElseThrow().demand());
         assertEquals(3L, after.lastDay().orElseThrow().allocated());
         assertEquals(3L, after.shortfall());
+        // The episode is a fourth and fifth stored number, and a reload that reset or recomputed
+        // either of them would leave a household's record disagreeing with itself.
+        assertTrue(after.episodeSeverityKnown());
+        assertEquals(12L, after.episodeDemand());
+        assertEquals(7L, after.episodeAllocated());
+        assertEquals(5L, after.episodeShortfall());
     }
 
     @Test
@@ -353,6 +483,8 @@ class HouseholdFoodSecurityTest {
 
         assertEquals(2L, restarted.foodSecurityOf(household.id()).consecutiveShortageDays(),
                 "the day before the restart was consumed once; only the day after it counts as new");
+        assertEquals(8L, restarted.foodSecurityOf(household.id()).episodeDemand(),
+                "and the episode gains exactly one day, not a second copy of the day it restarted in");
     }
 
     // ----------------------------------------------------------------------------------------
@@ -453,6 +585,10 @@ class HouseholdFoodSecurityTest {
         FoodSecurity security = starved.foodSecurityOf(household.id());
         assertEquals(100L, security.consecutiveShortageDays());
         assertEquals(Fulfillment.NONE, security.fulfillment().orElseThrow());
+        // The new state is the only thing the hundred days added: four hundred demanded, none
+        // delivered, and no decision taken about either.
+        assertEquals(400L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
 
         for (PersonId member : household.members()) {
             assertTrue(starved.persons().find(member).orElseThrow().alive(),
@@ -672,6 +808,8 @@ class HouseholdFoodSecurityTest {
             summary.append(day.demand()).append('/').append(day.allocated())
                     .append('/').append(world.foodSecurityOf(household.id())
                             .consecutiveShortageDays())
+                    .append('/').append(world.foodSecurityOf(household.id()).episodeDemand())
+                    .append('/').append(world.foodSecurityOf(household.id()).episodeAllocated())
                     .append(' ');
         }
         return summary.toString().trim();
@@ -683,7 +821,9 @@ class HouseholdFoodSecurityTest {
                 .map(household -> world.foodSecurityOf(household.id()))
                 .map(security -> security.lastDay().orElseThrow().demand() + ":"
                         + security.lastDay().orElseThrow().allocated() + ":"
-                        + security.consecutiveShortageDays())
+                        + security.consecutiveShortageDays() + ":"
+                        + security.episodeDemand() + ":"
+                        + security.episodeAllocated())
                 .sorted()
                 .toList();
     }

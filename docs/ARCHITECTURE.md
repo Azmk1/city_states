@@ -368,13 +368,17 @@ Not "planned" — absent, with an argument recorded:
   mortality or effect on population, so a settlement that runs out is in a different position from
   one that did not and the model deliberately says nothing more than that
   ([ADR-0022](adr/0022-resource-ledger.md),
-  [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). A
-  household does now keep the result of its last daily allocation and how long it has been short —
-  two integers, with the shortfall and the `FULL`/`PARTIAL`/`NONE` reading derived rather than
-  stored — and a legacy household is honestly *unobserved* rather than assumed fed. But nothing reads
-  that record: a household at `NONE` for a hundred days is in exactly the position of one fed
-  yesterday, so the model can say *that* a household has been short and not yet *what that means*
-  ([ADR-0026](adr/0026-household-food-security.md)). No
+  [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)).  A
+  household does now keep the result of its last daily allocation, how long it has been short, and
+  the demand and allocation summed over its current shortage episode — with every shortfall, the
+  ratio and the `FULL`/`PARTIAL`/`NONE` reading derived rather than stored. A legacy household is
+  honestly *unobserved* rather than assumed fed, and a household already short when the episode was
+  introduced keeps its known streak and says the earlier depth is unknown rather than being given an
+  invented one. But nothing reads that record: a household at `NONE` for a hundred days is in exactly
+  the position of one fed
+  yesterday, so the model can say *how* a household has been short and not yet *what that means*
+  ([ADR-0026](adr/0026-household-food-security.md),
+  [ADR-0027](adr/0027-shortage-episodes.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

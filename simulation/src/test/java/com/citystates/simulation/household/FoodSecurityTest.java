@@ -46,7 +46,7 @@ class FoodSecurityTest {
     void aStreakCannotExistWithoutADayToEndItOn() {
         // A streak with no most recent day describes a run of shortage days that never happened.
         assertThrows(IllegalArgumentException.class,
-                () -> new FoodSecurity(Optional.empty(), 3L));
+                () -> new FoodSecurity(Optional.empty(), 3L, Optional.empty()));
     }
 
     // ----------------------------------------------------------------------------------------
@@ -108,7 +108,7 @@ class FoodSecurityTest {
     @Test
     void aNegativeStreakIsRefused() {
         assertThrows(IllegalArgumentException.class, () -> new FoodSecurity(
-                Optional.of(new DailyAllocation(3L, 0L)), -1L));
+                Optional.of(new DailyAllocation(3L, 0L)), -1L, Optional.empty()));
     }
 
     @Test
@@ -116,7 +116,7 @@ class FoodSecurityTest {
         // The contradiction that matters: a streak counts *consecutive* shortage days, so a streak
         // greater than zero and a completely fulfilled most recent day cannot both be true.
         assertThrows(IllegalArgumentException.class, () -> new FoodSecurity(
-                Optional.of(new DailyAllocation(3L, 3L)), 2L));
+                Optional.of(new DailyAllocation(3L, 3L)), 2L, Optional.empty()));
     }
 
     // ----------------------------------------------------------------------------------------
@@ -208,15 +208,208 @@ class FoodSecurityTest {
         // A streak at the top of the range would wrap to a negative number that the constructor
         // would reject anyway; refusing at the arithmetic is the first line and this is the second.
         FoodSecurity huge = new FoodSecurity(
-                Optional.of(new DailyAllocation(4L, 0L)), Long.MAX_VALUE);
+                Optional.of(new DailyAllocation(4L, 0L)), Long.MAX_VALUE, Optional.empty());
         assertThrows(ArithmeticException.class, () -> huge.afterDay(4L, 0L));
     }
 
     @Test
     void aFulfilledDayAfterAnEnormousStreakDoesNotOverflow() {
         FoodSecurity huge = new FoodSecurity(
-                Optional.of(new DailyAllocation(4L, 0L)), Long.MAX_VALUE);
+                Optional.of(new DailyAllocation(4L, 0L)), Long.MAX_VALUE, Optional.empty());
         assertEquals(0L, huge.afterDay(4L, 4L).consecutiveShortageDays());
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // The current shortage episode: cumulative demand and cumulative allocation
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void aFirstShortageDayCreatesAOneDayEpisodeWithTheExactValues() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED.afterDay(6L, 4L);
+        assertTrue(security.inShortageEpisode());
+        assertTrue(security.episodeSeverityKnown());
+        assertEquals(6L, security.episodeDemand());
+        assertEquals(4L, security.episodeAllocated());
+        assertEquals(2L, security.episodeShortfall());
+    }
+
+    @Test
+    void consecutivePartialDaysAccumulateBothTotals() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED;
+        for (int day = 0; day < 5; day++) {
+            security = security.afterDay(6L, 4L);
+        }
+        assertEquals(5L, security.consecutiveShortageDays());
+        assertEquals(30L, security.episodeDemand());
+        assertEquals(20L, security.episodeAllocated());
+        assertEquals(10L, security.episodeShortfall());
+    }
+
+    @Test
+    void partialThenNoneAccumulatesBothDays() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED.afterDay(6L, 4L).afterDay(6L, 0L);
+        assertEquals(2L, security.consecutiveShortageDays());
+        assertEquals(12L, security.episodeDemand());
+        assertEquals(4L, security.episodeAllocated());
+    }
+
+    @Test
+    void noneThenPartialAccumulatesBothDays() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED.afterDay(6L, 0L).afterDay(6L, 4L);
+        assertEquals(2L, security.consecutiveShortageDays());
+        assertEquals(12L, security.episodeDemand());
+        assertEquals(4L, security.episodeAllocated());
+    }
+
+    @Test
+    void anEpisodeAccumulatesTheDaysActualValuesAndNotABaseline() {
+        // The point of storing the two totals rather than a shortfall: demand changes when people
+        // are born and die, and a household that was fed differently on different days must not be
+        // described as though every day of the episode had been like any other.
+        FoodSecurity security = FoodSecurity.UNOBSERVED
+                .afterDay(2L, 1L)   // two members, half fed
+                .afterDay(4L, 0L)   // four members, nothing at all
+                .afterDay(6L, 5L);  // six members, most of it
+        assertEquals(3L, security.consecutiveShortageDays());
+        assertEquals(12L, security.episodeDemand());
+        assertEquals(6L, security.episodeAllocated());
+        assertEquals(6L, security.episodeShortfall());
+    }
+
+    @Test
+    void aFullySuppliedDayResetsTheStreakAndTheEpisode() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED
+                .afterDay(4L, 1L).afterDay(4L, 2L).afterDay(4L, 4L);
+        assertEquals(0L, security.consecutiveShortageDays());
+        assertFalse(security.inShortageEpisode());
+        assertEquals(Optional.empty(), security.shortageEpisode());
+        assertEquals(0L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
+        assertEquals(0L, security.episodeShortfall());
+    }
+
+    @Test
+    void aZeroDemandDayResetsTheStreakAndTheEpisode() {
+        FoodSecurity security = FoodSecurity.UNOBSERVED.afterDay(4L, 1L).afterDay(0L, 0L);
+        assertEquals(0L, security.consecutiveShortageDays());
+        assertEquals(Optional.empty(), security.shortageEpisode());
+        assertEquals(0L, security.episodeDemand());
+    }
+
+    @Test
+    void anEndedEpisodeIsNotKeptAsHistory() {
+        // A household that is short, then fed, then short again has two episodes and the record
+        // describes the second one only. The first is not a lifetime total and not an archive.
+        FoodSecurity security = FoodSecurity.UNOBSERVED
+                .afterDay(4L, 0L).afterDay(4L, 4L).afterDay(4L, 2L);
+        assertEquals(1L, security.consecutiveShortageDays());
+        assertEquals(4L, security.episodeDemand());
+        assertEquals(2L, security.episodeAllocated());
+    }
+
+    @Test
+    void theShortfallAndTheRatioAreDerivedFromTheStoredIntegers() {
+        // Two episodes that are each ten units short, and are not the same event.
+        FoodSecurity severe = FoodSecurity.UNOBSERVED.afterDay(2L, 1L).afterDay(2L, 1L);
+        FoodSecurity mild = FoodSecurity.UNOBSERVED.afterDay(20L, 19L).afterDay(20L, 19L);
+        assertEquals(severe.episodeShortfall(), mild.episodeShortfall());
+        assertEquals(2L, severe.episodeShortfall());
+        assertEquals(0.5d, severe.episodeFulfillmentRatio(), 1.0e-9d);
+        assertEquals(0.95d, mild.episodeFulfillmentRatio(), 1.0e-9d);
+    }
+
+    @Test
+    void anEpisodeDemandOverflowIsRefusedBeforeAnythingChanges() {
+        // Overflow has to be refused by the arithmetic rather than wrapped into a negative that the
+        // constructor would then reject with a misleading complaint, and the refusal has to happen
+        // before a record is handed back so a caller cannot commit half an update.
+        FoodSecurity nearTheTop = new FoodSecurity(
+                Optional.of(new DailyAllocation(4L, 0L)), 2L,
+                Optional.of(new FoodSecurity.ShortageEpisode(Long.MAX_VALUE - 1L, 0L)));
+        assertThrows(ArithmeticException.class, () -> nearTheTop.afterDay(4L, 0L));
+        // The refused record is untouched, so the refusal cost the household nothing.
+        assertEquals(Long.MAX_VALUE - 1L, nearTheTop.episodeDemand());
+    }
+
+    @Test
+    void anEpisodeAllocationOverflowIsRefusedToo() {
+        FoodSecurity nearTheTop = new FoodSecurity(
+                Optional.of(new DailyAllocation(4L, 2L)), 2L,
+                Optional.of(new FoodSecurity.ShortageEpisode(Long.MAX_VALUE, Long.MAX_VALUE - 1L)));
+        assertThrows(ArithmeticException.class, () -> nearTheTop.afterDay(4L, 2L));
+        assertEquals(Long.MAX_VALUE - 1L, nearTheTop.episodeAllocated());
+    }
+
+    @Test
+    void anEpisodeRecordedBesideNoStreakIsRefused() {
+        // The contradiction the schema can now express: totals for an episode nobody is having.
+        assertThrows(IllegalArgumentException.class, () -> new FoodSecurity(
+                Optional.of(new DailyAllocation(4L, 4L)), 0L,
+                Optional.of(new FoodSecurity.ShortageEpisode(8L, 4L))));
+    }
+
+    @Test
+    void aFullySuppliedEpisodeIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new FoodSecurity.ShortageEpisode(8L, 8L));
+        assertThrows(IllegalArgumentException.class, () -> new FoodSecurity.ShortageEpisode(8L, 9L));
+    }
+
+    @Test
+    void aNegativeEpisodeTotalIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> new FoodSecurity.ShortageEpisode(-1L, 0L));
+        assertThrows(IllegalArgumentException.class, () -> new FoodSecurity.ShortageEpisode(8L, -1L));
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // A shortage carried over from a file that never recorded how deep it was
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void aLegacyStreakKeepsItsKnownDaysAndAdmitsItDoesNotKnowTheEpisode() {
+        // Exactly what a schema 19 household looks like once loaded: the last day and the streak are
+        // real and kept, and the cumulative totals are absent because they were never written.
+        FoodSecurity legacy = new FoodSecurity(Optional.of(new DailyAllocation(4L, 2L)), 5L,
+                Optional.empty());
+        assertTrue(legacy.inShortageEpisode());
+        assertFalse(legacy.episodeSeverityKnown());
+        assertEquals(5L, legacy.consecutiveShortageDays());
+        assertEquals(4L, legacy.lastDay().orElseThrow().demand());
+    }
+
+    @Test
+    void anUnknownEpisodeStaysUnknownWhileTheStreakContinues() {
+        // Accumulating today's day into an episode whose earlier days were never recorded would
+        // produce a total that reads as the whole episode and is a total of only what was seen
+        // since the load. So the totals stay absent and the streak keeps its honest count.
+        FoodSecurity legacy = new FoodSecurity(Optional.of(new DailyAllocation(4L, 2L)), 5L,
+                Optional.empty());
+        FoodSecurity next = legacy.afterDay(6L, 3L);
+        assertEquals(6L, next.consecutiveShortageDays());
+        assertTrue(next.inShortageEpisode());
+        assertFalse(next.episodeSeverityKnown());
+        assertEquals(Optional.empty(), next.shortageEpisode());
+        assertEquals(6L, next.lastDay().orElseThrow().demand());
+    }
+
+    @Test
+    void anEndedUnknownEpisodeIsFollowedByAFullyKnownOne() {
+        // The honest representation has a cost — a migrated household's episode is not reconstructable
+        // — and this is where the cost ends. Once a day ends the episode, the next one is known from
+        // its first day, because there is no earlier portion left to be missing.
+        FoodSecurity legacy = new FoodSecurity(Optional.of(new DailyAllocation(4L, 2L)), 5L,
+                Optional.empty());
+        FoodSecurity afterReset = legacy.afterDay(4L, 4L).afterDay(4L, 2L);
+        assertEquals(1L, afterReset.consecutiveShortageDays());
+        assertTrue(afterReset.episodeSeverityKnown());
+        assertEquals(4L, afterReset.episodeDemand());
+        assertEquals(2L, afterReset.episodeAllocated());
+    }
+
+    @Test
+    void anUnobservedHouseholdHasNoEpisodeToReport() {
+        assertFalse(FoodSecurity.UNOBSERVED.inShortageEpisode());
+        assertFalse(FoodSecurity.UNOBSERVED.episodeSeverityKnown());
+        assertEquals(0.0d, FoodSecurity.UNOBSERVED.episodeFulfillmentRatio(), 1.0e-9d);
     }
 
     // ----------------------------------------------------------------------------------------
@@ -224,13 +417,37 @@ class FoodSecurityTest {
     // ----------------------------------------------------------------------------------------
 
     @Test
-    void aHundredShortDaysProduceOnlyTheStreak() {
+    void aHundredShortDaysProduceOnlyTheStreakAndTheTwoTotals() {
         FoodSecurity security = FoodSecurity.UNOBSERVED;
         for (int day = 0; day < 100; day++) {
             security = security.afterDay(4L, 0L);
         }
         assertEquals(100L, security.consecutiveShortageDays());
+        assertEquals(400L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
         assertEquals(FoodSecurity.Fulfillment.NONE, security.fulfillment().orElseThrow());
+    }
+
+    @Test
+    void anEpisodeOfAHundredDaysWithNothingDeliveredHasNoConsequenceOfItsOwn() {
+        // The deliberately unrealistic case, stated as a test: a household fed nothing for a hundred
+        // days reaches exactly one new piece of state, and asking about it in every way available
+        // changes none of it. What such an episode should mean is a decision no code has made.
+        FoodSecurity security = FoodSecurity.UNOBSERVED;
+        for (int day = 0; day < 100; day++) {
+            security = security.afterDay(6L, 0L);
+        }
+        FoodSecurity before = security;
+        assertTrue(security.inShortageEpisode());
+        assertTrue(security.episodeSeverityKnown());
+        assertEquals(600L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
+        for (int read = 0; read < 3; read++) {
+            assertEquals(100L, security.consecutiveShortageDays());
+            assertEquals(600L, security.episodeShortfall());
+            assertEquals(0.0d, security.episodeFulfillmentRatio(), 1.0e-9d);
+        }
+        assertSame(before, security);
     }
 
     @Test
@@ -242,6 +459,8 @@ class FoodSecurityTest {
             assertEquals(1L, security.consecutiveShortageDays());
             assertEquals(4L, security.shortfall());
             assertTrue(security.shortYesterday());
+            assertEquals(4L, security.episodeDemand());
+            assertEquals(0L, security.episodeAllocated());
         }
     }
 

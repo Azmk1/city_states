@@ -13,6 +13,7 @@ import com.citystates.simulation.building.BuildingId;
 import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Construction;
+import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.history.SettlementFounded;
@@ -410,9 +411,10 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(19, migrated.dataVersion(),
-                "migrating from 17 runs the empty-ledger step and then the food-security step, so the"
-                        + " file lands on the current schema rather than on the one this test names");
+        assertEquals(20, migrated.dataVersion(),
+                "migrating from 17 runs the empty-ledger step, the food-security step and the"
+                        + " shortage-episode step, so the file lands on the current schema rather"
+                        + " than on the one this test names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -455,7 +457,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(19, migrated.dataVersion(), "schema 19 is this one, named so the step is findable");
+        assertEquals(20, migrated.dataVersion(), "schema 20 is this one, named so the step is findable");
         assertEquals(household, migrated.households().get(0),
                 "a schema 18 household is a schema 19 household that has never had a daily"
                         + " allocation, and nothing is written on its behalf");
@@ -466,6 +468,121 @@ class SimulationDataMigrationsTest {
         assertEquals(900L, migrated.settlements().get(0).resources().quantity(ResourceKind.FOOD),
                 "a stocked settlement stays stocked; its food does not backfill a past demand");
         assertEquals(List.of(adult, child), migrated.people());
+    }
+
+    @Test
+    void anInactiveSchemaNineteenHouseholdBecomesAKnownEmptyEpisode() {
+        // The invariant: a household with no shortage running migrates to the same "no episode"
+        // shape, and "no episode" is unambiguous there because nothing is happening. There is
+        // nothing to reconstruct, so nothing has to be guessed.
+        Household household = fedHousehold();
+        SimulationData migrated = SimulationDataMigrations.migrate(schemaNineteen(household));
+
+        FoodSecurity security = migrated.households().get(0).foodSecurity();
+        assertFalse(security.inShortageEpisode());
+        assertFalse(security.episodeSeverityKnown());
+        assertEquals(Optional.empty(), security.shortageEpisode());
+        assertEquals(0L, security.episodeDemand());
+        assertEquals(0L, security.episodeAllocated());
+        assertEquals(0L, security.episodeShortfall());
+        assertEquals(household, migrated.households().get(0),
+                "and the household is the very same record: a migration that stamped a version and"
+                        + " carried the payload forward rewrote nothing about it");
+    }
+
+    @Test
+    void anActiveSchemaNineteenShortageKeepsItsStreakAndGetsNoInventedEpisode() {
+        // The whole reason this schema step is not a multiplication. A schema 19 household could
+        // have a streak of five and a last day of 4/2, and the totals of the five days are simply
+        // not in the file: demand changes as people are born and die, so 4*5/2*5 is a number
+        // nothing ever observed. Writing it would be a migration asserting a deprivation the file
+        // never recorded — and a zero would be worse, because it says the household was fed
+        // nothing at all. The known half is kept exactly, and the unknown half stays unknown.
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L), PersonId.of(2L)), Optional.of(BuildingId.of(1L)),
+                new FoodSecurity(Optional.of(new FoodSecurity.DailyAllocation(4L, 2L)), 5L,
+                        Optional.empty()));
+        SimulationData migrated = SimulationDataMigrations.migrate(schemaNineteen(household));
+
+        FoodSecurity security = migrated.households().get(0).foodSecurity();
+        assertTrue(security.inShortageEpisode(), "the shortage itself is known and must survive");
+        assertEquals(5L, security.consecutiveShortageDays(), "five days is five days");
+        assertEquals(Optional.of(new FoodSecurity.DailyAllocation(4L, 2L)), security.lastDay(),
+                "and the last day is still exactly what the file recorded");
+        assertFalse(security.episodeSeverityKnown());
+        assertEquals(0L, security.episodeDemand(), "not 20: a five-day episode of 4/2 is a guess");
+        assertEquals(0L, security.episodeAllocated(), "and not 10 for the same reason");
+    }
+
+    @Test
+    void aMigratedUnknownEpisodeIsKnownFromTheFirstDayOfTheNextOne() {
+        // What the honest representation buys and what it costs, in one test. The cost is that this
+        // household's current episode can never be described; the recovery is that the episode
+        // after the next full day is exact from its first day, because there is no earlier portion
+        // left to be missing. Multiplying the last day by the streak would have "recovered" the
+        // current episode too, at the cost of asserting five days nobody measured.
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L), PersonId.of(2L)), Optional.of(BuildingId.of(1L)),
+                new FoodSecurity(Optional.of(new FoodSecurity.DailyAllocation(4L, 2L)), 5L,
+                        Optional.empty()));
+        FoodSecurity migrated = SimulationDataMigrations.migrate(schemaNineteen(household))
+                .households().get(0).foodSecurity();
+
+        FoodSecurity afterReset = migrated.afterDay(4L, 4L);
+        assertFalse(afterReset.inShortageEpisode());
+
+        FoodSecurity nextEpisode = afterReset.afterDay(6L, 3L);
+        assertTrue(nextEpisode.episodeSeverityKnown());
+        assertEquals(1L, nextEpisode.consecutiveShortageDays());
+        assertEquals(6L, nextEpisode.episodeDemand());
+        assertEquals(3L, nextEpisode.episodeAllocated());
+    }
+
+    @Test
+    void anUnobservedSchemaNineteenHouseholdIsNotGivenAnEpisode() {
+        // The third schema 19 shape: a household that had never completed a daily allocation. It
+        // had no shortage, so it has no episode, and it must not acquire a fabricated observation
+        // on the way to schema 20.
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L)), Optional.of(BuildingId.of(1L)), FoodSecurity.UNOBSERVED);
+        SimulationData migrated = SimulationDataMigrations.migrate(schemaNineteen(household));
+
+        FoodSecurity security = migrated.households().get(0).foodSecurity();
+        assertEquals(FoodSecurity.UNOBSERVED, security);
+        assertFalse(security.observed());
+        assertFalse(security.episodeSeverityKnown());
+    }
+
+    /** A schema 19 household whose last day was fully supplied, so no shortage is running. */
+    private static Household fedHousehold() {
+        return new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L), PersonId.of(2L)), Optional.of(BuildingId.of(1L)),
+                new FoodSecurity(Optional.of(new FoodSecurity.DailyAllocation(4L, 4L)), 0L,
+                        Optional.empty()));
+    }
+
+    /**
+     * One schema 19 file holding one household.
+     *
+     * <p>The surrounding settlements, people and buildings are carried from the schema 18 fixture
+     * above, because what is under test is the household and nothing a step should touch beside it.
+     */
+    private static SimulationData schemaNineteen(Household household) {
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        Person adult = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.unassigned());
+        Person child = new Person(PersonId.of(2L), "Vibia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.unassigned());
+        Settlement stocked = new Settlement(SettlementId.of(1L), "Aquileia",
+                SimulationTime.of(1200L), WorldPosition.overworld(0, 0), 2L, 200L,
+                ResourceLedger.of(ResourceKind.FOOD, 900L));
+        return new SimulationData(19, 48_000L, 4242L, List.of(stocked), List.of(adult, child),
+                List.of(hall), List.of(household),
+                List.of(new SettlementFounded(SimulationTime.of(1200L), stocked)));
     }
 
     @Test

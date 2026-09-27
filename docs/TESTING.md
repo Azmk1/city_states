@@ -89,7 +89,7 @@ was nonzero.
 | `MeasureFoodProductionCostTest` | production is `min(laborers x rate, capacity)`, and the yield reaches the ledger | `FoodProductionTest.theFormulaIsTheMinimumOfALaborTermAndACapacityTerm` |
 | `MeasureHouseholdConsumptionCostTest` | demand is one unit per living household member, the debited amount is `min(demand, available)`, and a settlement never goes negative | `HouseholdConsumptionTest.sufficientFoodIsDebitedExactlyAndExactStockReachesZero` |
 | `MeasureHouseholdFoodAllocationCostTest` | an abundant store fulfils every household with no shortfall; a scarce one divides proportionally; the allocations sum to what was consumed | `HouseholdFoodAllocationTest.aStoreThatCoversTheDemandGivesEveryHouseholdAllOfIt` and the invariant cases beside it |
-| `MeasureFoodSecurityCostTest` | the batch and the single-record loop leave identical households; every household is written a result; a first short day starts a streak at one and a fed day at zero | `HouseholdFoodSecurityTest.theBatchEqualsTheSameResultsAppliedOneAtATime` and the first-day cases beside it |
+| `MeasureFoodSecurityCostTest` | the batch and the single-record loop leave identical households; every household is written a result; a first short day starts a streak at one and a known one-day episode, a fed day at zero and no episode; and a second day accumulates both totals rather than restarting them | `HouseholdFoodSecurityTest.theBatchEqualsTheSameResultsAppliedOneAtATime` and the first-day cases beside it |
 
 **Nothing was promoted, because nothing needed to be.** Every correctness claim above already had a
 small-form test on `build`, so promoting a copy would have been the duplication this file's rules
@@ -172,7 +172,7 @@ Each of these has at least one test that fails if the property is broken.
 | The result is ordered by `HouseholdId` whatever the input, so two equal allocations are equal records | `HouseholdFoodAllocationTest` |
 | The proportional product is exact at `floor(sqrt(Long.MAX_VALUE))`, a demand that cannot be summed refuses rather than wraps, a total past the exact-arithmetic bound **refuses rather than rounding or switching algorithms**, and a negative demand, a repeated household or a result that does not balance are all refused | `HouseholdFoodAllocationTest` |
 | The allocation reaches no person: nobody is created, killed, moved or re-occupied, no household gains or loses a member, no history fact is recorded, and population is unaffected | `HouseholdConsumptionTest` |
-| A household's last demand, last allocation and consecutive shortage days are persistent state, written by the daily pass and absent until its first boundary | `HouseholdFoodSecurityTest` |
+| A household's last demand, last allocation, consecutive shortage days and current episode totals are persistent state, written by the daily pass and absent until its first boundary | `HouseholdFoodSecurityTest` |
 | A household is **unobserved** rather than fed when it has no daily allocation, and a reload never invents one | `HouseholdFoodSecurityTest` |
 | The four first-day shapes each record exactly: full and streak 0, partial with the exact pair and streak 1, zero-allocation with streak 1, and zero-demand with 0/0 and streak **0** — a household wanting nothing is not going without | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
 | The streak increments exactly once per boundary, and `PARTIAL` followed by `NONE` and `NONE` followed by `PARTIAL` continue the *same* streak, so severity lives in the pair and not in the count | `HouseholdFoodSecurityTest` |
@@ -189,6 +189,19 @@ Each of these has at least one test that fails if the property is broken.
 | A known food-security record round-trips exactly, including a wholly supplied day whose streak of zero must not be dropped; a household with no observation writes no food fields at all | `SimulationDataCodecTest` |
 | A schema 18 file loads as unobserved rather than as a fed day, and the migration 18 → 19 invents no demand, no allocation and no streak even for a stocked settlement that would "explain" one | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
 | The streak increment refuses to overflow rather than wrapping, and a fulfilled day after an enormous streak resets without overflowing | `FoodSecurityTest` |
+| A first shortage day creates a one-day episode with the day's exact demand and allocation, and consecutive partial days accumulate both totals | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
+| `partial → none` and `none → partial` each accumulate both of their days into the same episode, and an episode accumulates the days' **actual** values rather than a baseline: a household of two, then four, then six members totals twelve, not three times the last day | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
+| A fully supplied day and a zero-demand day each clear the streak **and** the episode, and an ended episode is not kept — the next shortage starts from zero again | `HouseholdFoodSecurityTest`, `FoodSecurityTest` |
+| A member arriving or dying mid-episode leaves the earlier totals exactly as recorded and sizes only the days after; a household of four then five accumulates `4/2` then `5/3`, and a household of three then two accumulates `3/1` then `2/1` | `HouseholdFoodSecurityTest` |
+| An overflow in either episode total is refused **before** a record is returned, so the household's stored totals are untouched by the refusal | `FoodSecurityTest` |
+| Contradictory episode state is refused rather than repaired: a negative total, an episode at or above its own demand, and an episode recorded beside a zero streak | `FoodSecurityTest`, `SimulationDataCodecTest` |
+| A nonzero streak with an empty episode is a shortage whose depth is **not known**, and it stays unknown — the streak and the known last day keep advancing, and the totals are not quietly grown from the days seen since the load | `FoodSecurityTest` |
+| Two episodes that are each ten units short are told apart by their totals (a 50% and a 95% episode), which is the whole reason the shortfall is not stored | `FoodSecurityTest` |
+| The command prints the episode's two totals, its derived shortfall and a formatted ratio, prints `earlier episode severity unknown` for a migrated shortage, and prints **nothing** about an episode when none is running | `SimulationCommandsTest` |
+| A real server, driven by RCON on a world migrated v14 → v20, accumulated `2/4` then `2/8` then `5/13` across a **partial → none → changed-demand partial** run, printed `full - 5 / 5` with **no episode clause** when a full day ended it, started the next shortage at `0 / 5` from zero, survived a mid-day restart without gaining a day, and left people alive with the fact count unchanged across five boundaries | recorded in the real-server section above |
+| Save and reload preserves an exact active episode, and a mid-day restart adds exactly one day to it rather than a second copy of the day it restarted in | `HouseholdFoodSecurityTest` |
+| An exact active episode round-trips, a household with no shortage writes no episode fields at all, and half an episode is refused as a corrupt document | `SimulationDataCodecTest` |
+| An **inactive** schema 19 household migrates to a known empty episode; an **active** one keeps its streak and last day and receives no cumulative severity — specifically neither 18 nor 10, the two figures a `lastDay × streak` fabrication would have produced; and after a reset the next episode is fully known from its first day | `SimulationDataMigrationsTest` |
 | Two worlds whose households were created in a different order divide the same store the same way and end the day with the same remainder | `HouseholdConsumptionTest` |
 | A commute changes nothing but the location — not household, kinship, birth, occupation, building state or history — and records no fact | `WorkRoutineTest` |
 | The cohort commit moves everyone in one rebuild, keeps creation order, and refuses an unknown person without mutating anything | `WorkRoutineTest` |
@@ -1345,6 +1358,59 @@ world's 18-era file was restored.
 
 ## What these layers have already caught
 
+**A thirteenth dedicated-server pass on 2026-09-26 covered the shortage episode**, again on a copy of
+the development world. The copy loaded as `data schema v14` and the startup line reported
+`Upgraded simulation data from schema v14 to v20` — so the whole chain including the new 19 → 20
+step ran on a real file rather than in a fixture. The world came back with 2 settlements, 34 people
+and 1 household, whose three members were two dead and one living, so it had no observation at all and
+nothing to carry across the upgrade.
+
+Settlement 2 (*FarAnchor*, unloaded, no player) was given four living members in household 1, giving
+a demand of exactly **4**, and driven with hand-set stores across five boundaries. Settlement 2 has
+no laborers, so nothing was ever produced and the store was exactly what the operator credited.
+
+| boundary | store | household | after the boundary |
+| ---: | ---: | --- | --- |
+| 1 (day 23) | 2 of 4 | partial | `partial - 2 / 4, short 2, shortage streak 1 day(s), episode 2 / 4 supplied, short 2 (50%)` |
+| 2 (day 24) | 0 of 4 | none | `none - 0 / 4, short 4, shortage streak 2 day(s), episode 2 / 8 supplied, short 6 (25%)` |
+| 3 (day 25) | 3 of **5** | partial, demand changed | `partial - 3 / 5, short 2, shortage streak 3 day(s), episode 5 / 13 supplied, short 8 (38%)` |
+| 4 (day 26) | 5 of 5 | full | `full - 5 / 5, shortage streak 0 day(s)` |
+| 5 (day 27) | 0 of 5 | none, a **new** episode | `none - 0 / 5, short 5, shortage streak 1 day(s), episode 0 / 5 supplied, short 5 (0%)` |
+
+Three of those rows are worth reading twice.
+
+**Boundary 3 is the one that would be wrong if the totals were a baseline.** A fifth member was
+created and added to household 1 partway through the episode, so the household went from four living
+members to five. The episode after that boundary is **5 / 13** — the three days' real values of
+`4/2`, `4/0` and `5/3` — and not the `15 / 9` a "last day times the streak" reading would give, and
+not the `12 / 4` an earlier day retroactively restated as a five-member day would give. The earlier
+two days are still the four-member days the allocation system actually priced.
+
+**Boundary 4 prints nothing at all about an episode.** A fully supplied day ended the episode, and an
+ended episode is not kept, so the line is `full - 5 / 5, shortage streak 0 day(s)` with no episode
+clause. Silence is the honest form: printing `episode 0 / 0` would make a household whose episode
+ended today indistinguishable from one that had never been short.
+
+**Boundary 5 starts from zero.** The new episode is `0 / 5`, not the previous episode's `5 / 13`, and
+the streak is 1 rather than 4. A completed episode is not history, and nothing of the first survives
+into the second.
+
+**Save, restart, and one boundary afterwards.** `save-all flush` and a clean stop at tick 648359, then
+a restart reported `data schema v20` with no upgrade and 7 household members. The household still read
+`episode 0 / 5 supplied, short 5 (0%)` with `shortage streak 1 day(s)` — the day before the restart
+was **not** consumed twice. The next boundary then advanced it to exactly one more day:
+`shortage streak 2 day(s), episode 0 / 10 supplied, short 10 (0%)`.
+
+**Nothing followed, and the log said nothing.** Across five boundaries including two full-supplied
+resets, the run finished with **zero** ERROR, SEVERE or exception lines. People went 34 → 41, which
+is exactly the four created by command; the historical fact count was **9** before the run and **9**
+after it, so not one fact was recorded for five days of eating and two episodes. Giulia, who spent the
+whole first episode short and two days of the second on nothing at all, was still `life: alive` at the
+end, and no population moved. The episode is a number the operator can read, and nothing else.
+
+The world copy and the `server.properties` backup were both restored afterwards, and the RCON driver
+used to send console commands was a throwaway script rather than a new dependency.
+
 Worth keeping, because each one argues for a layer that looks like overhead until it pays:
 
 1. **The empty `history` field, by the dev-server layer.** Unit and codec tests both round-tripped an
@@ -2027,6 +2093,39 @@ size; the batched figure at 100,000 **is** measured.
 **The streak rule is not a hot path, and the measurement says so.** `streak arithmetic` is 1.4 ms at
 200,000 households, about 7 ns each, and the same figure at 1,000 and 100,000 because it is arithmetic
 on a record with three fields. Recorded so nobody later proposes a smarter streak.
+
+**The episode's arithmetic, re-measured beside it.** The same harness, after the household gained a
+cumulative shortage episode. Two new columns, and the table above is left as recorded: its `streak
+arithmetic` column is the same loop, so the pair is a like-for-like before-and-after.
+
+| settlements | households | first-day arithmetic | accumulating arithmetic | the episode's share | batched commit | whole pass |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 0.240 ms | 0.339 ms | 0.099 ms | 22.768 ms | 32.462 ms |
+| 10,000 | 20,000 | 0.968 ms | 1.277 ms | 0.309 ms | 58.520 ms | 107.118 ms |
+| 100,000 | 200,000 | 3.338 ms | 6.525 ms | 3.187 ms | 449.150 ms | 1,218.644 ms |
+
+`first-day arithmetic` starts an episode; `accumulating arithmetic` adds to one that is already
+five days old. **Neither loop is timed on its first walk.** Measured in the order written, the first
+came out about five times slower than the second — and swapping the two loops swapped the numbers
+with them. That is the result list's cache, not the arithmetic: at 200,000 households it is several
+megabytes, and whichever loop walks it first pays for it. A harness that reported the unwarmed
+difference would have measured the cache, so both loops are walked once untimed before either is
+timed, and the two figures are then stable and repeatable across runs (a second run gave 0.240 /
+0.339, 0.968 / 1.277 and 3.640 / 7.261 ms).
+
+**What the harness does not assert.** It asserts no timing threshold, for the reason above, and it
+does not assert that the episode is cheap — a measurement is not a correctness property. What it
+asserts is that the arithmetic actually ran: after a first commit every short household holds a
+one-day episode equal to its own last day, and after a second commit every household still short
+holds **twice** it. Without that, a timing of a branch that never executed would look like a good
+result.
+
+**Differencing the two commits would not have been a measurement**, and the harness deliberately does
+not report that difference: the first commit into a fresh `Households` pays for its growth, the
+first-touch of both snapshots and its own garbage, and a second commit into a warm one does not. The
+second commit is still printed as the whole accumulating write, and came out faster than the first at
+100,000 (412 ms against 500 ms on one run, 615 ms against 449 ms on another) — which says only that
+warm is cheaper than cold.
 
 **The four harnesses share one JVM, and the heap was raised rather than the workload shrunk.** This is
 the fourth harness to build a 200,000-household fixture, they all run in the same worker, and with

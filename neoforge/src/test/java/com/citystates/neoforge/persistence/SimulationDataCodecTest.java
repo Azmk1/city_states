@@ -33,6 +33,7 @@ import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.FoodSecurity.DailyAllocation;
+import com.citystates.simulation.household.FoodSecurity.ShortageEpisode;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
@@ -1802,7 +1803,8 @@ class SimulationDataCodecTest {
     @Test
     void roundTripsAFoodSecurityRecordExactly() {
         SimulationData data = dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L))));
 
         SimulationData decoded = decode(encode(data));
 
@@ -1820,7 +1822,7 @@ class SimulationDataCodecTest {
         // The streak of zero is the case a naive encoding would drop, and dropping it would make a
         // fed household load as one that had never been observed.
         SimulationData data = dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(4L, 4L)), 0L));
+                new FoodSecurity(Optional.of(new DailyAllocation(4L, 4L)), 0L, Optional.empty()));
 
         SimulationData decoded = decode(encode(data));
 
@@ -1874,7 +1876,8 @@ class SimulationDataCodecTest {
         // Demand and allocation are a pair. One without the other is a corrupt document rather than
         // a smaller truth, so it is refused instead of being resolved one way or the other.
         CompoundTag half = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         household(half, 0).remove(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED);
 
         assertUndecodable(half, "food_demand without food_allocated");
@@ -1883,7 +1886,8 @@ class SimulationDataCodecTest {
     @Test
     void rejectsAnAllocationAboveTheStoredDemand() {
         CompoundTag greedy = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         household(greedy, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED, 9L);
 
         assertUndecodable(greedy, "a household allocated 9 against a demand of 6");
@@ -1892,7 +1896,8 @@ class SimulationDataCodecTest {
     @Test
     void rejectsANegativeStoredDemand() {
         CompoundTag negative = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         household(negative, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_DEMAND, -1L);
 
         assertUndecodable(negative, "a household with a demand of -1");
@@ -1901,7 +1906,8 @@ class SimulationDataCodecTest {
     @Test
     void rejectsANegativeShortageStreak() {
         CompoundTag negative = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         household(negative, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS, -1L);
 
         assertUndecodable(negative, "a household with a shortage streak of -1");
@@ -1912,7 +1918,8 @@ class SimulationDataCodecTest {
         // The contradiction worth naming: a streak counts *consecutive* shortage days, so a streak
         // of three cannot end on a day the household was given everything it asked for.
         CompoundTag contradictory = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         household(contradictory, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED, 6L);
 
         assertUndecodable(contradictory, "a streak of 3 ending on a fully supplied day");
@@ -1927,15 +1934,113 @@ class SimulationDataCodecTest {
     }
 
     @Test
+    void roundTripsAKnownShortageEpisodeExactly() {
+        // Five days, thirty demanded, twenty-one delivered. Both totals are stored, so both come
+        // back: the shortfall of nine is derived from them on the way in and again on the way out,
+        // and the percentage an operator reads is formatted from them rather than persisted.
+        SimulationData data = dataWithHouseholdFoodSecurity(new FoodSecurity(
+                Optional.of(new DailyAllocation(6L, 4L)), 5L, Optional.of(new ShortageEpisode(30L, 21L))));
+
+        FoodSecurity security = decode(encode(data)).households().get(0).foodSecurity();
+
+        assertEquals(data, decode(encode(data)));
+        assertTrue(security.episodeSeverityKnown());
+        assertEquals(30L, security.episodeDemand());
+        assertEquals(21L, security.episodeAllocated());
+        assertEquals(9L, security.episodeShortfall());
+        assertEquals(0.7d, security.episodeFulfillmentRatio(), 1.0e-9d);
+    }
+
+    @Test
+    void writesNoEpisodeFieldsForAHouseholdWithNoShortage() {
+        // An empty episode is absent data, not a stored zero. A household with no shortage running
+        // has no episode to describe, and writing 0/0 would make a household that was never short
+        // look exactly like one whose episode ended today.
+        CompoundTag document = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(4L, 4L)), 0L, Optional.empty())));
+
+        assertFalse(household(document, 0).contains(PersistedFields.HOUSEHOLD_FOOD_EPISODE_DEMAND));
+        assertFalse(household(document, 0).contains(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED));
+    }
+
+    @Test
+    void decodesASchemaNineteenHouseholdAsAShortageOfUnknownDepth() {
+        // The legacy policy stated as a test, and the reason the two fields are optional. A file
+        // with a streak and a last day but no episode is a household in a live shortage whose
+        // cumulative depth was never written. The known half is kept; the unknown half is not
+        // filled with the tempting lastDay * streak, which would be a number nobody ever measured.
+        CompoundTag document = encode(dataWithHouseholdFoodSecurity(
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
+        household(document, 0).remove(PersistedFields.HOUSEHOLD_FOOD_EPISODE_DEMAND);
+        household(document, 0).remove(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED);
+
+        FoodSecurity security = decode(document).households().get(0).foodSecurity();
+
+        assertTrue(security.inShortageEpisode(), "the shortage itself is not in doubt");
+        assertEquals(3L, security.consecutiveShortageDays(), "and neither is how long it has run");
+        assertEquals(4L, security.lastDay().orElseThrow().allocated());
+        assertFalse(security.episodeSeverityKnown());
+        assertEquals(0L, security.episodeDemand(), "not 18, and not 12: neither was ever stored");
+        assertEquals(0L, security.episodeAllocated());
+    }
+
+    @Test
+    void rejectsAHouseholdStoringHalfOfAShortageEpisode() {
+        // The same rule as a daily allocation, for the same reason: one half of a pair is a corrupt
+        // document rather than a smaller truth, and resolving it either way would assert something.
+        CompoundTag half = encode(dataWithHouseholdFoodSecurity(new FoodSecurity(
+                Optional.of(new DailyAllocation(6L, 4L)), 3L, Optional.of(new ShortageEpisode(18L, 12L)))));
+        household(half, 0).remove(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED);
+
+        assertUndecodable(half, "food_episode_demand without food_episode_allocated");
+    }
+
+    @Test
+    void rejectsAShortageEpisodeBesideNoStreak() {
+        // Totals for an episode nobody is having. A file can now say this, and it means the writer
+        // disagreed with itself about whether a shortage was running.
+        CompoundTag contradictory = encode(dataWithHouseholdFoodSecurity(new FoodSecurity(
+                Optional.of(new DailyAllocation(6L, 4L)), 3L, Optional.of(new ShortageEpisode(18L, 12L)))));
+        household(contradictory, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS, 0L);
+
+        assertUndecodable(contradictory, "cannot exist with no shortage streak");
+    }
+
+    @Test
+    void rejectsAFullySuppliedStoredEpisode() {
+        // Every day of an active episode was a shortage day, so a stored total that met its own
+        // demand describes days a streak would never have counted.
+        CompoundTag met = encode(dataWithHouseholdFoodSecurity(new FoodSecurity(
+                Optional.of(new DailyAllocation(6L, 4L)), 3L, Optional.of(new ShortageEpisode(18L, 12L)))));
+        household(met, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED, 18L);
+
+        assertUndecodable(met, "allocated 18 against a demand of 18");
+    }
+
+    @Test
+    void rejectsANegativeStoredEpisodeTotal() {
+        CompoundTag negative = encode(dataWithHouseholdFoodSecurity(new FoodSecurity(
+                Optional.of(new DailyAllocation(6L, 4L)), 3L, Optional.of(new ShortageEpisode(18L, 12L)))));
+        household(negative, 0).putLong(PersistedFields.HOUSEHOLD_FOOD_EPISODE_DEMAND, -1L);
+
+        assertUndecodable(negative, "a shortage episode's demand must not be negative");
+    }
+
+    @Test
     void writesTheFoodSecurityFieldNamesTheCoreDeclares() {
         CompoundTag document = encode(dataWithHouseholdFoodSecurity(
-                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L)));
+                new FoodSecurity(Optional.of(new DailyAllocation(6L, 4L)), 3L,
+                        Optional.of(new ShortageEpisode(18L, 12L)))));
         CompoundTag observed = household(document, 0);
 
         assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_DEMAND));
         assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_ALLOCATED));
         assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_SHORTAGE_DAYS),
                 "the streak is written even when it is zero, because zero is a true answer");
+        assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_EPISODE_DEMAND),
+                "a running episode is written, and only a running one");
+        assertTrue(observed.contains(PersistedFields.HOUSEHOLD_FOOD_EPISODE_ALLOCATED));
     }
 
     /** The fixture for the food-security tests: one household carrying {@code security}. */

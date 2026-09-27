@@ -300,19 +300,27 @@ expensive to retrofit later.
 
 A household now **remembers** what it was given. The daily pass hands it the allocation it already
 computed for it — one calculation, so the number debited and the number remembered cannot disagree —
-and the household keeps two integers: the demand and allocation of its most recent completed day, and
-how many consecutive days it has been short. `shortfall` and the `FULL`/`PARTIAL`/`NONE` reading are
-*derived*, never stored, because each is recomputable from the pair. A partial day and a
+and the household keeps a small set of integers: the demand and allocation of its most recent
+completed day, how many consecutive days it has been short, and the demand and allocation summed
+over those same days — its **current shortage episode**. `shortfall`, the episode's shortfall and
+the `FULL`/`PARTIAL`/`NONE` reading are *derived*, never stored, because each is recomputable from
+the integers. A partial day and a
 zero-allocation day both extend the streak, and the stored pair is what keeps their severity
 distinguishable; a household with no living members is not starving, so a zero-demand day **clears**
-the streak. A household from an older save file is **unobserved** rather than fed, because yesterday's
-demand cannot be recovered from today's store and nothing is inferred in its place.
+the streak and the episode. A fully supplied day ends the episode, and an ended one is not kept —
+this is the current unresolved episode, not a history. A household from an older save file is
+**unobserved** rather than fed, because yesterday's
+demand cannot be recovered from today's store and nothing is inferred in its place; and a household
+whose shortage is already running keeps its known streak and admits that the episode's earlier depth
+is unknown, rather than having a number invented for it.
 
 **Nothing follows from that record.** No rule reads it: a household at `NONE` for a hundred
-consecutive days is alive, employed and counted. The accounting is complete and the consequence is
+consecutive days — a hundred days of 0/6 — is alive, employed and counted. The accounting is
+complete and the consequence is
 deliberately unwritten, because what a shortage does to a person is a modelling decision that has to
 earn its own decision record. See
-[docs/adr/0026-household-food-security.md](docs/adr/0026-household-food-security.md).
+[docs/adr/0026-household-food-security.md](docs/adr/0026-household-food-security.md) and
+[docs/adr/0027-shortage-episodes.md](docs/adr/0027-shortage-episodes.md).
 
 ## Build, test, run
 

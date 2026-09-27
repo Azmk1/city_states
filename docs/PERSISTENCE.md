@@ -105,6 +105,8 @@ payload is `SimulationData`:
 | `households[].food_demand` | long | What the household was asked for on its most recent completed daily allocation. **Absent** when it has never had one; added in schema 19, where absence means no daily allocation has happened, not a demand of zero. |
 | `households[].food_allocated` | long | What it received that day. **Always paired** with `food_demand`: one without the other is a corrupt document and is refused, because half an observation is not a smaller truth. |
 | `households[].food_shortage_days` | long | Consecutive days allocated less than demanded. **Always written**, defaulting to zero, because zero *is* the truthful streak for a household that has never been short. A nonzero value alongside a fully supplied most recent day is refused. |
+| `households[].food_episode_demand` | long | Total demand across the household's **current** consecutive shortage days. **Absent** unless that depth is known; added in schema 20, where absence means either no shortage is running or a shortage carried over from schema 19 whose earlier days were never recorded. Never defaulted to zero. |
+| `households[].food_episode_allocated` | long | Total allocated across those same days. **Always paired** with `food_episode_demand`, refused for the same reason as `food_allocated`, and stored beside the demand rather than as a shortfall: two episodes can each be ten units short and mean very different things. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
@@ -240,20 +242,33 @@ from the stored households, the stored people and the `resources` list that sche
 keeps a timer, a last-run tick, a per-worker accumulator, a demand total or a shortfall counter.
 
 The one exception, and the only autonomous subsystem state on disk, is the food-security record
-schema 19 added to `households[]`: the demand and allocation of a household's most recent completed
-daily allocation, and its consecutive shortage days. That is not a timer or an accumulator — it is
-the pass's *result*, held by the household it belongs to rather than recomputed on demand, and it
-exists because a shortage's duration cannot be derived from a current ledger. Nothing is written for
-a household that has not completed a day, so a legacy file loads as genuinely unobserved rather than
-as fed: the migration steps 18 → 19 and manufactures nothing, and a stale-store inference of
-"yesterday's demand" is refused by the constructor rather than guessed at.
+schema 19 added to `households[]` and the shortage episode schema 20 added beside it: the demand and
+allocation of a household's most recent completed daily allocation, its consecutive shortage days,
+and the demand and allocation summed over those same days. That is not a timer or an accumulator —
+it is the pass's *result*, held by the household it belongs to rather than recomputed on demand, and
+it exists because a shortage's duration and depth cannot be derived from a current ledger. Nothing is
+written for a household that has not completed a day, so a legacy file loads as genuinely unobserved
+rather than as fed: the migration steps 18 → 19 and manufactures nothing, and a stale-store
+inference of "yesterday's demand" is refused by the constructor rather than guessed at.
+
+**The 19 → 20 step is `stampAs(20, data)`, and that is the whole of it.** The cumulative totals of a
+household's current episode are not reconstructable from its last day and its streak —
+`lastDay × streak` is a number no allocation ever produced, because demand changes as people are born
+and die — and a zero would assert that a household in a live shortage has been fed nothing. So the
+step fabricates nothing and the decoder leaves the episode pair **absent**, which is what tells the
+model that a nonzero streak with no totals is a real shortage whose depth is not known. The known
+last day and the known streak are carried forward untouched: a household short for nine days is
+still short for nine days after the upgrade, and only a fact about its depth is missing. The totals
+become knowable again at the next day that ends the episode. See
+[ADR-0027](adr/0027-shortage-episodes.md).
 
 Everything else about the previous statement still holds, and is the reason a restart at any point
 produces exactly the same future behaviour as a world that was never restarted: a restart mid-day
 neither replays a consumed day nor needs any marker to avoid it, because there is no accumulated
 state to replay. See [ADR-0023](adr/0023-food-production.md),
-[ADR-0024](adr/0024-household-consumption.md) and
-[ADR-0026](adr/0026-household-food-security.md). Adding a timer, an accumulator or a projected
+[ADR-0024](adr/0024-household-consumption.md),
+[ADR-0026](adr/0026-household-food-security.md) and
+[ADR-0027](adr/0027-shortage-episodes.md). Adding a timer, an accumulator or a projected
 balance would be a schema change, and each one would need the version bump, a migration and tests
 this runbook describes.
 
@@ -485,7 +500,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 528843 (data schema v19, 2 settlement(s), 31 person(s), 0 building(s), 0 household(s), 3 historical fact(s), 4 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: none)
+City States simulation started at tick 648364 (data schema v20, 2 settlement(s), 41 person(s), 0 building(s), 1 household(s), 9 historical fact(s), 6 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: 0 with a home, 1 without, 7 member(s))
 ```
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
@@ -517,6 +532,18 @@ real server logged `Upgraded simulation data from schema v12 to v13`, all 31 peo
 `birth: unknown`, and a `birth_tick` written into one person by hand then loaded as
 `birth: tick 240000` with an elapsed lifetime derived from the clock — surviving the server's own
 save and a restart unchanged, while every other person stayed unknown.
+
+**The newest link, 19 → 20, was checked the same way on 2026-09-26**, against the development world
+holding a household with a live episode: the copy loaded at `data schema v14` and the server logged
+`Upgraded simulation data from schema v14 to v20` — the whole chain in one load — and came back with
+its 2 settlements, 34 people and 9 facts, and later with the 7 members it was driven to. After
+`save-all flush` and `stop`, the restart reported `data schema v20` with **no** upgrade, and the
+household's running episode came back as the exact totals it was holding. The property that matters
+for this step is the one that cannot be checked on a file that had nothing to migrate: a **v19** file
+holding a household *already short* must keep its streak and its last day, and must not acquire a
+cumulative severity. That is covered in the core and codec suites rather than by hand here, because
+hand-writing a v19 file whose household has a nonzero streak means editing NBT by hand for a case the
+two suites state more precisely.
 
 The newest link was checked the same way, against that same real world at schema 13 on 2026-09-25:
 the server logged `Upgraded simulation data from schema v13 to v14`, all 31 people came back with
