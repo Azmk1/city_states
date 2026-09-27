@@ -303,10 +303,10 @@ public final class HouseholdConsumptionSubsystem implements Subsystem {
     /**
      * How many of one household's members are alive.
      *
-     * <p>The one place the member rule is written, so the bulk pass and the query above cannot
-     * disagree about what counts as an eater.
+     * <p>The one place the member rule is written, so the bulk pass, the query above and the
+     * settlement food-stress view cannot disagree about what counts as an eater.
      */
-    private static long livingMembers(SimulationContext context, Household household) {
+    public static long livingMembers(SimulationContext context, Household household) {
         long living = 0L;
         for (PersonId member : household.members()) {
             Person person = context.persons().find(member).orElse(null);

@@ -29,6 +29,7 @@ import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementFoodStress;
 import com.citystates.simulation.settlement.SettlementId;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
@@ -1233,6 +1234,7 @@ public final class SimulationCommands {
                     + " nothing, so this is a lower bound on what is eaten");
             lines.add("  next pass: " + nextPassWords(produced, demand, stored));
             lines.addAll(allocationLines(simulation, id));
+            lines.addAll(foodStressLines(simulation, id));
             lines.add("  these are logical units counted by the model. There is no item, chest or"
                     + " container behind them, and no chunk needs to be loaded to read or change"
                     + " them, to grow them or to eat them.");
@@ -1726,6 +1728,76 @@ public final class SimulationCommands {
      * is sealed, so a second kind of fact will not compile until someone decides, here and in one
      * visible place, whether it can even be about a settlement.
      */
+    /**
+     * One settlement's food stress, for {@code /citystates resource info}.
+     *
+     * <p>The whole section is one call into the core's {@link SettlementFoodStress}, so what an
+     * operator reads is the view's own numbers and not a second opinion about them. The section is
+     * printed even when nothing is short, because "no household here is short" is the answer to
+     * "is this settlement in trouble" and an operator should not have to infer an all-clear from an
+     * absence.
+     *
+     * <p>The wording is the accountability, and it is chosen as carefully as the numbers. "Short"
+     * means the household's own record; "living people in short households" is deliberately not
+     * "people who went without", because the allocation never decided which member of a household
+     * ate and which did not. The episode depth names the households it covers, and where a legacy
+     * episode's depth was never recorded the line says so rather than printing a total that quietly
+     * excludes it. There is no famine word anywhere in this section, because nothing here has the
+     * authority to declare one.
+     */
+    private static List<String> foodStressLines(WorldSimulation simulation, SettlementId id) {
+        SettlementFoodStress stress = simulation.foodStressOf(id);
+        if (!stress.anyShortage()) {
+            return List.of("  food stress: 0 of " + stress.households()
+                    + " household(s) short - no household here is in a shortage episode right now"
+                    + ", and that is an observation, not a judgement");
+        }
+        List<String> lines = new ArrayList<>();
+        lines.add("  food stress: " + stress.shortHouseholds() + " of " + stress.households()
+                + " household(s) short; " + stress.affectedPeople()
+                + " living people in short households (not necessarily without food themselves -"
+                + " the model has never decided which member of a household eats)");
+        lines.add("  today: " + stress.currentAllocated() + " / " + stress.currentDemand()
+                + " supplied, short " + stress.currentShortfall());
+        lines.add("  longest shortage: " + stress.longestShortageStreak() + " day(s)");
+        lines.add("    drill-down: household " + joinIds(stress.shortHouseholdIds()));
+        Optional<SettlementFoodStress.EpisodeTotals> known = stress.knownEpisode();
+        if (known.isPresent() && stress.unknownEpisodeHouseholds() == 0L) {
+            SettlementFoodStress.EpisodeTotals totals = known.orElseThrow();
+            lines.add("  episode depth (all " + totals.households()
+                    + " short household(s) known): " + totals.allocated() + " / "
+                    + totals.demand() + " supplied, short " + totals.shortfall()
+                    + " (" + percent(totals.fulfillmentRatio()) + ")");
+        } else if (known.isPresent()) {
+            SettlementFoodStress.EpisodeTotals totals = known.orElseThrow();
+            lines.add("  episode depth: known for " + totals.households() + " / "
+                    + stress.shortHouseholds() + " short household(s); "
+                    + stress.unknownEpisodeHouseholds() + " legacy episode(s) have unknown earlier"
+                    + " severity, so the known total " + totals.allocated() + " / "
+                    + totals.demand() + " covers known episodes only and is not the settlement's"
+                    + " whole depth");
+        } else {
+            lines.add("  episode depth: unknown for all " + stress.shortHouseholds()
+                    + " short household(s) - this save file predates episode totals, and no total"
+                    + " is invented for them");
+        }
+        lines.add("  these are measurements, not a famine: nothing in the model reads them, and a"
+                + " settlement in this state loses no one and records no fact.");
+        return lines;
+    }
+
+    /** Drill-down ids as "1, 4, 7", so a long list still reads as one line. */
+    private static String joinIds(List<HouseholdId> ids) {
+        StringBuilder joined = new StringBuilder();
+        for (HouseholdId id : ids) {
+            if (joined.length() > 0) {
+                joined.append(", ");
+            }
+            joined.append(id.value());
+        }
+        return joined.toString();
+    }
+
     private static List<HistoricalFact> factsAbout(WorldSimulation simulation, SettlementId id) {
         return simulation.history().all().stream()
                 .filter(fact -> isAbout(fact, id))

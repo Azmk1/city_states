@@ -252,6 +252,32 @@ and counted, which is unrealistic and deliberate. The accounting is complete; th
 next decision ([ADR-0026](adr/0026-household-food-security.md),
 [ADR-0027](adr/0027-shortage-episodes.md)).
 
+### A settlement sees its own shortage
+
+The household records are summed into a settlement-level view, `SettlementFoodStress`, computed on
+demand and persisted nowhere ([ADR-0028](adr/0028-settlement-food-stress.md)). It answers the
+question one household's record cannot: whether a shortage is isolated — one household, briefly — or
+widespread and sustained — most households, deep into an episode. It carries how many households are
+short, how many living people live in them, what the households asked for and received on their most
+recent day, the longest active streak, and the short households' episode depth split into known and
+unknown.
+
+Three rules carry the semantics, and each is stated because each is load-bearing:
+
+- **Currently short** is exactly "in an active shortage episode" — one question, not a second copy
+  of the household rule. A household with no observation, zero demand, or a fully supplied last day
+  is not short, and a household short in a pre-episode save still is, because its streak is truthful
+  even where its depth is not.
+- **Affected people** are the *living members of short households* — not people who personally went
+  without. The allocation has never decided which member of a household eats, so the view may not
+  imply it.
+- **No famine label, no score, no whole-settlement episode ratio.** The episode ratio exists only
+  over the households whose depth is known, and says so; a mixed settlement's true depth is bigger
+  than any total by an amount nobody recorded, and a number with a hole must not print as whole.
+
+Nothing follows from the view either: no death, no birth, no fact, no migration, no unrest. It is
+the measurement a famine decision would need, and the decision has not been made.
+
 ## Settlement
 
 An immutable, self-validating record:

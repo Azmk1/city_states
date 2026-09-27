@@ -1191,6 +1191,46 @@ naive shape is still three orders of magnitude worse. The episode did not change
 cache or second batch mechanism was added — there was nothing to justify one. **The architecture is
 unchanged because the measurement said it should be**, which is the only reason it is unchanged.
 
+## Measured: the settlement food-stress view, and the index it did not earn
+
+Recorded 2026-09-26, `MeasureSettlementFoodStressCostTest`. Two households per settlement with two
+living members each, one short and one fed so the walk takes both branches of the membership rule,
+records shuffled before restore. The figure of interest is the **shipped** query —
+`foodStressOf`, what the operator command pays — against the **same derivation handed only the
+settlement's own households**, which is the input a settlement-to-household index would provide.
+
+| settlements | households | shipped query | settlement-local derivation | world-wide filter walk alone | allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 2,000 | 108.0–188.5 us | 13.2–22.5 us | 166.2–295.9 us | 1,104 B |
+| 10,000 | 20,000 | 458.7–2,869.5 us | 9.1–29.4 us | 174.3–629.7 us | 1,104 B |
+| 100,000 | 200,000 | 9.99–21.0 ms | 13.2–21.4 us | 3.25–6.03 ms | 1,104 B |
+
+The shipped-query rows are ranges across four runs because a single query over a 200,000-household
+list is small enough to sit inside cache noise; the settlement-local column is the honest one, and
+it is **flat**: the derivation is a walk over a handful of households and does not know how big the
+world is. 1,104 bytes is one view's allocation, dominated by the drill-down list.
+
+### The conclusion the numbers force
+
+The shipped query's cost is the **world-wide filter**, not the derivation: filtering 200,000
+households to find one settlement's two is what turns 20 us of arithmetic into 10–20 ms of query.
+An index would remove exactly that filter — and no index was added, because of who calls this.
+
+The only caller is an operator command that asks one settlement once, behind a console command a
+human types. Ten to twenty milliseconds there is not a bottleneck, and a settlement-to-household
+index would need invalidation on every create, restore and membership change to save a query
+nothing else makes. **If a future consequence subsystem needs every settlement's stress every day**,
+that caller — a whole-world derivation, per day — is what would earn a batched derivation, and the
+settlement-local column is the number it would be compared against. No subsystem reads the view
+today, so no whole-world figure is printed: measuring a caller nobody has written is how a number
+becomes an argument.
+
+One figure was measured and deliberately **not** printed: the liveness share. It was isolated as the
+gap between two derivations differing only in their liveness function, and at min-of-rounds it came
+out negative as often as positive — a single query is smaller than the run-to-run noise, so the two
+derivations traded places between rounds. The honest statement is that liveness is inside the walk
+and not separately measurable at this scale, not a number that changes sign.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

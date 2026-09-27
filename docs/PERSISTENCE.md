@@ -262,6 +262,14 @@ still short for nine days after the upgrade, and only a fact about its depth is 
 become knowable again at the next day that ends the episode. See
 [ADR-0027](adr/0027-shortage-episodes.md).
 
+**The settlement food-stress view adds nothing at all**, and that is deliberate
+([ADR-0028](adr/0028-settlement-food-stress.md)). It is a derivation over the household records
+above, computed on demand, cached nowhere and persisted nowhere — so there is no schema step, no
+version bump and no codec change, and a save-and-reload of unchanged canonical state produces the
+view identically because everything in it is already a function of what is on disk. Persisting a
+derived value would put a second copy of every number in the file, and the second copy is the one
+that eventually disagrees.
+
 Everything else about the previous statement still holds, and is the reason a restart at any point
 produces exactly the same future behaviour as a world that was never restarted: a restart mid-day
 neither replays a consumed day nor needs any marker to avoid it, because there is no accumulated

@@ -378,7 +378,11 @@ Not "planned" — absent, with an argument recorded:
   the position of one fed
   yesterday, so the model can say *how* a household has been short and not yet *what that means*
   ([ADR-0026](adr/0026-household-food-security.md),
-  [ADR-0027](adr/0027-shortage-episodes.md)). No
+  [ADR-0027](adr/0027-shortage-episodes.md)). A settlement-level view over those records,
+  `SettlementFoodStress`, is derived on demand and persisted nowhere, and tells an operator whether
+  a shortage is isolated or widespread — with no famine label, no score, and no claim about which
+  people personally went without
+  ([ADR-0028](adr/0028-settlement-food-stress.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

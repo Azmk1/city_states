@@ -1350,10 +1350,15 @@ class SimulationCommandsTest {
                 restored.members(), restored.home(),
                 new FoodSecurity(Optional.of(new FoodSecurity.DailyAllocation(4L, 2L)), streak,
                         Optional.empty()));
+        // Replace in place rather than restoring a one-household world, so a caller that built a
+        // settlement with several households keeps the others.
+        List<Household> replaced = simulation.households().all().stream()
+                .map(household -> household.id().equals(id) ? legacy : household)
+                .toList();
         return new WorldSimulation(new SimulationContext(SimulationTime.of(simulation.tickCount()),
                 NO_WORLD, simulation.settlements(), WorldHistory.empty(),
                 new SimulationRandom(0L), simulation.persons(), simulation.buildings(),
-                Households.restore(List.of(legacy))), List.of());
+                Households.restore(replaced)), List.of());
     }
 
     @Test
@@ -1439,6 +1444,105 @@ class SimulationCommandsTest {
         assertTrue(summary.contains("no household here has completed a daily allocation yet"), summary);
         assertFalse(summary.contains("0 currently short"),
                 "'nothing has happened' must not print as an all-clear:\\n" + summary);
+    }
+
+    @Test
+    void aSettlementWithNoShortageSaysSoAsAnObservationRatherThanAnAllClear() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(household.id(), 1L, 1L)));
+
+        String summary = String.join("\\n",
+                SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("food stress: 0 of 1 household(s) short"), summary);
+        assertTrue(summary.contains("no household here is in a shortage episode"), summary);
+        assertFalse(summary.contains("famine"),
+                "the word must not exist anywhere near these numbers:\\n" + summary);
+    }
+
+    @Test
+    void aSettlementViewAggregatesItsShortHouseholdsAndNamesTheDrillDown() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var shortHousehold = simulation.createHousehold(id);
+        for (int index = 0; index < 4; index++) {
+            simulation.addHouseholdMember(shortHousehold.id(),
+                    simulation.createPerson("S" + index, id).id());
+        }
+        var fedHousehold = simulation.createHousehold(id);
+        simulation.addHouseholdMember(fedHousehold.id(), simulation.createPerson("F", id).id());
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(shortHousehold.id(), 4L, 1L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(shortHousehold.id(), 4L, 1L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(fedHousehold.id(), 1L, 1L)));
+
+        String summary = String.join("\\n",
+                SimulationCommands.resourceLines(simulation, id));
+
+        assertTrue(summary.contains("food stress: 1 of 2 household(s) short; 4 living people in"
+                + " short households"), summary);
+        assertTrue(summary.contains("today: 2 / 5 supplied, short 3"), summary);
+        assertTrue(summary.contains("longest shortage: 2 day(s)"), summary);
+        assertTrue(summary.contains("household " + shortHousehold.id().value()),
+                "the one short household is named for drill-down:\\n" + summary);
+        assertTrue(summary.contains("episode depth (all 1 short household(s) known): 2 / 8 supplied,"
+                + " short 6 (25%)"), summary);
+        assertTrue(summary.contains("these are measurements, not a famine"), summary);
+    }
+
+    @Test
+    void aSettlementViewWithLegacyEpisodesSaysTheKnownTotalIsNotTheWholeDepth() {
+        // One household with a real, known episode and one restored from a file that never recorded
+        // its depth. The line must show the split rather than a whole-settlement total, because a
+        // total over one and a half episodes would be a number with a hole in it printed as if it
+        // were whole.
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var known = simulation.createHousehold(id);
+        simulation.addHouseholdMember(known.id(), simulation.createPerson("K", id).id());
+        var legacy = simulation.createHousehold(id);
+        for (int index = 0; index < 2; index++) {
+            simulation.addHouseholdMember(legacy.id(),
+                    simulation.createPerson("L" + index, id).id());
+        }
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(known.id(), 1L, 0L)));
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(legacy.id(), 2L, 1L)));
+        WorldSimulation loaded = withLegacyShortage(simulation, legacy.id(), 7L);
+
+        String summary = String.join("\\n",
+                SimulationCommands.resourceLines(loaded, id));
+
+        assertTrue(summary.contains("food stress: 2 of 2 household(s) short; 3 living people in"
+                + " short households"), summary);
+        assertTrue(summary.contains("episode depth: known for 1 / 2 short household(s); 1 legacy"
+                + " episode(s) have unknown earlier severity"), summary);
+        assertTrue(summary.contains("covers known episodes only and is not the settlement's whole"
+                + " depth"), summary);
+        assertFalse(summary.contains("episode depth (all"),
+                "the all-known spelling must not appear over a mixed settlement:\\n" + summary);
+    }
+
+    @Test
+    void aSettlementViewOfOnlyLegacyEpisodesInventsNoTotalAtAll() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        var legacy = simulation.createHousehold(id);
+        simulation.addHouseholdMember(legacy.id(), simulation.createPerson("L", id).id());
+        WorldSimulation loaded = withLegacyShortage(simulation, legacy.id(), 4L);
+
+        String summary = String.join("\\n",
+                SimulationCommands.resourceLines(loaded, id));
+
+        assertTrue(summary.contains("episode depth: unknown for all 1 short household(s)"), summary);
+        assertTrue(summary.contains("no total is invented for them"), summary);
     }
 
     /**

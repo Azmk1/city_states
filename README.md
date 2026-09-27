@@ -322,6 +322,14 @@ earn its own decision record. See
 [docs/adr/0026-household-food-security.md](docs/adr/0026-household-food-security.md) and
 [docs/adr/0027-shortage-episodes.md](docs/adr/0027-shortage-episodes.md).
 
+The settlement can see what its households see. A derived view — persisted nowhere, computed on
+demand — sums them into how many households are short, how many living people live in them, what
+they asked for and received on the last day, and how long the longest running shortage has lasted,
+with episode depth split into known and unknown. It distinguishes isolated hardship from widespread
+sustained deprivation, and it is still not a famine declaration: no label, no score, and no claim
+that anyone named in it personally went without. See
+[docs/adr/0028-settlement-food-stress.md](docs/adr/0028-settlement-food-stress.md).
+
 ## Build, test, run
 
 ```bash

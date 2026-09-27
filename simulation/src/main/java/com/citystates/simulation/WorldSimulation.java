@@ -26,6 +26,7 @@ import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementFoodStress;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
@@ -275,6 +276,29 @@ public final class WorldSimulation {
         return context.households().find(householdId)
                 .map(Household::foodSecurity)
                 .orElse(FoodSecurity.UNOBSERVED);
+    }
+
+    /**
+     * One settlement's current food stress, as a view over its households' own records.
+     *
+     * <p>A question, not an operation: it reads what the households already remember and changes
+     * nothing. It is derived on demand and remembered nowhere — a pure function of canonical state,
+     * so a save and a reload of that state produce this value identically and there is nothing to
+     * cache or persist. See {@link SettlementFoodStress} for what each number means and, as
+     * importantly, what it does not: no famine label, no score, and no claim that anyone named in it
+     * personally went without.
+     *
+     * <p>An unknown settlement answers an empty view rather than throwing, for the reason
+     * {@link #foodAllocationOf} gives: a report about a stale id must not crash, while every
+     * operation that would change the world refuses one.
+     */
+    public SettlementFoodStress foodStressOf(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        return SettlementFoodStress.of(settlementId,
+                () -> context.households().all().stream()
+                        .filter(household -> household.settlementId().equals(settlementId))
+                        .iterator(),
+                household -> HouseholdConsumptionSubsystem.livingMembers(context, household));
     }
 
     /**
