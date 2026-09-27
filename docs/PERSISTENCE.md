@@ -14,8 +14,10 @@ shapes explained in [adr/0005-dimension-aware-locations.md](adr/0005-dimension-a
 [adr/0016-temporal-identity.md](adr/0016-temporal-identity.md),
 [adr/0017-birth-transaction.md](adr/0017-birth-transaction.md),
 [adr/0019-semantic-person-location.md](adr/0019-semantic-person-location.md),
-[adr/0020-occupation.md](adr/0020-occupation.md) and
-[adr/0021-work-routine.md](adr/0021-work-routine.md).
+[adr/0020-occupation.md](adr/0020-occupation.md),
+[adr/0021-work-routine.md](adr/0021-work-routine.md) and
+[adr/0031-persistence-scale.md](adr/0031-persistence-scale.md), which measures what this write path
+costs at scale and recommends what to do about it before the identity count reaches the millions.
 
 ## The rules this runbook serves
 
@@ -50,7 +52,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `17`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `20`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -218,6 +220,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 17 | + `at_work` as a third person location, with no companion reference | the work-routine build |
 | 18 | + `resources` on each settlement, as a list of `{kind, quantity}` | the resource-ledger build |
 | 19 | + `food_demand`, `food_allocated` and `food_shortage_days` on each household | the food-security build |
+| 20 | + `food_episode_demand` / `food_episode_allocated` on each household | the shortage-episode build |
 
 ## When it is written
 
@@ -233,6 +236,17 @@ The rhythm is deliberate: `save()` in the glue runs once a minute so the dirty f
 and the tick loop does no I/O, and the game decides when it is worth touching the disk. Forcing a
 full world save every minute would be exactly the cost this project is designed to avoid, and the
 most a hard crash can lose is a few minutes of simulation.
+
+**What that rhythm costs is measured, and it is not free.** A whole-world save is about 0.6 ms of
+server thread at the current 143-identity development world (arithmetic on the measured per-identity
+cost), and at a million identities it is 11.08 s of
+work — 4.31 s of it blocking the server thread and the rest compression, fsync and rename on the I/O
+pool — for a write that changes nothing at all in a quiet interval, and rewrites the whole 22.78 MB
+file for a one-record change. The stage-by-stage figures, the dirty-state distributions and the
+extrapolated identity counts at which each budget is exhausted are in
+[PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the architecture
+this implies, and the thresholds that should trigger it, are in
+[ADR-0031](adr/0031-persistence-scale.md). Nothing about the cadence is changed today.
 
 **The autonomous subsystems add almost no persisted state of their own.** Every one of them is a
 function of what is already on disk plus the tick: population and subsistence capacity are
@@ -289,6 +303,90 @@ state to replay. See [ADR-0023](adr/0023-food-production.md),
 [ADR-0027](adr/0027-shortage-episodes.md). Adding a timer, an accumulator or a projected
 balance would be a schema change, and each one would need the version bump, a migration and tests
 this runbook describes.
+
+## The durability contract
+
+Everything above says what is written. This section says what is *guaranteed*, which is a different
+question and the one a crash asks. It was established by reading the code this build actually runs —
+`MinecraftServer.autoSave`/`saveAllChunks`, `SavedDataStorage` and NeoForge's `IOUtilities.atomicWrite`
+in Minecraft 26.2 / NeoForge 26.2.0.88 — and three labels are used deliberately: a **tested
+guarantee** has a test in this repository, an **implementation property** is true of the code as
+written but is not defended by a test here, and an **assumption** is something nobody has checked.
+
+### The pipeline, in order
+
+1. **A snapshot is built in memory.** `ServerSimulation.save` constructs one `SimulationData` from the
+   live lists and hands it to `SavedData.applyData`, which replaces the stored value and marks it dirty
+   only when the new document is not equal to the old one. No record is copied: the lists are already
+   immutable, and `List.copyOf` returns the same instance. *Tested guarantee:* the document shares the
+   live model's lists rather than copying them.
+2. **The dirty flag alone writes nothing.** The glue's call every 1,200 ticks does no I/O at all
+   *(implementation property)*; the file is touched when the game flushes dirty saved data.
+3. **On a flush, every dirty document is encoded — on the server thread.** `saveAndJoin` (an explicit
+   flush) and `scheduleSave` (autosave) both call `collectDirtyTagsToSave`, which runs the codec in
+   full in the calling thread and clears the dirty flag *before* the write starts. *(Implementation
+   property; measured in
+   [PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites) — at a million
+   identities this is 4.31 s of server thread.)*
+4. **The bytes are written on the I/O pool.** NeoForge's `IOUtilities.writeNbtCompressed` creates a
+   temporary file beside the target, writes the gzip stream, `force(true)`s it, and then
+   `Files.move(..., ATOMIC_MOVE)`s it over `simulation.dat`, falling back to a replace where the
+   filesystem does not support an atomic move. *(Implementation property.)*
+5. **Load** decodes, migrates, restores and validates, and any failure pre-empts the whole session's
+   writes.
+
+### What a crash leaves
+
+| Crash point | On disk afterwards | Loss |
+| --- | --- | --- |
+| before the snapshot is built | the previous `simulation.dat`, untouched | simulation progress since the last flush |
+| during `SimulationData` validation, or during encoding | the previous file, untouched | as above |
+| during the temporary write or the `force` | the previous file, untouched, plus an abandoned `simulation.dat*.neoforge-tmp` | as above |
+| during the rename | the previous file or the new one, never a mixture *(implementation property: an atomic rename; where `ATOMIC_MOVE` is unsupported NeoForge falls back to a non-atomic replace, and in that window this can be a truncated file)* | as above, or nothing |
+| between the rename and the next flush | the new file | nothing |
+| at any point in another saved-data file's write | each file is internally consistent; two files may be a generation apart | as above for this file |
+
+**No half-a-world, ever** *(tested guarantee, by construction)*: the whole simulation is one NBT
+compound in one file, so there is no state in which some records were replaced and others were not. A
+logical operation that changes a person, a household and history together is one document, and the
+document is replaced in one step. That is the property which makes a database-free persistence design
+viable here, and it is also the property a future sharded format has to buy back explicitly — see
+[ADR-0031](adr/0031-persistence-scale.md).
+
+**The dirty flag is cleared before the write completes** *(implementation property)*. A crash after the
+flag is cleared but before the rename leaves a file one generation old and a state that believes it has
+been saved — except that the glue re-marks it within one save interval, because the document carries
+the tick and the tick always changes. The window is therefore bounded by the glue's 1,200 ticks, not by
+the next unrelated change.
+
+**An unreadable file starts an empty world in memory, and writes nothing** *(tested guarantee)*. The
+session keeps the file for inspection and refuses to save, so what is on disk is preserved; what an
+operator sees in game is a settlement-free, person-free world, and the log says why. Nothing is
+repaired and nothing is partially applied.
+
+### What a migration does to the file
+
+`SimulationDataMigrations.migrate` runs in memory on what was decoded, so the file on disk is the old
+schema until the next flush. Because the migrated document differs from the one that was read, the
+glue marks it dirty and the next flush writes the normalised file *(implementation property)*. A crash
+before that leaves the old file, and the next start repeats the same migration from the same bytes —
+safe precisely because a step invents nothing and produces the same result twice. **An old schema is
+stamped in memory at startup and rewritten at the next flush, not immediately on load.**
+
+### Determinism of the file
+
+The encoded bytes are a pure function of the simulation state *(tested guarantee: the pipeline harness
+asserts that encoding one document twice produces identical bytes)*. Every written list is in creation
+order, the resource ledger is written in the vocabulary's declaration order, and no field is read from
+a hash iteration. Two worlds in the same state therefore produce the same file, which is what lets a
+save be reasoned about as a snapshot rather than as a stream of edits.
+
+### What is deliberately not durable
+
+Derived views (settlement food stress, demographic coverage), the work routine's phase, `Persons`'
+lookup and kinship indexes, and the adapter's projection ownership marker. Each is a function of
+persisted state or of the tick, so persisting one would create a second copy that can disagree with
+the first. The physical Minecraft entity has its own native persistence and is never authoritative.
 
 ## What happens on load
 

@@ -61,12 +61,19 @@ committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `Measur
 `MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`,
 `MeasureSettlementFoodStressCostTest`, `MeasureDemographicCoverageCostTest`,
 `MeasureIdentityFootprintCostTest`, `MeasureIdentityPersistenceCostTest`,
-`MeasureIdentityDailyCostTest`) that
+`MeasureIdentityDailyCostTest`, `MeasureDirtyStateCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived. The
 identity-scale harnesses share one fixture and one object census, `IdentityScaleFixture` and
 `ReachableCensus`, and the heap-ceiling figures come from running that fixture's `main` under a chosen
 `-Xmx`, which is a command rather than a test because it decides how a JVM is started.
+
+**The persistence pipeline is measured in the adapter**, beside the codec, because a `Codec` cannot
+live in the core: `MeasureSavePipelineCostTest` and `MeasureShardedSnapshotCostTest` sit in
+`neoforge/src/test/java/com/citystates/neoforge/persistence` with `SavePipelineFixture` and the older
+`MeasurePersonSaveSizeTest`. They are ordinary unit tests, so they run on `build` at their committed
+scale, which is deliberately small: the identity counts are a command line away, not a default, since
+the whole point of the split is that an ordinary build does not carry a multi-gigabyte fixture.
 
 ## Running the harnesses
 
@@ -84,6 +91,30 @@ They are in their own source set, `simulation/src/performanceTest/java`, and hav
 Gradle's default 512 MB), and an ordinary build should not have to carry either. The correctness
 suite in `src/test/java` runs on `build` at the default heap, and the Minecraft-reference boundary
 check still runs on `check`.
+
+**The adapter's pipeline harnesses take their scale from the command line**, and raise the test
+worker's heap from an untracked init script rather than from the build:
+
+```bash
+# the committed run: ten thousand identities, the default heap, part of `build`
+./gradlew :neoforge:test --tests "*MeasureSavePipelineCostTest*" --console=plain --info
+
+# the recorded runs at a hundred thousand and a million
+cat > neoforge/build/tmp/save-scale.init.gradle <<'EOF'
+allprojects {
+    tasks.withType(Test).configureEach {
+        maxHeapSize = '6g'
+        systemProperty 'citystates.saveScale', System.getProperty('citystates.saveScale') ?: ''
+    }
+}
+EOF
+./gradlew :neoforge:test --tests "*MeasureSavePipelineCostTest*" \
+    -I neoforge/build/tmp/save-scale.init.gradle \
+    -Dcitystates.saveScale=10000,100000,1000000 --console=plain --info
+```
+
+A scale that does not fit the heap is printed as unavailable rather than worked around, which is how
+the ceilings in this page were taken.
 
 A harness failure fails `performanceTest` and nothing else, which is deliberate: a timing figure
 that moved is a reason to re-measure, not a reason to block someone else's commit. Several harnesses
@@ -1494,6 +1525,155 @@ What the evidence does say should change, in order, is [ADR-0030](adr/0030-ident
 identity creation in cohorts (already the pattern, now with a size attached), sparse rather than
 universal detail, and incremental persistence before the identity count reaches the millions — because
 the whole-world save every minute is the first thing that breaks, and it breaks before memory does.
+
+## The durability pipeline, and what one save rewrites
+
+Recorded 2026-09-27 with no development server running. `MeasureDirtyStateCostTest` in the core's
+performance set, `MeasureSavePipelineCostTest` and `MeasureShardedSnapshotCostTest` beside the codec in
+the adapter's unit tests, all over one shared realistic mixture (one in five identities dead, three
+quarters of the living householded four to a household with a home, two thirds with a known birth and a
+birth fact, a third with an occupation). This answers the question ADR-0030 left open — *how much of a
+world is logically different between two autosaves, and what does the whole-world format pay to write
+it?* The architecture this implies, and the thresholds that should trigger it, are in
+[ADR-0031](adr/0031-persistence-scale.md); this section is the evidence.
+
+**Method, and its limits.** The codec stages use the real codec, the real gzip and the real durable
+write — `IOUtilities.writeNbtCompressed`, a temporary file, a force and an atomic rename, which is the
+same call the server makes. The dirty counts come from the core driving the six production subsystems
+on a restored world and comparing the canonical collections element by element afterwards, which is
+exactly the comparison a delta format would have to make. The shard prototype is a *model of a format*,
+not a format: the shard key, the manifest contents and the fact that only the person family is sharded
+are modelled, while the payloads, the gzip and every write are real. Durations are the best of several
+rounds; the recorded runs are ranges across runs because a single round is not a number. One machine,
+one JVM, one fixture, and one filesystem whose fsync cost turns out to matter — all of which bound the
+conclusions.
+
+### One save, stage by stage
+
+Each stage is what production actually does at that point: the document is `SimulationData`'s
+construction and cross-validation, the encode and the document together are what blocks the server
+thread in `collectDirtyTagsToSave`, and the durable write is the temporary-file-plus-rename that runs
+on NeoForge's I/O pool and does not block the tick.
+
+| identities | records | document | encode | raw bytes | compressed | durable write | read + decode | restore |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 18,393 | 12.9–25.0 ms | 20.1–43.1 ms | 3.99 MB | 232 KB | 73–102 ms | 77–138 ms | 18–35 ms |
+| 100,000 | 183,933 | 52–76 ms | 316–322 ms | 39.9 MB | 2.28 MB | 720–799 ms | 645–725 ms | 48–53 ms |
+| 1,000,000 | 1,839,333 | 524.9 ms | 3,784.0 ms | 398.9 MB | **22.78 MB** | 6,772.5 ms | 9,584.0 ms | 400.0 ms |
+
+| identities | whole save | per identity | raw bytes per identity | compressed per identity | allocation per save |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 115–156 ms | 11.5–15.6 µs | 398.9 B | 23.21 B | 58.9–60.4 MiB |
+| 100,000 | 1,088–1,197 ms | 10.9–12.0 µs | 398.9 B | 22.83 B | 594–598 MiB |
+| 1,000,000 | **11,081 ms** | **11.08 µs** | 398.9 B | **22.78 B** | **6,054 MiB** |
+
+Linear across the range, which is what justifies extrapolating it and nothing more. Three things stand
+out. **The server-thread half is 4.31 s at a million identities** (524.9 ms of document plus 3,784 ms
+of encode), so a single 50 ms tick of stall is already reached at about **11,600 identities** — today's
+development world has 143 and pays 0.6 ms. **One save allocates 6.05 GiB of transient garbage** at a
+million identities, fifteen times the raw payload, because the world becomes an NBT tree and is then
+compressed. And **a restart reads and decodes in 9.58 s**, which is a load-time cost the same
+representation pays.
+
+The marginal cost of one record of each family, measured as the difference between two documents that
+differ by a thousand of them (so gzip's own header and block structure cancel):
+
+| family | raw bytes | compressed bytes | encode | decode |
+| --- | ---: | ---: | ---: | ---: |
+| person (id, name, settlement, life state, location, occupation) | 188.0 | 4.97 | 1.6–5.0 µs | 1.9–15.9 µs |
+| household (four members, no home) | 111.0 | 15.74 | 1.3–3.4 µs | 3.3–5.8 µs |
+| settlement (with its resource ledger) | 210.0 | 10.96 | 1.3–4.2 µs | 3.6–9.2 µs |
+| birth fact (carrying its own person snapshot) | 250.9 | 5.51 | 1.8–2.7 µs | 3.2–4.7 µs |
+
+These are *record* costs, not the whole-identity cost the earlier table gives: the earlier
+`MeasurePersonSaveSizeTest` marginal of 201.8 raw / 8.5 compressed bytes per identity is a person-only
+document whose people carry the optional content (birth times, parents, occupations) this family figure
+deliberately strips out. Read them together, not interchangeably.
+
+### What one save rewrites, and what actually changed
+
+`MeasureDirtyStateCostTest` ticks a restored world through each workload and counts how many records
+are logically different afterwards, by family. The quiet case is the control and is asserted to change
+nothing; every other case is asserted to dirty the family it exists to exercise.
+
+| workload | 10,000 | 100,000 | 1,000,000 | share of all records |
+| --- | ---: | ---: | ---: | ---: |
+| quiet interval (1,200 ticks, no person-touching boundary) | 0 | 0 | **0** | 0% |
+| routine boundary — the population goes to work | 84 | 834 | 8,334 | 0.45% |
+| routine boundary — the population goes home | 583 | 5,833 | 58,333 | 3.16% |
+| day boundary — population, production, consumption, food security | 2,125 | 21,250 | **212,500** | **11.51%** |
+| birth | 3 | 3 | 3 | 0.0002% |
+| death | 2 | 2 | 2 | |
+| occupation change, location change, resource credit | 1 each | 1 each | 1 each | |
+
+The world behind the dirty-state table holds 1,845,834 records at a million identities — 1,000,000
+people, 537,500 history facts, 150,000 households, 154,167 buildings and 4,167 settlements — and the
+current format rewrites **all of them, in full, for any change at all**. (The pipeline table's
+1,839,333 is the adapter fixture's own count for the same identity count; the two differ because the
+two fixtures pack identities into settlements at different densities, which is exactly why every
+figure in this page names the fixture it came from.) The amplification column below is **arithmetic over two measured
+columns**, the whole-file size and the marginal bytes of what changed; it is not itself a measurement:
+
+| at 1,000,000 identities | records changed | bytes the change occupies | bytes rewritten | amplification |
+| --- | ---: | ---: | ---: | ---: |
+| one occupation change | 1 | 5 B | 22.78 MB | ~4.6 × 10⁶ |
+| a work-start boundary | 8,334 | 41 KB | 22.78 MB | ~550 × |
+| a day boundary | 212,500 | 2.70 MB | 22.78 MB | ~8.4 × |
+| a quiet interval | 0 | 0 B | 22.78 MB | undefined |
+
+The same table is what a dirty-region format would be measured against, and it is the reason to care:
+the amplification grows with the world, so a bigger world pays *more* per change, not less.
+
+### What bounded shards cost and buy
+
+`MeasureShardedSnapshotCostTest` shards the person family of a 10,000-identity world — real encoded
+records, real durable writes, a real manifest — and measures what a save of a changed subset rewrites.
+The whole person payload is 112.9 KB compressed. "Touched" is how many distinct shard files a change
+lands in; the worst case is one changed record per shard, and the expected column is the measured
+complement of every record landing in a different shard.
+
+| records per shard | shards | files | payload | manifest | one dirty record | 100 dirty | 1,000 dirty |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 100 | 100 | 101 | 163.6 KB | 548 B | **2.2 KB · 52×** | 164 KB · 0.7× | 164 KB · 0.7× |
+| 1,000 | 10 | 11 | 118.8 KB | 157 B | 12.0 KB · 9.4× | 119 KB · 0.9× | 119 KB · 0.9× |
+| 10,000 | 1 | 2 | 112.9 KB | 104 B | 113 KB · 1.0× | 113 KB · 1.0× | 113 KB · 1.0× |
+
+The ratio is against the whole person payload in one file, and below it are three measured costs that
+together pick the shard size:
+
+- **Small shards compress worse.** The same records as one payload are 112.9 KB; as a hundred shards,
+  163.6 KB — **+45%**, because each shard pays its own gzip header and loses the shared dictionary. At
+  a thousand records per shard the loss is +5%.
+- **A durable write costs the same whatever its size.** Writing all 101 files takes 538 ms; writing
+  the 11 of the larger layout takes 97 ms. The ~4.5 ms per file is fsync and rename, so 100 touched
+  shards is ~450 ms against ~50 ms for the same bytes in one file — at a day boundary, where most
+  shards are touched, that is *worse* than the single file.
+- **The manifest is nearly free**: 157 bytes for 10 shards, 548 for 100 — and it is the commit point
+  that makes a sharded format crash-consistent without a log.
+
+Read side, for completeness: reading and parsing every shard of the 1,000-record layout takes 13.8 ms
+and of the 100-record layout 31.9 ms, against 11.4 ms for the same records in one file. Files cost on
+the way in as well as the way out.
+
+### When the current cadence stops being acceptable
+
+**Extrapolated** linearly from the measured 11.08 µs per identity for a whole save and 4.31 µs of
+server-thread stall per identity. The growth shape is linear across three measured scales, which is what
+justifies extending it; the numbers below are not measured at those identity counts.
+
+| identities | server-thread stall | whole save | share of a 300 s autosave interval |
+| ---: | ---: | ---: | ---: |
+| 11,600 | 50 ms — one tick | 129 ms | 0.04% |
+| 270,000 | 1.16 s | 3.0 s | 1% |
+| 1,000,000 | 4.31 s | 11.08 s | 3.7% |
+| 1,350,000 | 5.8 s | 15 s | 5% |
+| 2,700,000 | 11.6 s | 30 s | 10% |
+| 5,400,000 | 23.3 s | 60 s — the glue's own interval | 20% |
+| 27,000,000 | 116 s | 300 s — the autosave interval | 100% |
+
+Saving less often is not one of the remedies on the table: it trades a measured cost for an unstated
+crash-loss policy, and the current cadence exists precisely because losing a few minutes of simulation
+is acceptable and losing more would not be.
 
 ## What we know is fast, and why
 

@@ -274,12 +274,22 @@ The same requirements apply to every broader physical domain that may be added:
 
 ### Schema changes require explicit, tested migrations
 
-**Current.** `SimulationData.CURRENT_VERSION` is 15. Every change bumps it, registers a step in
+**Current.** `SimulationData.CURRENT_VERSION` is 20. Every change bumps it, registers a step in
 `SimulationDataMigrations`, and adds tests in both the core and the codec. Steps are forward-only,
 one version at a time, and **stamp the version and carry the payload forward** — a migration never
 manufactures data, and never derives a value from the clock or the file's contents. Unreadable data
 is never overwritten: the loader starts fresh, logs, and suppresses writes for that session
 ([ADR-0003](adr/0003-persistence.md), [docs/PERSISTENCE.md](PERSISTENCE.md)).
+
+**Current, and measured.** The whole world is one NBT compound in one file, replaced by one atomic
+rename, which is what makes a logical operation that changes a person, a household and history
+together atomic without a database. What that costs is recorded rather than assumed: a save is 22.8
+compressed bytes per identity and ~11 µs of work per identity, two fifths of which is on the server
+thread, and a one-record change rewrites the entire file. The stage-by-stage figures, the dirty-state
+distributions by workload, and the identity counts at which the format stops being affordable are in
+[PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the recommended
+successor — bounded immutable shards committed by one manifest swap, not built yet — is
+[ADR-0031](adr/0031-persistence-scale.md).
 
 ### Clients never own canonical simulation state
 
@@ -405,7 +415,17 @@ Not "planned" — absent, with an argument recorded:
   would eventually create the world shape that could need one.
 - **No replay journal, no event sourcing.** Determinism comes from statelessness, not from
   re-simulating inputs. History is a record, not a log to rebuild from
-  ([ADR-0006](adr/0006-world-history.md)).
+  ([ADR-0006](adr/0006-world-history.md)). A bounded write-ahead log is a different proposal from event
+  sourcing and is still declined: sharded snapshots committed by a manifest swap buy the same crash
+  consistency with no replay, no compaction and no second migration surface
+  ([ADR-0031](adr/0031-persistence-scale.md)).
+- **No sharded or incremental persistence yet.** The measurement says which architecture scales and
+  when it becomes necessary, and nothing says it is necessary now: the current development world's
+  143 identities are about 0.6 ms of server thread per save (arithmetic on the measured per-identity
+  cost), and the recommended trigger is the server-thread stall exceeding one tick or the whole save
+  exceeding 1% of the autosave interval. Building it before a real world crosses either
+  would be infrastructure ahead of its caller
+  ([ADR-0031](adr/0031-persistence-scale.md)).
 - **No deletion of settlements**, which is why `max(id) + 1` allocation is still correct. The
   moment a settlement can cease to exist, the allocator's high-water mark becomes persisted state
   and that is a schema change.
