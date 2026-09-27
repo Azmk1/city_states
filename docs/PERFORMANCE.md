@@ -61,7 +61,8 @@ committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `Measur
 `MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`,
 `MeasureSettlementFoodStressCostTest`, `MeasureDemographicCoverageCostTest`,
 `MeasureIdentityFootprintCostTest`, `MeasureIdentityPersistenceCostTest`,
-`MeasureIdentityDailyCostTest`, `MeasureDirtyStateCostTest`) that
+`MeasureIdentityDailyCostTest`, `MeasureDirtyStateCostTest`,
+`MeasureSnapshotCaptureCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived. The
 identity-scale harnesses share one fixture and one object census, `IdentityScaleFixture` and
@@ -69,9 +70,10 @@ identity-scale harnesses share one fixture and one object census, `IdentityScale
 `-Xmx`, which is a command rather than a test because it decides how a JVM is started.
 
 **The persistence pipeline is measured in the adapter**, beside the codec, because a `Codec` cannot
-live in the core: `MeasureSavePipelineCostTest` and `MeasureShardedSnapshotCostTest` sit in
-`neoforge/src/test/java/com/citystates/neoforge/persistence` with `SavePipelineFixture` and the older
-`MeasurePersonSaveSizeTest`. They are ordinary unit tests, so they run on `build` at their committed
+live in the core: `MeasureSavePipelineCostTest`, `MeasureShardedSnapshotCostTest` and
+`MeasurePreparedSaveCostTest` sit in
+`neoforge/src/test/java/com/citystates/neoforge/persistence` with `SavePipelineFixture`,
+`PreparedSaveWorker` (a prototype of a background encoder) and the older `MeasurePersonSaveSizeTest`. They are ordinary unit tests, so they run on `build` at their committed
 scale, which is deliberately small: the identity counts are a command line away, not a default, since
 the whole point of the split is that an ordinary build does not carry a multi-gigabyte fixture.
 
@@ -1674,6 +1676,93 @@ justifies extending it; the numbers below are not measured at those identity cou
 Saving less often is not one of the remedies on the table: it trades a measured cost for an unstated
 crash-loss policy, and the current cadence exists precisely because losing a few minutes of simulation
 is acceptable and losing more would not be.
+
+### The server-thread stall, and what removing it costs
+
+Recorded 2026-09-27 with no development server running. `MeasureSnapshotCaptureCostTest` in the core's
+performance set, and `MeasurePreparedSaveCostTest` with its prototype worker beside the codec in the
+adapter's unit tests, at 10,000, 100,000 and 1,000,000 identities. This is the evidence behind
+[ADR-0032](adr/0032-save-stall.md): the server-thread encode is the first persistence limit, and the
+question is whether it can leave the thread without the file changing.
+
+**Can one generation be captured, and is it really frozen?** Capturing is taking the list instances
+the world is holding, the clock and the seed — no record is copied. Against the same run's full save:
+
+| identities | capture | records | per record | validate the document | encode (server thread) | encode ÷ capture |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 12.3–29.3 µs | 18,459 | 0.7–1.6 ns | 3.4–47.7 ms | 26.4 ms | ~900–2,100× |
+| 100,000 | 146.4–275.1 µs | 184,584 | 0.8–1.5 ns | 44.8–123.4 ms | 310.6 ms | ~1,100–2,100× |
+| 1,000,000 | **4.2–5.0 ms** | 1,845,834 | 2.3–2.7 ns | 416.1–763.0 ms | 3,557.2 ms | ~700–850× |
+
+The capture and validation columns are ranges across runs; the encode column is the adapter's recorded
+run at the same identity counts. Validation varies more than the work itself does because it is the
+stage that allocates the most, so it inherits the collector's timing.
+
+Every collection is handed over by reference — the harness asserts the captured lists *are* the
+instances the world holds — except **history**, whose `all()` is a defensive `List.copyOf`: at a
+million identities the fact list alone is 4.6 ms of the 4.2 ms, so capture is constant for every family
+but history and is where a future change would make it constant everywhere.
+
+Immutability is asserted, not assumed. A structural fingerprint over every reachable record is taken,
+the world then runs a full in-game day plus one of every domain change the model has (birth, death,
+occupation, location, resource credit), and the fingerprint is unchanged — while a capture taken
+afterwards differs, and the person born after the capture is absent from it. The outer lists, nested
+parent and member lists and a settlement's ledger are all asserted to refuse mutation.
+
+**What holding a generation costs is the records that were superseded, and that is counted by
+identity.** One in-game day leaves the capture pointing at **2,209 records the world has moved past at
+10,000 identities and 22,084 at 100,000** — 12% of all records, which is the same day-boundary figure
+the dirty-state table reports, arrived at by reference rather than by equality.The byte cost of that set is **only weakly resolvable** by this harness's process-level heap delta, and
+the attempt is recorded rather than dressed up: the same day run twice without a held generation differs
+by ±64–73 KB, and the run *with* one has come out as much as 995 KB *below* the baseline — a physically
+impossible result, which says the method's error dominates the effect at ten thousand identities. At a
+hundred thousand the delta does clear the band (781 KB, 35.4 bytes per superseded record), and it is
+reported as corroboration rather than as a measurement, because the same method has already produced an
+impossible sign at the smaller scale. The cost is therefore bounded by
+arithmetic over the per-record sizes measured above (110–210 bytes for the families a day touches)
+against a 40 MB live model at 100,000 identities: single-digit megabytes, not a second copy of the
+world. A GC-accurate retained-size tool is what would replace this, and the project has not adopted one
+([ADR-0030](adr/0030-identity-scale-and-demographic-authority.md)).
+
+**What each candidate pays on the server thread, per save.** A is today's path; B hands a background
+encoder a frozen generation and keeps the encoded tag; D writes a candidate file in the background and
+promotes it by rename; E is the encoded-record cache ADR-0031 left open.
+
+| identities | **A** build + encode | **B** capture + hand off | **D** capture + promote | **E** scan + assemble |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 43.7 ms | 0.6 µs | 0.6 µs + **836 µs** | 6.9 ms |
+| 100,000 | 393.0 ms | 0.5 µs | 0.5 µs + **1,029 µs** | 8.6 ms |
+| 1,000,000 | **4,126.4 ms** | **1.0 µs** | 1.0 µs + **1,096 µs** | **55 ms** |
+
+The handoff is a synchronised field assignment and a wake-up, and the promotion is one atomic rename —
+neither grows with the world. What the worker pays instead is the same as today's whole save minus the
+stall: document 569.2 ms, encode 3,557.2 ms and a durable write of 6,575.2 ms at a million identities,
+all off the tick. The promoted file is asserted byte-identical to what the synchronous path writes and
+asserted to decode to the world that prepared it; `commitAtomic=true` records that the rename was a
+real atomic move on the measured machine.
+
+**What each candidate retains**, which is what disqualifies two of them:
+
+| identities | prepared document retained | per identity | **E** cache retained | per identity |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 12.3 MiB | 1,286 B | 6.6 MiB | 687 B |
+| 100,000 | 124.4 MiB | 1,304 B | 66.1 MiB | 693 B |
+| 1,000,000 | **1,271.2 MiB** | **1,333 B** | **673.9 MiB** | **707 B** |
+
+For scale: this fixture's *live* records cost 421–433 bytes per identity (ADR-0030) and its raw document
+is 398.9 bytes per identity, so a retained encoded document is **three times the model** and a retained
+record cache is another 674 MiB on top. The decoded document is a tree of 22.5 nodes per identity. The
+cache's other two measured costs are smaller: a reference-comparison invalidation scan is 0.021–0.116 µs
+per identity (21.3 ms at a million) and assembling the document from cached tags is 34.1 ms — both
+proportional to the world, which is why the cache removes neither the pass nor the memory.
+
+**Queue, fencing and shutdown**, with the encoder deliberately held open: fifty generations fired at a
+worker stuck on its first encode leave it holding **two** (the active one and the newest request), with
+**48 coalesced away** and only two encodes performed — the newest request is the one published. A drain
+with nothing outstanding costs **0.07 ms**; the three policies for a newest generation that is not ready
+are measured separately, and the one the prototype takes (encode it on the caller's thread) costs one
+full encode — 29–42 ms at 10,000 identities, and the measured 3,557 ms of encode at a million — in
+exchange for not committing a world one generation old.
 
 ## What we know is fast, and why
 

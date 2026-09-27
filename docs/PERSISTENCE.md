@@ -246,7 +246,12 @@ file for a one-record change. The stage-by-stage figures, the dirty-state distri
 extrapolated identity counts at which each budget is exhausted are in
 [PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the architecture
 this implies, and the thresholds that should trigger it, are in
-[ADR-0031](adr/0031-persistence-scale.md). Nothing about the cadence is changed today.
+[ADR-0031](adr/0031-persistence-scale.md). **The first of those budgets to run out is the server-thread
+half**, which crosses one 50 ms tick at roughly 11,600 identities; [ADR-0032](adr/0032-save-stall.md)
+measures whether that half can move off the thread while this file stays exactly what it is — one
+`simulation.dat`, one atomic rename, the same bytes — and recommends that it can, by preparing the next
+file in the background and promoting it. It is a recommendation, not an implementation. Nothing about
+the cadence is changed today.
 
 **The autonomous subsystems add almost no persisted state of their own.** Every one of them is a
 function of what is already on disk plus the tick: population and subsistence capacity are
@@ -351,7 +356,9 @@ compound in one file, so there is no state in which some records were replaced a
 logical operation that changes a person, a household and history together is one document, and the
 document is replaced in one step. That is the property which makes a database-free persistence design
 viable here, and it is also the property a future sharded format has to buy back explicitly — see
-[ADR-0031](adr/0031-persistence-scale.md).
+[ADR-0031](adr/0031-persistence-scale.md). A prepared file keeps it: the commit is still one rename, so
+the table above is unchanged, except that a candidate left behind by a crash has to be ignored and
+reclaimed rather than trusted — see [ADR-0032](adr/0032-save-stall.md).
 
 **The dirty flag is cleared before the write completes** *(implementation property)*. A crash after the
 flag is cleared but before the rename leaves a file one generation old and a state that believes it has

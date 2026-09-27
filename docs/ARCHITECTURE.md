@@ -289,7 +289,10 @@ thread, and a one-record change rewrites the entire file. The stage-by-stage fig
 distributions by workload, and the identity counts at which the format stops being affordable are in
 [PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the recommended
 successor — bounded immutable shards committed by one manifest swap, not built yet — is
-[ADR-0031](adr/0031-persistence-scale.md).
+[ADR-0031](adr/0031-persistence-scale.md). The first budget to run out is the server-thread half of
+the encode, so [ADR-0032](adr/0032-save-stall.md) measures removing just that — an immutable
+generation captured on the server thread, encoded and written as a candidate file by one bounded
+worker, and committed by the same atomic rename — and recommends it, unchanged format and all.
 
 ### Clients never own canonical simulation state
 
@@ -419,6 +422,15 @@ Not "planned" — absent, with an argument recorded:
   sourcing and is still declined: sharded snapshots committed by a manifest swap buy the same crash
   consistency with no replay, no compaction and no second migration surface
   ([ADR-0031](adr/0031-persistence-scale.md)).
+- **No background persistence worker yet.** [ADR-0032](adr/0032-save-stall.md) recommends one — a
+  frozen generation encoded and written ahead of the flush, promoted by the existing atomic rename —
+  but the measured server-thread stall is under a millisecond at today's 143 identities, and taking
+  over the flush is a decision to make when the stall is real rather than in advance. The simulation
+  thread stays the only writer of canonical state whether or not the worker exists.
+- **No encoded-record cache and no retained encoded document.** Both were measured and both are
+  declined on retained memory: caching the encoded form of a million identities costs 674 MiB on top
+  of the model, and retaining one prepared document costs 1.27 GiB, against a 22.78 MB compressed file
+  ([ADR-0032](adr/0032-save-stall.md)). Encoding stays a pure function of the state.
 - **No sharded or incremental persistence yet.** The measurement says which architecture scales and
   when it becomes necessary, and nothing says it is necessary now: the current development world's
   143 identities are about 0.6 ms of server thread per save (arithmetic on the measured per-identity
