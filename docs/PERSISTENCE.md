@@ -270,6 +270,16 @@ view identically because everything in it is already a function of what is on di
 derived value would put a second copy of every number in the file, and the second copy is the one
 that eventually disagrees.
 
+**The demographic-coverage view adds nothing either**
+([ADR-0029](adr/0029-demographic-coverage.md)). It is derived on demand from three already-persisted
+families — the settlement's own aggregate population, its person records and its households' member
+lists — so there is no step, no bump and no codec change. Its headline number, the signed gap
+between the aggregate population and the living identities, is the one value here that most tempts a
+schema, because a disagreement between two counts looks like a fact worth remembering. It is not
+one: both counts are already on disk and the gap is their subtraction, so persisting it would create
+a third copy that can disagree with either. It is also signed, and a negative value is a real and
+reportable inconsistency rather than a reason to clamp or to store anything.
+
 Everything else about the previous statement still holds, and is the reason a restart at any point
 produces exactly the same future behaviour as a world that was never restarted: a restart mid-day
 neither replays a consumed day nor needs any marker to avoid it, because there is no accumulated

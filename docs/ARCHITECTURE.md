@@ -382,7 +382,11 @@ Not "planned" — absent, with an argument recorded:
   `SettlementFoodStress`, is derived on demand and persisted nowhere, and tells an operator whether
   a shortage is isolated or widespread — with no famine label, no score, and no claim about which
   people personally went without
-  ([ADR-0028](adr/0028-settlement-food-stress.md)). No
+  ([ADR-0028](adr/0028-settlement-food-stress.md)). The two representations of who is present — the
+  settlement's aggregate population and its persistent person identities — are reported beside each
+  other, with their exact signed gap, by `DemographicCoverage`, also derived on demand and persisted
+  nowhere; nothing reconciles them yet
+  ([ADR-0029](adr/0029-demographic-coverage.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

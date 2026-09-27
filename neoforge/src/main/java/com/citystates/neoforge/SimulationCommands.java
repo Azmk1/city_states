@@ -27,6 +27,7 @@ import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem.Phase;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
+import com.citystates.simulation.settlement.DemographicCoverage;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementFoodStress;
@@ -1130,6 +1131,7 @@ public final class SimulationCommands {
                 + " (day " + settlement.foundedAt().day() + ")");
         lines.add("  population: " + settlement.population()
                 + " of " + settlement.subsistenceCapacity() + " supported");
+        lines.addAll(demographicCoverageLines(simulation.demographicCoverageOf(settlement.id())));
         lines.add("  resources: " + describeResources(settlement.resources()));
 
         List<HistoricalFact> relevant = factsAbout(simulation, settlement.id());
@@ -1747,10 +1749,19 @@ public final class SimulationCommands {
      */
     private static List<String> foodStressLines(WorldSimulation simulation, SettlementId id) {
         SettlementFoodStress stress = simulation.foodStressOf(id);
+        // The demographic coverage is printed beside the food numbers on purpose: it is what stops
+        // "living people in short households" being read as a count of the settlement's people.
+        // The food rule reaches only the living householded identities, and saying so is the
+        // difference between an incomplete model and a misleading one.
+        List<String> representation = demographicRepresentationLines(
+                simulation.demographicCoverageOf(id));
         if (!stress.anyShortage()) {
-            return List.of("  food stress: 0 of " + stress.households()
+            List<String> lines = new ArrayList<>();
+            lines.add("  food stress: 0 of " + stress.households()
                     + " household(s) short - no household here is in a shortage episode right now"
                     + ", and that is an observation, not a judgement");
+            lines.addAll(representation);
+            return List.copyOf(lines);
         }
         List<String> lines = new ArrayList<>();
         lines.add("  food stress: " + stress.shortHouseholds() + " of " + stress.households()
@@ -1781,9 +1792,80 @@ public final class SimulationCommands {
                     + " short household(s) - this save file predates episode totals, and no total"
                     + " is invented for them");
         }
+        lines.addAll(representation);
         lines.add("  these are measurements, not a famine: nothing in the model reads them, and a"
                 + " settlement in this state loses no one and records no fact.");
         return lines;
+    }
+
+    /**
+     * The two lines that place a settlement's food numbers beside its demographic coverage.
+     *
+     * <p>The wording distinguishes three things an operator could otherwise conflate: the aggregate
+     * population, the persistent identities that represent it, and the living householded identities
+     * the V0 food rule actually counts. The second line names the two kinds of people that create no
+     * FOOD demand yet rather than leaving an incomplete model to read as a complete one. It
+     * returns no lines only for a missing settlement, which this path cannot be called with.
+     */
+    private static List<String> demographicRepresentationLines(
+            Optional<DemographicCoverage> coverage) {
+        if (coverage.isEmpty()) {
+            return List.of();
+        }
+        DemographicCoverage counts = coverage.orElseThrow();
+        String unhouseholded = counts.unhouseholdedLiving() == 1L
+                ? counts.unhouseholdedLiving() + " unhouseholded living identity"
+                : counts.unhouseholdedLiving() + " unhouseholded living identities";
+        return List.of(
+                "  demographic representation: " + counts.householdedLiving()
+                        + " householded living identities / aggregate population "
+                        + counts.aggregatePopulation() + " (representation gap "
+                        + signed(counts.representationGap())
+                        + "; the two representations are not reconciled yet)",
+                "    the food numbers above reach only those " + counts.householdedLiving()
+                        + " living householded identities. Beyond them, the " + unhouseholded
+                        + " and any aggregate population the living identities do not represent are"
+                        + " outside the FOOD model, so this is not whole-settlement coverage");
+    }
+
+    /**
+     * The demographic coverage block for {@code /citystates info}: aggregate population beside the
+     * persistent identities that represent it, and the signed gap between the two.
+     *
+     * <p>A settlement, its people and its households each keep their own statement about who is
+     * present, and nothing has ever reconciled them, so the block states the direction of the gap
+     * and refuses both readings the numbers do not support: the difference is never called a defect,
+     * and neither side is called a measured census. A missing settlement answers no lines, matching
+     * {@code demographicCoverageOf}'s empty answer for one.
+     */
+    private static List<String> demographicCoverageLines(Optional<DemographicCoverage> coverage) {
+        if (coverage.isEmpty()) {
+            return List.of();
+        }
+        DemographicCoverage counts = coverage.orElseThrow();
+        return List.of(
+                "  demographic coverage:",
+                "    aggregate population: " + counts.aggregatePopulation(),
+                "    living identities: " + counts.livingPersonRecords(),
+                "    householded living: " + counts.householdedLiving(),
+                "    unhouseholded living: " + counts.unhouseholdedLiving(),
+                "    dead identities retained: " + counts.deadPersonRecords(),
+                "    representation gap: " + signed(counts.representationGap())
+                        + " (aggregate population minus living identities; positive means the"
+                        + " aggregate claims people no living identity represents, negative means"
+                        + " more living identities than it claims, and it is never clamped)",
+                "    household FOOD-demand coverage: " + counts.householdFoodConsumers()
+                        + " represented consumers (the living householded identities the food rule"
+                        + " counts; unhouseholded identities and unrepresented aggregate population"
+                        + " demand nothing yet)",
+                "    these are two independently kept representations that are deliberately not"
+                        + " reconciled yet, so the gap is unfinished model coverage rather than a"
+                        + " defect; no rule reads either number, and neither is a measured census.");
+    }
+
+    /** A signed count as {@code +3}, {@code 0} or {@code -3}, because the gap's sign is the answer. */
+    private static String signed(long value) {
+        return value > 0L ? "+" + value : Long.toString(value);
     }
 
     /** Drill-down ids as "1, 4, 7", so a long list still reads as one line. */

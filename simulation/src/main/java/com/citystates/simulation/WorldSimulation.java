@@ -23,6 +23,7 @@ import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
+import com.citystates.simulation.settlement.DemographicCoverage;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.settlement.Settlement;
@@ -299,6 +300,41 @@ public final class WorldSimulation {
                         .filter(household -> household.settlementId().equals(settlementId))
                         .iterator(),
                 household -> HouseholdConsumptionSubsystem.livingMembers(context, household));
+    }
+
+    /**
+     * One settlement's current demographic coverage: its aggregate population beside the persistent
+     * identities that represent it, the living/dead and householded/unhouseholded splits, and the
+     * exact signed gap between the two counts.
+     *
+     * <p>A question, not an operation: it reads the settlement, the people and the households and
+     * changes nothing, creates nobody, forms no household and records no fact. The result is derived
+     * on demand and remembered nowhere — a pure function of canonical state, so a save and a reload
+     * of that state produce it identically and there is nothing to cache or persist. See
+     * {@link DemographicCoverage} for what the gap means and, as importantly, what it does not: it
+     * observes the mismatch between the two independently built representations and deliberately
+     * does not reconcile them.
+     *
+     * <p><b>An unknown settlement answers empty rather than a zero-filled view, and that is a
+     * deliberate departure from the sibling food views.</b> {@link #foodStressOf} and
+     * {@link #foodAllocationOf} can answer an empty view for a stale id because an empty set of
+     * households is a truthful answer: nothing was found, and every field they carry is a count over
+     * that nothing. This view's headline number is the settlement's own aggregate population, which
+     * exists only on a real settlement record. Answering zero for a missing settlement would
+     * invent a real-looking settlement with nobody in it — exactly the fabricated result this
+     * query exists to refuse. So the convention followed is {@link Settlements#resourcesOf}: empty
+     * for an unknown id, while a report about a stale id still must not crash.
+     */
+    public Optional<DemographicCoverage> demographicCoverageOf(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        return context.settlements().find(settlementId).map(settlement -> DemographicCoverage.of(
+                settlementId, settlement.population(),
+                () -> context.persons().all().stream()
+                        .filter(person -> person.settlementId().equals(settlementId))
+                        .iterator(),
+                () -> context.households().all().stream()
+                        .filter(household -> household.settlementId().equals(settlementId))
+                        .iterator()));
     }
 
     /**

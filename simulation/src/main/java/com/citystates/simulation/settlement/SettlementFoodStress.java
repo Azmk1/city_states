@@ -62,6 +62,12 @@ import java.util.function.ToLongFunction;
  * the record does not know, so this value must not imply it. Dead members are never counted: they
  * are permanent members of the household, but a dead person does not eat.
  *
+ * <p>It is also <b>not coverage of the settlement's aggregate population</b>. The only people this
+ * view can reach are the living householded identities, because those are the only people the food
+ * rule counts so far; the settlement's aggregate population and its living unhouseholded identities
+ * are outside the food model entirely. {@link DemographicCoverage} exists to show that incompleteness
+ * beside these numbers rather than leave an operator to mistake them for whole-settlement coverage.
+ *
  * @param settlementId the settlement this view describes
  * @param households every household in it, however many, whatever their state
  * @param shortHouseholds those currently in an active shortage episode

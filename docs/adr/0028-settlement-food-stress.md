@@ -83,6 +83,14 @@ core's own `HouseholdConsumptionSubsystem.livingMembers` — the same copy the d
 public rather than duplicated, so the view and the pass cannot disagree about who counts as an
 eater.
 
+**Affected people are not whole-settlement coverage, and must not be read as it.** The only people
+this view can reach are the living householded identities, because those are the only people the food
+rule counts so far; the settlement's aggregate population and its living unhouseholded identities are
+outside the food model entirely. The demographic-coverage view
+([ADR-0029](0029-demographic-coverage.md)) exists to show that beside these numbers, and the
+diagnostic prints it so an incomplete food model reads as incomplete rather than authoritative.
+Nothing in this ADR's numbers changed when it was added.
+
 ## Known and unknown episodes are never merged into a guess
 
 The honest problem in this view is aggregation in the presence of the schema 19 migration case:

@@ -278,6 +278,32 @@ Three rules carry the semantics, and each is stated because each is load-bearing
 Nothing follows from the view either: no death, no birth, no fact, no migration, no unrest. It is
 the measurement a famine decision would need, and the decision has not been made.
 
+### A settlement sees how much of itself is represented
+
+Before any famine, health, mortality, fertility or migration decision is assigned to a shortage, the
+model states the other mismatch it has been carrying since populations and people were built: the
+settlement's aggregate `population` is the older demographic count, while the persistent `Person`
+identities are the people households, occupations, food demand, kinship and routines actually use.
+`DemographicCoverage`, computed on demand and persisted nowhere
+([ADR-0029](adr/0029-demographic-coverage.md)), reports the aggregate population beside the
+identities that represent it — living and dead, householded and unhouseholded — and the exact signed
+gap between the two, which is never clamped:
+
+```
+representationGap = aggregatePopulation - livingPersonRecords
+```
+
+A positive gap is aggregate population no living identity stands behind; a negative one is living
+identities the aggregate does not know about; both are findings rather than errors. Householded plus
+unhouseholded equals the living identities by construction, with membership read from the
+households' own member lists and a dead member counted only as a retained identity rather than as
+living coverage. The view also names what the food rule reaches: V0 household demand is one unit per
+living household member, so `householdFoodConsumers` is exactly the householded living count, while
+unhouseholded people and unrepresented aggregate population demand nothing yet. It is observability
+only — it creates nobody, forms no household, changes no population and records no fact — and the
+diagnostics print it beside food stress so an incomplete food model reads as incomplete rather than
+authoritative.
+
 ## Settlement
 
 An immutable, self-validating record:

@@ -52,13 +52,14 @@ throwaway `main` was compiled against the built core and run from a scratch dire
 interest figure later in this page used a throwaway JUnit method against the real NeoForge adapter
 with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
 identity, the birth transaction, the logical death, the semantic location, the occupation, the work
-routine, the resource ledger, food production, household consumption, household allocation and
-food security — are
+routine, the resource ledger, food production, household consumption, household allocation,
+food security, settlement food stress and demographic coverage — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
 `MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
 `MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`,
 `MeasureFoodProductionCostTest`, `MeasureHouseholdConsumptionCostTest`,
-`MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`) that
+`MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`,
+`MeasureSettlementFoodStressCostTest`, `MeasureDemographicCoverageCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
 are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
 
@@ -1230,6 +1231,53 @@ gap between two derivations differing only in their liveness function, and at mi
 out negative as often as positive — a single query is smaller than the run-to-run noise, so the two
 derivations traded places between rounds. The honest statement is that liveness is inside the walk
 and not separately measurable at this scale, not a number that changes sign.
+
+## Measured: the demographic-coverage view, and the two indexes it did not earn
+
+Recorded 2026-09-26, `MeasureDemographicCoverageCostTest`. Each settlement carries six identities —
+two living members and a dead one in the first household, one living member in the second, an
+unhouseholded living identity and an unhouseholded dead one — so every bucket of the view is
+non-empty, and the person and household records are shuffled before restore so their ids do not
+follow iteration order. The **shipped** query (`demographicCoverageOf`, what the operator command
+pays) is timed against its two halves — the world-wide **person filter** by settlement and liveness,
+and the world-wide **household walk** that collects the membership classification's input — and
+against the same **derivation** handed only the settlement's own people and households, which is the
+input a settlement-to-person and settlement-to-household index would provide. Ranges are across two
+runs.
+
+| settlements | people | shipped query | person filter alone | household walk alone | settlement-local derivation | allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 6,000 | 137.1–235.6 us | 96.4–169.1 us | 37.0–67.8 us | 3.0–4.8 us | 1,352 B |
+| 10,000 | 60,000 | 2.96–3.12 ms | 2.44–2.49 ms | 712.6–765.0 us | 4.2–4.3 us | 1,352 B |
+| 100,000 | 600,000 | 59.9–60.2 ms | 45.0–45.9 ms | 14.2–14.5 ms | 7.5–7.8 us | 1,352 B |
+
+The columns add up, which is why they are printed separately: at 100,000 settlements the shipped
+query is 45.0 + 14.2 + 0.008 ms, so the world-wide person filter is three quarters of it, the
+household walk and member-set build is another quarter, and the derivation itself is single
+microseconds at every scale. 1,352 bytes is one view's allocation, and notably it does not grow with
+the world: the two walks do not materialize a list, and the member set holds the probe settlement's
+own handful of ids rather than the world's.
+
+A third run, 2026-09-27, is recorded rather than folded into the ranges above because its
+environment differed: the headless dev server was running in the same session, so the machine was
+loaded. It printed 165.1 / 114.1 / 42.8 / 3.0 us at 1,000 settlements, 4.02 ms / 2.91 ms /
+1.12 ms / 7.0 us at 10,000, and 52.2 ms / 36.0 ms / 13.7 ms / 7.9 us at 100,000, with the same
+1,352 B and the same asserted gap of 96. The widest excursion is the 10,000-settlement shipped
+query, above the range above; that is the reason these figures are stated as ranges over runs rather
+than as a single number, and it is why an added run is reported beside the old ones instead of
+replacing them.
+
+### Why the filters were not indexed, and who would earn the index
+
+Same conclusion as the settlement food-stress view, and for the same reason. The only caller is an
+operator command that asks one settlement, behind a console command a human types, and sixty
+milliseconds there is not a bottleneck. A settlement-to-person index and a settlement-to-household
+index would each need invalidation on every person commit, create, restore and membership change to
+save a query nothing else makes, and [AGENTS.md](../AGENTS.md) rules out carrying one for a future
+subsystem that has not been written. **If a future whole-world reconciliation or demographic
+subsystem needs every settlement's coverage per day**, that caller and its batched shape are what
+would earn the architecture. No whole-world figure is printed here, because no whole-world caller
+exists to measure.
 
 ## What we know is fast, and why
 

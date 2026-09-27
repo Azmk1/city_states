@@ -408,6 +408,92 @@ class SimulationCommandsTest {
         assertNull(SimulationCommands.inspectLines(grownWorld(), SettlementId.of(404L)));
     }
 
+    /**
+     * The demographic coverage block shows the aggregate population beside the identities that
+     * represent it and the signed gap between the two, so an operator cannot read the older count
+     * as though the shown people were all of it.
+     */
+    @Test
+    void inspectShowsTheDemographicCoverageAndTheSignedGap() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        Person member = simulation.createPerson("Aulus", id);
+        Household household = simulation.createHousehold(id);
+        simulation.addHouseholdMember(household.id(), member.id());
+        simulation.createPerson("Berta", id);
+        PersonId dead = simulation.createPerson("Corvus", id).id();
+        simulation.recordLogicalDeath(dead);
+
+        String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
+
+        long population = Settlement.INITIAL_POPULATION + 5L;
+        assertTrue(text.contains("demographic coverage:"), text);
+        assertTrue(text.contains("aggregate population: " + population), text);
+        assertTrue(text.contains("living identities: 2"), text);
+        assertTrue(text.contains("householded living: 1"), text);
+        assertTrue(text.contains("unhouseholded living: 1"), text);
+        assertTrue(text.contains("dead identities retained: 1"), text);
+        assertTrue(text.contains("representation gap: +" + (population - 2L)), text);
+        assertTrue(text.contains("household FOOD-demand coverage: 1 represented consumers"), text);
+        assertTrue(text.contains("unfinished model coverage rather than a defect"), text);
+    }
+
+    /**
+     * A negative gap prints with its sign and is never clamped away: more living identities than
+     * the aggregate claims is a finding, and the food line still shows that none of them is reached
+     * by the food rule yet.
+     */
+    @Test
+    void inspectShowsANegativeGapWithoutClampingIt() {
+        SettlementId id = SettlementId.of(1L);
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                        Settlements.restore(List.of(new Settlement(id, "Small", SimulationTime.ZERO,
+                                WorldPosition.overworld(8, 8), 2L, Settlement.MAX_CAPACITY))),
+                        WorldHistory.empty(), new SimulationRandom(7L), Persons.empty(),
+                        Buildings.empty(), Households.empty()),
+                List.of());
+        for (int index = 1; index <= 5; index++) {
+            simulation.createPerson("P" + index, id);
+        }
+
+        String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
+
+        assertTrue(text.contains("aggregate population: 2"), text);
+        assertTrue(text.contains("living identities: 5"), text);
+        assertTrue(text.contains("representation gap: -3"), text);
+        assertTrue(text.contains("negative means more living identities than it claims"), text);
+        assertTrue(text.contains("household FOOD-demand coverage: 0 represented consumers"), text);
+    }
+
+    /**
+     * The food-stress section names the demographic coverage its numbers can reach, so "living
+     * people in short households" cannot be read as whole-settlement coverage.
+     */
+    @Test
+    void theFoodStressSectionShowsTheDemographicCoverageItReaches() {
+        WorldSimulation simulation = grownWorld();
+        SettlementId id = SettlementId.of(1L);
+        Household shortHousehold = simulation.createHousehold(id);
+        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("A", id).id());
+        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("B", id).id());
+        simulation.createPerson("C", id);
+        simulation.households().recordDailyFoodResults(List.of(
+                new Households.DailyFoodResult(shortHousehold.id(), 2L, 1L)));
+
+        String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
+
+        long population = Settlement.INITIAL_POPULATION + 5L;
+        assertTrue(summary.contains("demographic representation: 2 householded living identities /"
+                + " aggregate population " + population), summary);
+        assertTrue(summary.contains("(representation gap +" + (population - 3L)
+                + "; the two representations are not reconciled yet)"), summary);
+        assertTrue(summary.contains("the food numbers above reach only those 2 living householded"
+                + " identities. Beyond them, the 1 unhouseholded living identity and any aggregate"
+                + " population the living identities do not represent are outside the FOOD model,"
+                + " so this is not whole-settlement coverage"), summary);
+    }
+
     @Test
     void personInfoShowsLogicalIdentitySettlementAndProjectionEpoch() {
         WorldSimulation simulation = grownWorld();
