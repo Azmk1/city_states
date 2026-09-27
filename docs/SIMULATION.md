@@ -304,6 +304,13 @@ only — it creates nobody, forms no household, changes no population and record
 diagnostics print it beside food stress so an incomplete food model reads as incomplete rather than
 authoritative.
 
+That leaves the question the view was built to raise: whether every human should have an identity, and
+what one costs. It was measured before it was answered: one identity costs about 420 bytes of heap,
+contributes nothing to a tick on which no subsystem is due, and the first thing that breaks at a
+million of them is the save rather than the memory. The figures are in [PERFORMANCE.md](PERFORMANCE.md#identity-scale-what-one-identity-costs) and
+the comparison and recommendation, which decides nothing yet, in
+[ADR-0030](adr/0030-identity-scale-and-demographic-authority.md).
+
 ## Settlement
 
 An immutable, self-validating record:

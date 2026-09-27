@@ -53,15 +53,20 @@ interest figure later in this page used a throwaway JUnit method against the rea
 with a 512 MiB test-worker heap, but no running world. The newest harnesses — kinship, temporal
 identity, the birth transaction, the logical death, the semantic location, the occupation, the work
 routine, the resource ledger, food production, household consumption, household allocation,
-food security, settlement food stress and demographic coverage — are
+food security, settlement food stress, demographic coverage and identity scale — are
 committed as tests (`MeasureKinshipCostTest`, `MeasureTemporalCostTest`, `MeasureBirthCostTest`,
 `MeasureLogicalDeathCostTest`, `MeasureSemanticLocationCostTest`, `MeasureOccupationCostTest`,
 `MeasureWorkRoutineCostTest`, `MeasureResourceLedgerCostTest`,
 `MeasureFoodProductionCostTest`, `MeasureHouseholdConsumptionCostTest`,
 `MeasureHouseholdFoodAllocationCostTest`, `MeasureFoodSecurityCostTest`,
-`MeasureSettlementFoodStressCostTest`, `MeasureDemographicCoverageCostTest`) that
+`MeasureSettlementFoodStressCostTest`, `MeasureDemographicCoverageCostTest`,
+`MeasureIdentityFootprintCostTest`, `MeasureIdentityPersistenceCostTest`,
+`MeasureIdentityDailyCostTest`) that
 assert the property they measure and print their figures through `--info`; the older throwaway methods
-are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived.
+are reproduced in [TESTING.md](TESTING.md#scale-measurements) so their numbers can be re-derived. The
+identity-scale harnesses share one fixture and one object census, `IdentityScaleFixture` and
+`ReachableCensus`, and the heap-ceiling figures come from running that fixture's `main` under a chosen
+`-Xmx`, which is a command rather than a test because it decides how a JVM is started.
 
 ## Running the harnesses
 
@@ -1278,6 +1283,217 @@ subsystem that has not been written. **If a future whole-world reconciliation or
 subsystem needs every settlement's coverage per day**, that caller and its batched shape are what
 would earn the architecture. No whole-world figure is printed here, because no whole-world caller
 exists to measure.
+
+## Identity scale: what one identity costs
+
+Recorded 2026-09-27. `MeasureIdentityFootprintCostTest`, `MeasureIdentityPersistenceCostTest` and
+`MeasureIdentityDailyCostTest` in the core's performance set, and `MeasurePersonSaveSizeTest` beside
+the codec in the adapter's unit tests — see
+[the harness audit](TESTING.md#the-harnesses-assertions-audited) for why that one lives there. The measurements exist to answer one question before any architectural direction is
+chosen: whether the persistent-person representation can plausibly carry one identity per human at
+the scale the project wants. The comparison and the recommendation are in
+[ADR-0030](adr/0030-identity-scale-and-demographic-authority.md); this section is the evidence.
+
+**The fixture.** A realistic mixture, held constant across scales: one in five identities dead, three
+quarters of the living householded four to a household, two thirds with a known birth — and a birth
+fact carrying its own person snapshot for the living among them — a third of the living holding an
+occupation with a fifth of those at a workplace building, a fifth in a spouse pair, and a quarter of
+the known-birth people naming a parent. Settlements hold
+240 identities each. **Built through the real restore path**, because `Persons` is copy-on-write and
+a fixture assembled through `create` would spend the whole measurement copying — which is itself one
+of the findings below.
+
+**Methodology, and its limits.** Retained footprint is the process's used heap after settling the
+collector, read immediately before and after one fixture and nothing else, with the fixture held
+alive across the second reading. That is the only retained-size measurement a test process has without
+a size-instrumentation library, and it carries the caveats: it includes whatever the allocator and the
+collector retained, it cannot separate two structures built in the same step (so the steps are
+separated instead), and it is one machine, one JVM and one fixture. The object census counts what is
+held, not how much it weighs, and reports counts only — the bytes are the heap deltas beside it. The
+heap ceilings were taken by running the same fixture under different `-Xmx` values; the failure points
+are recorded because they bound the conclusion better than the passing ones do. Every duration is the
+best of several rounds on a freshly restored fixture, or the best of several fresh fixtures where the
+measurement consumes the day it measures. **The recorded runs were taken with the headless dev server
+stopped**; runs taken with it up are 1.2×–2× slower on the mutating passes, which is why these figures
+are best-of-N and why the environment is stated.
+
+### Retained footprint
+
+| identities | records | indexes over them | total | per identity | index share |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 3.0–3.1 MiB | 0.8–0.9 MiB | 3.8–4.0 MiB | 401–417 B | 21–22% |
+| 100,000 | 30.7–30.8 MiB | 9.7–10.5 MiB | 40.4–41.3 MiB | 424–433 B | 24–25% |
+| 1,000,000 | 307.4–307.5 MiB | 94.6–94.7 MiB | 402.0–402.3 MiB | 421–422 B | 24% |
+
+Linear across the range: the per-identity cost is within 8% of the same figure at ten thousand and at a
+million, so the growth shape justifies linear extrapolation and nothing more exotic. The ranges are
+across runs, and the million-identity row is the stable one — 402.0 to 402.3 MiB in every run — because
+a few hundred kilobytes the collector had not yet released is noise at four hundred mebibytes and is a
+couple of percent at four. "Records" is the persisted lists — settlements, people, buildings,
+households and history — and "indexes" is everything the collections build over them: the lookup maps,
+the creation-ordered copies, the spouse and membership indexes.
+
+### What the content of an identity costs
+
+The same identity count with nothing but an id, a name and a settlement, against the realistic
+mixture, and against the mixture with its history and its households removed:
+
+| identities | bare (`sparse`) | no history | no households | detailed | content over bare | history share | household share |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1.9 MiB | 3.3–3.4 MiB | 3.0–3.1 MiB | 3.8 MiB | 196–200 B | 11–12% | 19–20% |
+| 100,000 | 21.0–21.2 MiB | 35.5–35.6 MiB | 32.4–32.5 MiB | 39.7–39.9 MiB | 194–196 B | 10–11% | 18–20% |
+
+An identity is roughly half skeleton and half the state hanging off it — and the skeleton is not small
+on its own: 211 B for an id, a name, a settlement and the index entry that holds them.
+
+### Where the objects are
+
+Reachable objects from the world's collections, at 100,000 identities. Counts, not bytes: the census
+reports what is held and the heap deltas above say what it weighs.
+
+| collection | objects | per identity | largest classes |
+| --- | ---: | ---: | --- |
+| `Persons` | 675,015 | 6.75 | `Person` 100,000, `PersonId` 145,001, `SettlementId` 100,000, `String` 100,000, `Optional` 93,335, `SimulationTime` 66,667, `Occupation` 26,668, `List12` 16,667, `AtHome` 10,000, `HouseholdId` 10,000, `BuildingId` 6,667 |
+| `Households` | 150,006 | 1.50 | `PersonId` 60,000 (members), `ListN` 15,001, `Optional` 15,001, `BuildingId` 15,000, `Household` 15,000 |
+| `WorldHistory` | 449,177 | 4.49 | `PersonId` 86,667, `Optional` 66,668, `String` 53,751, `Person` 53,333 (one retained snapshot per birth fact), `PersonBorn` 53,333 |
+
+`PersonId` exceeds `Person` because records do not share by value: a parent list, a spouse link and a
+membership list each hold their own instance for the same number. **The record itself is the smallest
+thing an identity costs.** The census cannot see inside `java.base` containers — their arrays, nodes
+and string bytes are the heap delta rather than the count — and it skips primitive fields, because
+reflection would box each one into a phantom object that was never retained.
+
+### What creating one identity at a time costs
+
+One `Persons.create` call per identity, the only shape the model offers a caller that creates as it
+goes:
+
+| identities | per identity | total | growth per doubling |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 27.5 µs | 27.4 ms | — |
+| 2,000 | 65.4 µs | 130.8 ms | 2.38× |
+| 4,000 | 137.5 µs | 550.1 ms | 2.10× |
+| 8,000 | 239.8 µs | 1,918.2 ms | 1.74× |
+
+The per-identity cost grows roughly linearly with the count, which makes the total roughly quadratic:
+every single-record commit rebuilds the lookup map and the creation-ordered list. **Extrapolated**
+from this shape, a million identities created one call at a time is hours, against 0.49 s for the same
+million restored in one pass. That is why the birth transaction, the work routine and the daily food
+records are all batched commits, and it is the strongest single constraint on any future demographic
+growth pass.
+
+### Persistence
+
+Core side, per family of records, best of three rounds:
+
+| identities | document build + validation | `Persons` restore | `Households` restore | history restore | all restore |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1.9 ms | 1.7 ms | 0.4 ms | 0.1 ms | 2.9 ms |
+| 100,000 | 39.4 ms | 24.7 ms | 6.9 ms | 1.5 ms | 32.7 ms |
+| 1,000,000 | 431 ms | 350 ms | 93 ms | 17 ms | 494 ms |
+
+A save **retains** essentially nothing per identity — 0.01 B, and 2.0–4.4 B where one document wrapper
+and its small arrays were not collected before the second reading — because `List.copyOf` returns the
+already-immutable list the live model hands it, so the document adds reference holders and no second
+copy of anybody. It **allocates** 340–400 B per identity of transient garbage in one validation pass,
+which the collector takes straight back. A document that copied a million identities on every save
+would be a real cost; it does not.
+
+Adapter side, through the real codec, from the marginal between a 100- and a 1,100-identity document:
+
+| name shape | raw NBT per identity | compressed per identity | encode per identity | decode per identity |
+| --- | ---: | ---: | ---: | ---: |
+| unique names (`Aulus Verus 1234`) | 201.8 B | 8.5 B | 5.5 µs | 11.4 µs |
+| shared short names (`P1`) | 189.3 B | 7.7 B | 6.7 µs | 9.6 µs |
+
+Both encodings are reported because they answer different questions: the raw figure is what the shape
+costs to represent and the compressed figure is what a world actually holds, and NBT field names —
+which repeat identically in every record — make the second one much the smaller. A string per identity
+is the largest single variable, and it is worth only about 13 raw bytes between a unique name and a
+shared one at this length. **Cross-checked against a real save**: the development world's
+`simulation.dat` is 1,543 bytes compressed and 30,157 bytes uncompressed for 143 identities plus 4
+settlements, 2 households and 12 facts — 211 raw and 10.8 compressed bytes per identity, which is
+where the two encodings of the fixture land, independently. **Extrapolated** for a world of a million
+identities: roughly 200 MB of raw NBT, 9–11 MB compressed, several seconds to encode and a few seconds
+more to decode.
+
+### What a day costs
+
+With the six production subsystems registered — asserted by id, not assumed:
+
+| identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 0.09 µs | 3.8–4.1 ms | 0.7–0.8 ms | 8–11 ms | 0.3–0.5 µs | 3.6–7.7 ms |
+| 100,000 | 0.09–0.15 µs | 65.8–93.7 ms | 13.4–17.1 ms | 86–139 ms | 3.6–5.8 µs | 62–105 ms |
+| 1,000,000 | 0.09–0.12 µs | 973–1,113 ms | 133–152 ms | 1,450–1,613 ms | 60–67 µs | 1,005–1,034 ms |
+
+**A quiet tick costs 0.09 µs at every scale.** Identity count contributes nothing to a tick on which no
+subsystem is due, which is the property the whole architectural direction depends on. A whole in-game
+day at a million identities is 1.5 seconds, 65 µs amortized over each of its 24,000 ticks, againsta 50 ms tick budget — the day's work is charged to boundaries, not to ticks.
+
+**Ranges are across runs, and the two tables below deserve their spread read honestly.** The quiet-tick
+figure is stable to a hundredth of a microsecond because it is the best of five rounds on an unmutated
+world. The mutating passes are measured once per freshly restored world, because a consumed day cannot
+be measured twice, and they vary by 1.2×–1.6× between runs on the same idle machine — and read higher
+still in the full performance suite, where seventeen harnesses share one JVM and one heap. The wide row
+is the no-households variant's full day, 40–160 ms, which is a collector pause landing inside a
+best-of-two measurement rather than a property of the world; the boundary and work-pass columns beside
+it are the stable part of that row.
+
+### What a day scales with
+
+At a fixed 100,000 identities, three variants of the same population:
+
+| variant | households | laborers | day boundary | work boundary | full day |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| realistic | 15,000 | 16,667 | 65.8–93.7 ms | 13.4–17.1 ms | 86–139 ms |
+| no households, same people and occupations | 0 | 16,667 | 43.0–64.1 ms | 1.7–2.8 ms | 40–160 ms |
+| no households and no occupations | 0 | 0 | 17.1–33.2 ms | 0.9–1.4 ms | 20–31 ms |
+
+The identity count is identical in all three rows. Removing households halves the day boundary and cuts
+the work-routine pass by a factor of eight; removing occupations as well takes the day down to a
+quarter. **A day scales with households, settlement structure and living members, not with identity
+count** — a demographic model that adds identities without adding households adds no daily cost at all.
+
+### The practical ceiling on this machine
+
+The fixture built under a fixed heap, which is how a heap budget becomes an identity budget:
+
+| `-Xmx` | built | retained | outcome |
+| ---: | ---: | ---: | --- |
+| 512 MiB | 1,000,000 | 400 MiB | built |
+| 512 MiB | 1,500,000 | — | `OutOfMemoryError` |
+| 1 GiB | 2,000,000 | 792 MiB | built |
+| 1 GiB | 3,000,000 | — | `OutOfMemoryError` |
+| 2 GiB | 4,000,000 | 1,574 MiB | built |
+| 2 GiB | 5,000,000 | — | `OutOfMemoryError` |
+
+Between 413 and 422 B per identity at every one of those sizes, so the ceiling is linear and the
+boundary is where the retained world plus one build's transient allocation stops fitting. The pattern
+is about 2,000 identities per MiB of heap, or **~500 B of heap headroom per identity**, measured rather
+than assumed. For scale, a live development server with 143 identities, no players and 25 loaded
+chunks holds 320 MiB of a 4 GiB heap — **derived**, not measured on hardware that was not tested, the
+arithmetic that leaves is: a 1 GiB heap about 1.4 million identities, 2 GiB about 3.6 million, 4 GiB
+about 7.5 million, each before the rest of the server's own use is counted. Those are arithmetic on two
+measured numbers and are labelled as such.
+
+### Why nothing was indexed and nothing was optimized
+
+The same conclusion as the two views before this one, with more force behind it. There is no
+production caller that scans a million identities on a tick: the model's per-tick cost is zero at every
+scale measured, the daily passes are charged to households and settlements, and the operator command
+that reads one settlement's coverage is a human typing. A settlement-to-person index would need
+invalidating on every person commit — which, as the commit table shows, is already the expensive shape
+— to save a query nothing makes. **If a whole-world demographic or reconciliation pass is built, that
+caller earns the index**, and the settlement-local figure in the earlier section is the number it would
+be compared against. No prediction, no structure-of-arrays, no primitive collections, no alternative
+GC: the measurement says the cost is in the representation and the persistence cadence, and neither is
+fixed by a faster collection.
+
+What the evidence does say should change, in order, is [ADR-0030](adr/0030-identity-scale-and-demographic-authority.md):
+identity creation in cohorts (already the pattern, now with a size attached), sparse rather than
+universal detail, and incremental persistence before the identity count reaches the millions — because
+the whole-world save every minute is the first thing that breaks, and it breaks before memory does.
 
 ## What we know is fast, and why
 

@@ -386,7 +386,9 @@ Not "planned" — absent, with an argument recorded:
   settlement's aggregate population and its persistent person identities — are reported beside each
   other, with their exact signed gap, by `DemographicCoverage`, also derived on demand and persisted
   nowhere; nothing reconciles them yet
-  ([ADR-0029](adr/0029-demographic-coverage.md)). No
+  ([ADR-0029](adr/0029-demographic-coverage.md)). Which representation becomes authoritative, and
+  whether one identity per human is affordable, is measured rather than assumed and still undecided
+  ([ADR-0030](adr/0030-identity-scale-and-demographic-authority.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.
 - **No spatial index.** V1 interest has one measured O(players × people) once-per-second query, but

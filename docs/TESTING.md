@@ -92,6 +92,10 @@ was nonzero.
 | `MeasureFoodSecurityCostTest` | the batch and the single-record loop leave identical households; every household is written a result; a first short day starts a streak at one and a known one-day episode, a fed day at zero and no episode; and a second day accumulates both totals rather than restarting them | `HouseholdFoodSecurityTest.theBatchEqualsTheSameResultsAppliedOneAtATime` and the first-day cases beside it |
 | `MeasureSettlementFoodStressCostTest` | both derivation shapes produce the same view; the fixture's one short household of two has two affected living members, an exact known episode, and a three-day streak | `SettlementFoodStressTest` and the world-level cases beside it |
 | `MeasureDemographicCoverageCostTest` | both derivation shapes produce the same view; the fixture's per-settlement mixture reads four living identities (three householded, one not), two retained dead identities, and a gap of 96 against an aggregate population of 100 | `DemographicCoverageTest` |
+| `MeasureIdentityFootprintCostTest` | every scale really built the identities, households, buildings and facts it reports, and the realistic mixture really is more than the bare one it is compared against | `SimulationDataRoundTripTest`, `HouseholdsTest` — the fixture is restored through the same constructors, so an inconsistent mixture throws at construction |
+| `MeasureIdentityPersistenceCostTest` | the document shares the live model's immutable people list rather than copying it, and it holds every identity it was given | `SimulationDataRoundTripTest.theSameDocumentReloadsIntoTheSameWorld` |
+| `MeasureIdentityDailyCostTest` | the six production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
+| `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 
 **Nothing was promoted, because nothing needed to be.** Every correctness claim above already had a
 small-form test on `build`, so promoting a copy would have been the duplication this file's rules
@@ -1489,12 +1493,12 @@ but it exists to *re-run* the measurements and to enforce the correctness proper
 to fail on a number. Most figures below came from a throwaway `main` compiled against the already built `simulation`
 classes and run from a scratch directory; the V1 relevance figure used a throwaway JUnit method
 against the real NeoForge adapter. Those harnesses were deleted after use and their methods are
-reproduced here so the numbers can be re-derived. Three figures are the deliberate exception, and
-each harness is committed as a test that asserts the property it must and prints the rest —
-`MeasureKinshipCostTest` (a deep ancestry cycle is refused), `MeasureTemporalCostTest` (advancing time
-replaces no person) and `MeasureBirthCostTest` (the person it measured really was born) — because a
-measurement whose method is a test in the repository can be re-derived by anyone with one Gradle
-command.
+reproduced here so the numbers can be re-derived. Where a measurement is committed as a test instead,
+it asserts the property it must and prints the rest, because a measurement whose method is a test in
+the repository can be re-derived by anyone with one Gradle command. That set has grown well past the
+first three it started with — kinship, temporal identity and the birth transaction — and
+[the harness audit](#the-harnesses-assertions-audited) above is the current list of them and of what
+each one establishes.
 
 Environment for the 2026-09-25 run:
 
