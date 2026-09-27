@@ -66,7 +66,7 @@ tasks.register('performanceTest', Test) {
 
     // Required by the largest committed fixture (200,000 households, 400,000 people) plus its
     // neighbours sharing the same JVM. Asserted rather than assumed: with this line removed the
-    // twelve harnesses die with `OutOfMemoryError: Java heap space` at Gradle's default 512m, and a
+    // twenty harnesses die with `OutOfMemoryError: Java heap space` at Gradle's default 512m, and a
     // larger heap cannot make a wrong assertion pass — each harness asserts correctness properties
     // of what it measures, and a failure fails this task. Nothing else in the build asks for a heap,
     // so this is the one place the requirement is visible.

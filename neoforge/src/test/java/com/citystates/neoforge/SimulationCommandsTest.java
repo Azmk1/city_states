@@ -115,6 +115,7 @@ class SimulationCommandsTest {
         var person = root.getChild("person");
         assertNotNull(person);
         assertNotNull(person.getChild("create"));
+        assertNotNull(person.getChild("cohort"));
         assertNotNull(person.getChild("info"));
         assertNotNull(person.getChild("materialize"));
         assertNotNull(person.getChild("dematerialize"));
@@ -141,7 +142,7 @@ class SimulationCommandsTest {
         assertNotNull(resource.getChild("credit"));
         assertNotNull(resource.getChild("debit"));
         assertEquals(9, root.getChildren().size());
-        assertEquals(10, person.getChildren().size());
+        assertEquals(11, person.getChildren().size());
         // Deliberately small: a building may be declared, inspected and asked to be built, and
         // there is no way to edit blocks or set projection progress from a command.
         assertEquals(3, building.getChildren().size());
@@ -253,6 +254,7 @@ class SimulationCommandsTest {
 
         for (String command : List.of(
                 "citystates person create Lucia 1",
+                "citystates person cohort Citizen 1 50",
                 "citystates person info 1",
                 "citystates person parent 3 1",
                 "citystates person spouse 1 2",

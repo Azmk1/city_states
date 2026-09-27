@@ -444,10 +444,26 @@ No physical coordinates or loaded-state are part of the person.
   materialize again.
 - Restart conservatively invalidates an active living projection before any physical entity is
   trusted; persisted death remains dead.
+- **Cohorts** create many identities in one bounded domain operation:
+  `createPeople(List<PersonDraft>)`, or the operator's `person cohort <name> <settlement> <count>`.
+  One call resolves every draft's settlement, allocates the ids in request order and rebuilds the
+  people collection once, and it is all-or-none: an unknown settlement or a refused name fails the
+  whole batch before anything is written, and a failed batch consumes no identity, leaves no gap and
+  cannot have an id reused. Cost is the population plus the cohort, not their product — the
+  single-record commit is quadratic, which is measured in [PERFORMANCE.md](PERFORMANCE.md) and is why
+  the operation exists ([ADR-0034](adr/0034-cohort-identity-creation.md)).
+- A cohort creates identity and nothing else: an unknown birth time, no parents, no spouse, no
+  household membership, no home, no occupation, no projection and no history fact. It is deliberately
+  *not* a birth, it does not move `Settlement.population`, and it closes no part of the demographic
+  representation gap — a cohort of *n* widens it by exactly *n* and leaves the aggregate alone. It is
+  engine infrastructure for a future demographic growth pass, not a demographic rule, and nothing
+  calls it on a cadence.
 - `birthPerson(...)` is the only operation that creates a person with a known birth time: it checks
   every condition first, then creates the identity at the current tick, assigns both parents, joins
   the household and appends one `PersonBorn` fact — or changes nothing. `createPerson` still produces
-  a birth-unknown person and records nothing ([Birth](#birth)).
+  a birth-unknown person and records nothing ([Birth](#birth)), and a cohort-created identity cannot
+  be the subject of a birth fact, because `PersonBorn` requires the fact's tick to be the person's own
+  recorded birth time.
 - Semantic location is logical persisted state, separate from physical placement. A new or migrated
   person starts `AT_SETTLEMENT`, anchored by its existing settlement association. An explicit pure-core
   operation may place a household member `AT_HOME(householdId)` only if the household exists, the
@@ -498,7 +514,9 @@ no meal, sleep, sickness absence, school, guild, market or military duty
 and nothing more — and there is no ceremony, divorce, inheritance or social behaviour behind it
 ([Kinship](#kinship)). A person's age is derived from their birth time and the clock, and nothing
 about growing up exists yet ([Temporal identity](#temporal-identity)). A birth is a deliberate
-operation rather than a rule: nothing creates people on its own ([Birth](#birth)). Death is the same
+operation rather than a rule: nothing creates people on its own ([Birth](#birth)), and the cohort
+operation is the same kind of thing — called by an operator or a future pass, deciding nothing about
+who is there. Death is the same
 kind of operation ([Logical death](#logical-death)): one deliberate, terminal transition, with no
 mortality rule behind it. The Minecraft-side projection and its one physical death observation are
 described in [MATERIALIZATION.md](MATERIALIZATION.md).

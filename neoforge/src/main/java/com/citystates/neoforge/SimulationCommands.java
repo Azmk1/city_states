@@ -22,6 +22,7 @@ import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonDraft;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
@@ -143,6 +144,11 @@ public final class SimulationCommands {
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
                                         .executes(SimulationCommands::createPerson))))
+                .then(Commands.literal("cohort")
+                        .then(Commands.argument("name", StringArgumentType.string())
+                                .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
+                                        .then(Commands.argument("count", IntegerArgumentType.integer(1))
+                                                .executes(SimulationCommands::createPersonCohort)))))
                 .then(Commands.literal("birth")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("firstParent", LongArgumentType.longArg(1L))
@@ -423,6 +429,55 @@ public final class SimulationCommands {
                     "Created person " + person.id().value() + " \"" + person.name()
                             + "\" in settlement " + settlementId.value() + ".",
                     "The logical person is persistent and currently has no physical entity."));
+        } catch (IllegalArgumentException e) {
+            source.sendFailure(Component.literal(e.getMessage()));
+            return 0;
+        }
+    }
+
+    /**
+     * Creates a cohort of identities in one commit: the operator's version of what a future
+     * demographic initializer will call, and nothing more than that.
+     *
+     * <p>The names are the only thing this handler invents — {@code <name> 1}, {@code <name> 2} and so
+     * on — because a name is what the operator has to supply and the domain does not name people for
+     * them. Everything else is the model's: the identities, their order, their ids and the fact that
+     * none of them has a birth time, a household or a history. The reply says so, prints the aggregate
+     * population beside the represented count so the gap the cohort just widened is visible rather
+     * than implied, and the cohort is requested for persistence like any other change.
+     */
+    private static int createPersonCohort(CommandContext<CommandSourceStack> context) {
+        CommandSourceStack source = context.getSource();
+        WorldSimulation simulation = simulation(source);
+        if (simulation == null) {
+            return noSimulation(source);
+        }
+        String name = StringArgumentType.getString(context, "name");
+        SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        int count = IntegerArgumentType.getInteger(context, "count");
+        List<PersonDraft> drafts = new ArrayList<>(count);
+        for (int index = 1; index <= count; index++) {
+            drafts.add(new PersonDraft(name + " " + index, settlementId));
+        }
+        try {
+            List<Person> created = simulation.createPeople(drafts);
+            activeSave(source);
+            long first = created.get(0).id().value();
+            long last = created.get(created.size() - 1).id().value();
+            Settlement settlement = simulation.settlements().find(settlementId).orElseThrow();
+            DemographicCoverage coverage = simulation.demographicCoverageOf(settlementId)
+                    .orElseThrow();
+            return reply(source, List.of(
+                    "Created " + created.size() + " people \"" + name + " 1\" to \"" + name + " "
+                            + created.size() + "\" in settlement " + settlementId.value()
+                            + ", ids " + first + "-" + last + ".",
+                    "They are persistent identities with an unknown birth time: no birth, parent, "
+                            + "household, occupation, home or history fact was recorded for them.",
+                    "Population remains " + settlement.population() + " while "
+                            + coverage.livingPersonRecords() + " people are now recorded, so the "
+                            + "representation gap is " + coverage.representationGap() + ".",
+                    "Identities and the aggregate population are not reconciled, and this command does "
+                            + "not start doing that."));
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;

@@ -366,6 +366,9 @@ level. Not gameplay, and deliberately not a framework.
 /citystates labor <settlement-id>       living workers, by occupation kind and by workplace
 /citystates found <name> <x> <z> [dimension]
 /citystates person create <name> <settlement-id>
+/citystates person cohort <name> <settlement-id> <count>
+                                        many identities in one commit, named "<name> 1".."<name> N";
+                                        no birth, household, occupation or history is invented
 /citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
 /citystates person info <id>                   including household, parents, children, spouse, birth,
                                                  lifetime, the derived routine phase and eligibility

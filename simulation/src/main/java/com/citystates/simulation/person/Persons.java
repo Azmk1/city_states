@@ -102,7 +102,56 @@ public final class Persons {
         Objects.requireNonNull(settlementId, "settlementId");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
                 Optional.empty(), birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED);
-        return commitNew(person);
+        return commitNew(List.of(person)).get(0);
+    }
+
+    /**
+     * Creates a whole cohort of people in one commit, allocating their identities in request order.
+     *
+     * <p><b>Why this exists.</b> This collection is copy-on-write: every commit rebuilds the lookup
+     * map and the creation-ordered list, which is the price of an immutable snapshot and is
+     * negligible for the one record a person-at-a-time creation writes. Creating <i>n</i> people that
+     * way pays it <i>n</i> times over a collection already holding the previous people, so the total
+     * becomes quadratic in the population — measured in {@code docs/PERFORMANCE.md}, and the reason
+     * a large persistent identity population could not be created at all. A cohort pays it once: the
+     * records are built and validated first, then the two snapshots are replaced together. Cost is
+     * therefore the existing population plus the cohort, not their product.
+     *
+     * <p><b>All or none.</b> No record is committed until every one of them has been constructed and
+     * accepted. A name the model refuses, a null draft or a null element fails the whole call with
+     * the exact exception the single-record path would throw, and because the id counter is advanced
+     * only by the commit that stores the records, a refused cohort consumes no identity and cannot
+     * leave a gap that a later batch would reuse.
+     *
+     * <p><b>What a cohort is not.</b> It creates identities and nothing else. No birth time, no
+     * parents, no spouse, no household membership, no occupation, no home and no history fact is
+     * invented here — the created people carry exactly the state {@link #create} gives one person,
+     * including an unknown birth time, which is a legitimate state of this model and not a missing
+     * value to be filled in. A birth is still {@link #createBorn} through
+     * {@code WorldSimulation.birthPerson}, and it still records the real time, the real parents, the
+     * real household and the {@code PersonBorn} fact. Nothing about that distinction is weakened by
+     * this operation existing beside it.
+     *
+     * <p><b>The settlement is not checked here.</b> Whether the settlement exists, and whether the
+     * cohort belongs in it, is a rule of the domain operation that can see settlements; the identity
+     * counter knows about people only. {@code WorldSimulation.createPeople} is the intended caller
+     * and performs that check for the whole request before this is entered.
+     *
+     * @return the created people in request order, as {@link #all()} holds them
+     * @throws IllegalArgumentException if any draft's name is one the model refuses
+     */
+    public List<Person> createCohort(List<PersonDraft> drafts) {
+        Objects.requireNonNull(drafts, "drafts");
+        List<Person> newcomers = new ArrayList<>(drafts.size());
+        long id = nextId;
+        for (PersonDraft draft : drafts) {
+            Objects.requireNonNull(draft, "draft");
+            newcomers.add(new Person(PersonId.of(id), draft.name(), draft.settlementId(), true, 0L,
+                    false, List.of(), Optional.empty(), Optional.empty(),
+                    PersonLocation.atSettlement(), Occupation.UNASSIGNED));
+            id++;
+        }
+        return commitNew(newcomers);
     }
 
     /**
@@ -142,26 +191,42 @@ public final class Persons {
         for (PersonId parent : parents) {
             require(parent);
         }
-        return commitNew(person);
+        return commitNew(List.of(person)).get(0);
     }
 
     /**
-     * One rebuild of the immutable identity index and the creation-ordered list, from a record that
-     * is already final. Every creation path ends here so there is exactly one commit shape to get
-     * right, and no caller can observe a partially initialized person: the record is constructed,
-     * fully validated, before this method is entered, and the two snapshots are replaced together.
+     * One rebuild of the immutable identity index and the creation-ordered list, from records that are
+     * already final and validated. Every creation path ends here so there is exactly one commit shape
+     * to get right — one record or a cohort of them — and no caller can observe a partially
+     * initialized person: the records are constructed, fully validated, before this method is entered,
+     * and the two snapshots are replaced together.
+     *
+     * <p>The identity counter moves here and nowhere else, and only by as much as was actually
+     * stored. That is what makes a refusal consume no identity: a validation failure happens while
+     * building the records, so it is reached before this method is called and the counter is still
+     * where it was. Ids are contiguous, so the highest stored id plus one is the next id, and the
+     * order the records are numbered in is the request order they are numbered in here.
+     *
+     * @param newcomers the records to append, in creation order; empty is a no-op that touches nothing
+     * @return the same records, for the caller to hand back
      */
-    private Person commitNew(Person person) {
-        Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
-        updatedById.put(person.id(), person);
-        List<Person> updatedInOrder = new ArrayList<>(ordered.size() + 1);
+    private List<Person> commitNew(List<Person> newcomers) {
+        if (newcomers.isEmpty()) {
+            return List.of();
+        }
+        Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId.size() + newcomers.size());
+        updatedById.putAll(byId);
+        List<Person> updatedInOrder = new ArrayList<>(ordered.size() + newcomers.size());
         updatedInOrder.addAll(ordered);
-        updatedInOrder.add(person);
+        for (Person person : newcomers) {
+            updatedById.put(person.id(), person);
+            updatedInOrder.add(person);
+        }
 
         this.byId = immutableSnapshot(updatedById);
         this.ordered = List.copyOf(updatedInOrder);
-        this.nextId = person.id().value() + 1L;
-        return person;
+        this.nextId = newcomers.get(newcomers.size() - 1).id().value() + 1L;
+        return List.copyOf(newcomers);
     }
 
     public Optional<Person> find(PersonId id) {

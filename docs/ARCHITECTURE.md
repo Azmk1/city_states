@@ -333,6 +333,13 @@ reported 2.4× overhead, which was a *measurement* error — it compared an at-e
 against a drifting one and measured equilibrium, not drift. Both are recorded in
 [docs/TESTING.md](TESTING.md).
 
+A third case is the shape that rule is supposed to produce rather than a cautionary tale. Creating
+people one at a time is quadratic for the same copy-on-write reason founding is, and it was measured
+rather than assumed: 5,643 ms for ten thousand against 2.4 ms for one cohort of the same size. What
+was built in response is the smallest thing that fixes it — one method on the collection, one domain
+operation, one draft record — with no entity factory, no transaction engine and no demographic policy
+attached ([ADR-0034](adr/0034-cohort-identity-creation.md)).
+
 ### Concurrency is not an architectural assumption
 
 **Current.** The simulation is single-threaded and server-thread-only. `Settlements` is documented

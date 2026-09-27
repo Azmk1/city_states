@@ -53,7 +53,7 @@ puts the requirement where it is visible — on the task that needs it — and m
 structural, so it cannot rot one class at a time the way a filter, a tag or a per-class `exclude`
 can.
 
-The 4 GB is *measured*, not assumed: with the line removed, all twelve harnesses die with
+The 4 GB is *measured*, not assumed: with the line removed, all twenty harnesses die with
 `OutOfMemoryError: Java heap space` at 512 MB. That is a real requirement of the committed
 fixtures, not a guess, and it is stated on the task that has it.
 
@@ -94,6 +94,7 @@ was nonzero.
 | `MeasureDemographicCoverageCostTest` | both derivation shapes produce the same view; the fixture's per-settlement mixture reads four living identities (three householded, one not), two retained dead identities, and a gap of 96 against an aggregate population of 100 | `DemographicCoverageTest` |
 | `MeasureIdentityFootprintCostTest` | every scale really built the identities, households, buildings and facts it reports, and the realistic mixture really is more than the bare one it is compared against | `SimulationDataRoundTripTest`, `HouseholdsTest` — the fixture is restored through the same constructors, so an inconsistent mixture throws at construction |
 | `MeasureIdentityPersistenceCostTest` | the document shares the live model's immutable people list rather than copying it, and it holds every identity it was given | `SimulationDataRoundTripTest.theSameDocumentReloadsIntoTheSameWorld` |
+| `MeasureCohortCreationCostTest` | every identity of every measured cohort exists, in request order, with contiguous ids above the population that was already there, in the settlement it was drafted for and with no birth time | `PersonCohortTest` — order, uniqueness, refusal and non-fabrication are asserted in the correctness suite, and the harness asserts the same shape on the larger fixture it times |
 | `MeasureIdentityDailyCostTest` | the six production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 | `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same six production subsystems by id |
@@ -226,6 +227,8 @@ Each of these has at least one test that fails if the property is broken.
 | Household membership is the households' own member lists: a living identity is householded exactly when one of the settlement's households lists them, and never because of a home, a location or kinship | `DemographicCoverageTest` |
 | The modelled household FOOD consumers equal the living householded identities and exactly the V0 demand population, and food stress's `affectedPeople` keeps its living-members-of-short-households meaning — strictly below the aggregate population when the two differ, and unchanged by deriving the coverage | `DemographicCoverageTest` |
 | The two representations are observed, never reconciled: an aggregate of 100 with seven living identities reads a gap of `+93`, and both canonical values remain exactly 100 and 7, with no household fabricated and no fact recorded | `DemographicCoverageTest` |
+| A cohort of identities widens that gap by exactly its own size and nothing closes it: 100 aggregate with seven living identities, twenty created, reads 27 living, an unchanged 100 and a gap of `+73` | `PersonCohortTest.aCohortDoesNotCloseTheRepresentationGap` |
+| Creating a cohort is one bounded commit that allocates ids in request order and refuses the whole batch on an unknown settlement or an invalid name without consuming an identity or creating a member — and it creates identity and nothing else: no birth time, parent, spouse, household, home, occupation, projection or historical fact | `PersonCohortTest`, `MeasureCohortCreationCostTest` |
 | Settlements never mix identities or membership; insertion order and shuffled restore order produce equal coverage; a save and reload produce an identical view; deriving the view five times rewrites no settlement, person or household and records no fact | `DemographicCoverageTest` |
 | An unknown settlement answers an empty result rather than a zero-filled view, so a missing settlement cannot be reported as a real one containing nobody | `DemographicCoverageTest` |
 | The settlement info prints the coverage block with the signed gap and the household food-demand coverage, a negative gap keeps its sign, and the food-stress section names the demographic representation its numbers can reach without changing any food number | `SimulationCommandsTest` |
@@ -338,7 +341,7 @@ exist tests nothing and is worse than no test, because it looks like coverage.
 | --- | --- |
 | Chunk unload alone cannot advance, kill, create or destroy a civilization object beyond the person slice | The person path is checked by core tests and dedicated-server verification, but the core still cannot read chunk state and no broader physical domain exists whose unload behaviour can be automated. |
 | Labor availability is matched by demand, and work is bounded, resumable and server-authoritative | V0 derives only what exists today: an occupation label, the people who hold it, and a daily home/work alternation between two phases. There is no labor demand, no production, no work content and no physical work attached to a job, so the invariant has nothing to fail against yet. |
-| A logical transaction commits at most once beyond the founding/birth/death operations | Those three domain operations have invariant tests; there is no general cross-object transaction concept. |
+| A logical transaction commits at most once beyond the founding, birth, death and identity-cohort operations | Those four domain operations have invariant tests; there is no general cross-object transaction concept. |
 | Exactly one fidelity level resolves an outcome | There is one fidelity level, so this is trivially true and not yet a distinction. |
 | Player modifications are never silently destroyed unless an explicit policy permits it | **Now partly enforced for buildings**: an unexpected block is preserved and recorded rather than overwritten, and no operation can remove a block at all, because a blueprint cell may only name a placeable kind. Still unenforced for any future physical domain. |
 | Large physical world work beyond bounded person projection is bounded, resumable and idempotent | **Now enforced for buildings**: an 8-cell per-cycle cap, a progress bitmask that is its own resume cursor, and observation-only confirmation. The *general* rule across every future physical domain is still unenforceable until a second such domain exists. |
@@ -584,6 +587,30 @@ transaction is the one place where several pieces of state must agree or none of
   person's stored birth time, two birth facts for one person, or a death fact whose person is missing
   is rejected rather than repaired — and a schema 13 document, which has no birth facts, gains none
   even when a person's birth time is known.
+
+Cohort identity creation ([ADR-0034](adr/0034-cohort-identity-creation.md)) is pinned as a group,
+because it is the one operation that creates people in bulk and therefore the one that could fabricate
+a history nobody wrote down:
+
+- **a cohort is a batch, not a second kind of person**: a cohort of one produces the record
+  `createPerson` produces, field for field, and ids are allocated contiguously in request order;
+- **one refusal fails the whole request and consumes nothing**: an unknown settlement is refused
+  before an identity is allocated and a refused name while the records are being built, and in both
+  cases no member is created, no fact is recorded and the next identity created is the one the failed
+  batch would have started at, so nothing is reused and no gap is left;
+- **it creates identity and nothing else**: every created person is alive with an unknown birth time,
+  no parents, no spouse, `UNASSIGNED` occupation, an `AT_SETTLEMENT` location and no active
+  projection, and no household, building or fact is created with them;
+- **no aggregate moves**: the settlement's population is identical afterwards, and the demographic
+  coverage records the newly represented identities honestly — the explicit case of 100 aggregate,
+  7 living identities and a cohort of 20 ends at 27 living, an unchanged 100 and a gap of `+73`, with
+  nothing householded to hide it;
+- **the identities persist**: save and reload preserves every one of them and the next free id, and a
+  shuffled restore of the same records changes nothing derived — every id still resolves to the same
+  person and the next identity allocated is the same one;
+- **birth is unaffected**: an actual birth still writes its real tick, both parent links, the
+  membership and one `PersonBorn` fact, with cohort-created people as its parents, and an identity
+  created by a cohort cannot be the subject of a birth fact at all.
 
 There is no GameTest for kinship, for the same reason there is none for households: an abstract
 relation reaches no level. It has no block, no entity and no chunk, so there is no seam between the
@@ -1464,6 +1491,37 @@ household" case visible in the diagnostic.
 
 The temporary world copy and the `server.properties` backup were both removed afterwards, and the
 world's 18-era file was restored.
+
+### Cohort identity creation, on a real server (2026-09-27)
+
+The pass ran on the `world-coverage` development world the prepared-persistence work used — the same
+headless dedicated server, nobody connected, driven over RCON — because the command is the only
+caller of the new operation and the seam between a bounded domain operation and a live
+`ServerSimulation` is exactly what a unit test cannot reach.
+
+- **A 25-identity cohort in one command.** `citystates person cohort Settler 1 25` answered
+  `Created 25 people "Settler 1" to "Settler 25" in settlement 1, ids 144-168`, followed by what was
+  deliberately *not* recorded: no birth, parent, household, occupation, home or history fact.
+- **Coverage moved and the aggregate did not.** `citystates info 1` read an aggregate population of
+  198 against 9 living identities and a gap of `+189` before, and 198 against 34 living identities and
+  a gap of `+164` after. The command's own reply carried both numbers, so the widening gap is what an
+  operator sees rather than something they have to infer.
+- **No history was fabricated, and none was inferred.** 12 historical facts before, 12 after, and
+  `person info 144` read `birth: unknown`, `occupation: unassigned`, `household: none`,
+  `parents: none`, `spouse: none`, `projection: none`.
+- **The durability path committed it, twice, by two different routes.** A `/save-all` logged
+  `Simulation file committed at tick 590484 by promoting a prepared file (generation 3)`, and the
+  clean stop logged `... committed at tick 590701 by a synchronous preparation, because nothing fresh
+  was prepared (generation 4)` — the fallback, working, on a real shutdown. The data directory then
+  held `simulation.dat` and nothing else: no candidate file was left behind to be mistaken for the
+  save.
+- **Restart read the cohort back exactly.** `City States simulation started at tick 590701 (data
+  schema v20, 4 settlement(s), 168 person(s), 0 building(s), 2 household(s), 12 historical
+  fact(s), ... )` with no schema upgrade, no parse error and no error line at all; `person info 168`
+  still read `Settler 25` with `birth: unknown` and `projection: none`, and settlement 1 still read
+  aggregate 198 against 34 living identities.
+- **Nothing physical appeared for any of them.** No entity and no projection exists for the cohort,
+  which is the same answer the identities' own records give.
 
 ## What these layers have already caught
 

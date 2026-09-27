@@ -18,6 +18,7 @@ import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonDraft;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
@@ -385,6 +386,50 @@ public final class WorldSimulation {
             throw new IllegalArgumentException("no settlement with id " + settlementId.value());
         }
         return context.persons().create(name, settlementId);
+    }
+
+    /**
+     * Creates a cohort of persistent identities in one commit: every draft is validated first, then
+     * the identities are allocated in request order and the people collection is rebuilt once.
+     *
+     * <p><b>This is engine infrastructure, not a demographic rule.</b> It answers "make there be n
+     * people here" and decides nothing about where they came from. The created people are ordinary
+     * persistent persons with an unknown birth time, no parents, no spouse, no household, no home,
+     * no occupation and no historical fact — every one of those remains what it was: acquired later,
+     * through the domain operation that owns it, or never. A cohort is emphatically <i>not</i> a
+     * birth, and no {@code PersonBorn} fact is recorded, because no birth happened.
+     *
+     * <p>It exists because creating people one at a time through {@code person create} is quadratic:
+     * each single commit copies the whole collection, so growing a population to <i>n</i> costs
+     * <i>n²</i>-ish. {@code Persons.createCohort} is the one-rebuild commit that fixes it; the
+     * measurement and the numbers are in {@code docs/PERFORMANCE.md}.
+     *
+     * <p><b>Whole-request validation.</b> Every draft's settlement is resolved before a single
+     * identity is allocated, so one unknown settlement refuses the batch rather than creating the
+     * part of it that happened to be valid. The people collection then applies the same rule to
+     * names, and refuses the batch the same way. In both cases nothing is created, no identity is
+     * consumed and no collection has been touched — there is no partial cohort and no silent skip.
+     *
+     * <p><b>What it does not do.</b> The settlement's aggregate {@link Settlement#population()} is not
+     * moved, and no representation gap is closed: the identities are recorded honestly beside the
+     * aggregate the model already carried, and the disagreement between the two is exactly what
+     * {@link #demographicCoverageOf} exists to show. Reconciling them is a separate decision this
+     * operation deliberately does not make.
+     *
+     * @return the created people, in request order
+     * @throws IllegalArgumentException if a settlement named by any draft does not exist, or if any
+     *     draft's name is one the model refuses
+     */
+    public List<Person> createPeople(List<PersonDraft> drafts) {
+        Objects.requireNonNull(drafts, "drafts");
+        for (PersonDraft draft : drafts) {
+            Objects.requireNonNull(draft, "draft");
+            if (!context.settlements().find(draft.settlementId()).isPresent()) {
+                throw new IllegalArgumentException(
+                        "no settlement with id " + draft.settlementId().value());
+            }
+        }
+        return context.persons().createCohort(drafts);
     }
 
     /**

@@ -93,7 +93,7 @@ command is:
 They are in their own source set, `simulation/src/performanceTest/java`, and have their own task:
 
 ```bash
-./gradlew performanceTest                          # all twelve harnesses, ~4 min
+./gradlew performanceTest                          # all twenty harnesses, ~5 min
 ./gradlew performanceTest --tests "*KinshipCost"  # one of them
 ./gradlew performanceTest --info                   # and read the printed figures
 ```
@@ -1425,6 +1425,59 @@ from this shape, a million identities created one call at a time is hours, again
 million restored in one pass. That is why the birth transaction, the work routine and the daily food
 records are all batched commits, and it is the strongest single constraint on any future demographic
 growth pass.
+
+### Creating a cohort in one commit
+
+Measured 2026-09-27 by the committed `MeasureCohortCreationCostTest` (run with `--info`), the best of
+three rounds on a freshly built world, with the drafts and the fixture built outside the timer. Both
+columns create the same people; only the number of commits differs.
+
+**Two runs of the same harness are recorded, minutes apart on the same machine**, because they
+disagreed by up to 2× on absolute time — and because they disagreed by the same factor on both paths,
+which is what makes the ratio the finding rather than the milliseconds. Each cell is *first run /
+second run*; there is no third number hidden anywhere else.
+
+| | 1,000 | 10,000 | 100,000 | 1,000,000 |
+| --- | ---: | ---: | ---: | ---: |
+| one cohort, total wall time | 0.2 / 0.1 ms | 2.4 / 1.2 ms | — | **383 / 246 ms** |
+| one cohort, per identity | 0.19 / 0.11 µs | 0.24 / 0.12 µs | — | 0.38 / 0.25 µs |
+| repeated single creation, total | 71.6 / 34.8 ms | **5,643 / 2,684 ms** | *extrapolated* | *extrapolated* |
+| repeated single creation, per identity | 71.6 / 34.8 µs | 564 / 268 µs | *extrapolated* | *extrapolated* |
+| ratio between the two paths | 358× / 348× | 2,351× / 2,237× | *extrapolated* | *extrapolated* |
+| canonical `Persons` rebuilds | 1 vs 1,000 | 1 vs 10,000 | 1 vs 100,000 | 1 vs 1,000,000 |
+| elements those rebuilds carry (derived) | 3.0e3 vs 1.5e6 | 3.0e4 vs 1.5e8 | 3.0e5 vs 1.5e10 | 3.0e6 vs 1.5e12 |
+| transient bytes allocated per identity | 317 / 365 B | 309 / 357 B | — | 317 / 365 B |
+
+The absolute figures moved by about 2× between the two runs and the ratios did not move at all (358×
+and 348× at a thousand, 2,351× and 2,237× at ten thousand): what is being observed is the machine's
+throughput on the day, and the property being measured is how many commits the work costs. That is
+also why the baseline stops at 10,000 — the single-record path is quadratic, so 100,000 of them is
+five billion element copies — and the larger rows are marked **extrapolated** rather than run. One
+row is neither measured nor extrapolated but **derived** from the commit shape: one index entry per
+existing person plus two list slots per element, the rebuilt creation-ordered list and the immutable
+snapshot taken of it. It is printed beside the measurement so the shape of the curve can be read from
+the code as well as from the clock, and at 1,000,000 the two derived counts differ by a factor of
+500,000.
+
+Creating a cohort into a world that already holds the same number of people, which is the case the
+quadratic path cannot survive at all (first run / second run again):
+
+| existing | cohort | total wall time | per new identity |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 1,000 | 0.9 / 0.2 ms | 0.86 / 0.25 µs |
+| 10,000 | 10,000 | 4.2 / 2.3 ms | 0.42 / 0.23 µs |
+| 100,000 | 100,000 | 54.4 / 34.3 ms | 0.54 / 0.34 µs |
+
+The per-identity cost does not grow with the size of the world it lands in, which is the acceptance
+property: a hundred thousand new identities in a hundred-thousand-identity world cost 54.4 ms in the
+run where ten thousand identities created one at a time cost 5,643 ms. The harness asserts the
+property that makes this true — one commit, ids contiguous above the population that was already
+there, creation order preserved — rather than a duration, and there is no threshold on the clock.
+
+The harness also asserts what the operation is *not*: every created identity is alive with an unknown
+birth time, no parents, no spouse, `UNASSIGNED` occupation, `AT_SETTLEMENT` location and no active
+projection, so a harness that measured an operation which had invented a birth or a household would
+fail rather than print a number.
 
 ### Persistence
 

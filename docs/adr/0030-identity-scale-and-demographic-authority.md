@@ -2,6 +2,11 @@
 
 Status: proposed (research note; nothing here is implemented)
 
+One prerequisite of the recommendation below now exists: [ADR-0034](0034-cohort-identity-creation.md)
+adds the cohort identity-creation operation that condition 1 asks for. That is the mechanism, not the
+policy — no demographic model, no growth pass and no reconciliation was decided by it, and the
+recommendation and open questions here are unchanged.
+
 ## Why this exists
 
 The model carries two statements about who is present. `Settlement.population` is an aggregate count
