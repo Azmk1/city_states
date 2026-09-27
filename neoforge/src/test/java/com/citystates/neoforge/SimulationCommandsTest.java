@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.citystates.neoforge.persistence.SimulationPersistenceService;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
@@ -293,7 +294,7 @@ class SimulationCommandsTest {
     void statusReportsTheClockTheSchemaTheSubsystemsAndWhetherTheWorldWillBeSaved() {
         WorldSimulation simulation = grownWorld();
 
-        List<String> normal = SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false);
+        List<String> normal = status(simulation, false);
         String normalText = String.join("\n", normal);
 
         assertTrue(normalText.contains("tick 120000 (day 5)"), normalText);
@@ -306,9 +307,34 @@ class SimulationCommandsTest {
         assertTrue(normalText.contains("persistence: normal"), normalText);
 
         // The one line an administrator most needs: this session will not write anything.
-        String readOnlyText = String.join("\n",
-                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, true));
+        String readOnlyText = String.join("\n", status(simulation, true));
         assertTrue(readOnlyText.contains("READ-ONLY"), readOnlyText);
+    }
+
+    /**
+     * The persistence lines exist so an operator can see whether a save is keeping up: prepared behind
+     * requested means the worker is behind, and committed behind requested means the file is knowingly
+     * older than the world. A read-only session has no service at all and must print neither.
+     */
+    @Test
+    void statusReportsThePersistenceGenerationsAndWrites() {
+        WorldSimulation simulation = grownWorld();
+
+        String text = String.join("\n", SimulationCommands.statusLines(simulation,
+                SimulationData.CURRENT_VERSION, false,
+                new SimulationPersistenceService.State(9L, 8L, 8L, 7L, true, 3L, 1L, 0L, 0L, "")));
+
+        assertTrue(text.contains("persistence generations: 9 requested, 8 preparing, 8 prepared, "
+                + "7 committed"), text);
+        assertTrue(text.contains("persistence writes: 3 promoted, 1 prepared on the flushing thread, "
+                + "0 failed"), text);
+
+        String failure = String.join("\n", SimulationCommands.statusLines(simulation,
+                SimulationData.CURRENT_VERSION, false,
+                new SimulationPersistenceService.State(9L, 0L, 8L, 7L, true, 3L, 1L, 2L, 0L,
+                        "could not prepare simulation generation 9: disk full")));
+        assertTrue(failure.contains("2 failed"), failure);
+        assertTrue(failure.contains("last: could not prepare simulation generation 9"), failure);
     }
 
     /**
@@ -320,8 +346,7 @@ class SimulationCommandsTest {
     void statusReportsTheRandomSeedAndThereIsNoCommandToChangeIt() {
         WorldSimulation simulation = grownWorld();
 
-        String text = String.join("\n",
-                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false));
+        String text = String.join("\n", status(simulation, false));
 
         assertTrue(text.contains("random seed: " + simulation.randomSeed()), text);
         assertEquals(SimulationData.DEFAULT_SEED, simulation.randomSeed(),
@@ -1077,8 +1102,13 @@ class SimulationCommandsTest {
     }
 
     private static String statusOf(WorldSimulation simulation) {
-        return String.join("\n",
-                SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, false));
+        return String.join("\n", status(simulation, false));
+    }
+
+    /** The lines {@code /citystates status} prints for a writable session, at this build's schema. */
+    private static List<String> status(WorldSimulation simulation, boolean readOnly) {
+        return SimulationCommands.statusLines(simulation, SimulationData.CURRENT_VERSION, readOnly,
+                new SimulationPersistenceService.State(0L, 0L, 0L, 0L, true, 0L, 0L, 0L, 0L, ""));
     }
 
     /**

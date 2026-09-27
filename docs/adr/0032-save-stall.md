@@ -1,6 +1,9 @@
 # 0032 — The server-thread stall, and whether the file has to change to remove it
 
-Status: proposed (research note; nothing here is implemented)
+Status: accepted 2026-09-27. The recommendation is implemented by
+[ADR-0033](0033-prepared-monolithic-persistence.md); one row of the table below was mislabelled and is
+corrected in place under *Accounting correction: the capture was not in the row*, because the
+measurement it reports is real and only its label was wrong.
 
 ## Why this exists
 
@@ -88,13 +91,44 @@ What the server thread pays, per save, in microseconds. Everything else is backg
 | | server-thread share at 10,000 | at 100,000 | at 1,000,000 | retained while a save is outstanding |
 | --- | ---: | ---: | ---: | ---: |
 | **A** — today: build + validate + encode | 43.7 ms | 393 ms | **4,126 ms** | — |
-| **B** — capture + hand a prepared tag | 0.6 µs | 0.5 µs | **1.0 µs** | 12.3 MiB / 124 MiB / **1,271 MiB** |
-| **D** — capture + hand a prepared file, promote by rename | 0.6 µs + **836 µs** | 0.5 µs + 1,029 µs | 1.0 µs + **1,096 µs** | ~0 (the tag is dropped once written) |
+| **B** — hand a prepared tag *(handoff only: the fixture was already built, see the correction below)* | 0.6 µs | 0.5 µs | **1.0 µs** | 12.3 MiB / 124 MiB / **1,271 MiB** |
+| **D** — hand a prepared file, promote by rename *(handoff + rename; capture excluded)* | 0.6 µs + **836 µs** | 0.5 µs + 1,029 µs | 1.0 µs + **1,096 µs** | ~0 (the tag is dropped once written) |
 | **E** — encoded-record cache | 6.9 ms (scan + assemble) | 8.6 ms | **55 ms** | 6.6 MiB / 66 MiB / **674 MiB** |
 
+Those two rows as originally labelled — and the same figure repeated in the recommendation — omitted
+one stage, which the correction below states in full.
+
+### Accounting correction: the capture was not in the row
+
+The rows above originally read "capture + hand a prepared tag" and "capture + hand a prepared file".
+The **handoff** was measured correctly — a synchronised field assignment and a wake-up, timed on a
+trivial encoder and a one-record fixture so that the mutex and the handover were timed rather than the
+encode beside them — but the **capture was not in the figure**. The harness had already built its
+`SimulationData` before it requested anything, so the generation it handed over was pre-built, and the
+one complete capture this ADR does measure is in the table above this one: **12–29 µs at 10,000,
+146–275 µs at 100,000, 4.2–5.0 ms at 1,000,000 identities**. The honest server-thread share of
+the design was therefore always the capture plus a microsecond of handoff, and at a million identities
+the omitted stage is about **four thousand times** the number the row reported.
+
+What the correction does and does not change:
+
+- **It changes the ceiling, and the recommendation stands on the ceiling rather than on the label.** At
+a million identities the choice is between **4.5 ms** of capture and 4.13 s of encode — 9% of one
+50 ms tick against 82 ticks of stall — and the capture is still about a thousandth of the encode. A
+record that chose this architecture on a four-thousand-times error still chooses it, which is why
+the error is corrected rather than used to reopen the decision.
+- **It sets the floor.** The capture is the one stage that cannot leave the authoritative thread,
+because reading the world is what only that thread may do, so 3.9 ms at a million identities is a real
+lower bound on a non-flushing save until history's defensive `List.copyOf` stops being the whole of a
+capture. That is recorded as the first item under *What would falsify or update this* below.
+- **It is measured again, properly, on the production path.** ADR-0033's harness
+(`MeasurePreparedPersistenceCostTest`) times capture and handoff separately, through the real service,
+and reports 15.8 µs / 157.7 µs / 4.47 ms for the complete request at the three scales.
+
 The row that decides the checkpoint is D. At a million identities the server thread's share of a save
-falls from **4.13 seconds to about 1.1 milliseconds**, and the remaining millisecond is an atomic
-rename — a bounded, predictable operation that does not grow with the world at all. The worker does
+falls from **4.13 seconds to about 1.1 milliseconds of rename plus 4.5 ms of capture** — see the
+correction above — and the rename is a bounded, predictable operation that does not grow with the world
+at all. The worker does
 what it did before: build, validate, encode, compress, `force`, write a candidate file (measured
 6,575 ms at a million identities, entirely off the tick). The file that is promoted is asserted to be
 **byte-identical** to what today's path writes, and to decode to the world that prepared it.
@@ -223,8 +257,9 @@ single file with a whole-world rewrite is still write amplification.
 **Keep the monolithic `simulation.dat`, and move the encode off the server thread by preparing the next
 file ahead of the flush and committing it with one atomic rename.**
 
-1. **Server thread:** capture one frozen generation and hand it over. Measured at 1.0 µs at a million
-   identities, and one thousandth of the cost of encoding it.
+1. **Server thread:** capture one frozen generation and hand it over. Measured at **4.5 ms at a million
+   identities, of which the handoff is about 1 µs** — the capture dominates, and it is one thousandth
+   of the cost of encoding the same generation.
 2. **One bounded persistence worker:** one active encode, one pending generation, newest wins, a
    monotonic published generation. No unbounded queue, no global pool, no daemon thread.
 3. **Prepare the file, retain nothing:** encode, compress, `force` and write a candidate beside the

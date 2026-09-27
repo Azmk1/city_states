@@ -359,6 +359,8 @@ level. Not gameplay, and deliberately not a framework.
 
 ```
 /citystates status                      clock, schema, subsystems, counts, random seed, persistence
+                                        (including the four persistence generations and the
+                                        promoted / fallback / failed write counters)
 /citystates list                        one line per settlement, with population of capacity
 /citystates info <id>                   one settlement, including the history about it
 /citystates labor <settlement-id>       living workers, by occupation kind and by workplace
@@ -464,9 +466,12 @@ node -e "..." # any RCON client: connect, auth with the password above, send "sa
 gzip -dc neoforge/run/world/data/citystates/simulation.dat | xxd | head
 ```
 
-The simulation data file is compressed NBT whose payload should read `data_version: 19` with a
-tick matching how long the server has been running (at most one save interval behind). Restarting
-must log the tick it resumed from, and what it loaded:
+The simulation data file is compressed NBT whose payload should read `data_version: 20` with a
+tick matching how long the server has been running (at most one save interval behind). The write
+path prepares the next file in the background and promotes it by one atomic rename at a flush, so
+the same directory may briefly hold a single `simulation.dat.<n>.prepared` candidate beside
+`simulation.dat` — and only `simulation.dat` is ever read. Restarting must log the tick it resumed
+from, and what it loaded:
 
 ```
 City States simulation started at tick 24000 (data schema v19, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 6 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))

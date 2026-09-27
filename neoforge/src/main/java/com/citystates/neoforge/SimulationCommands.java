@@ -1,5 +1,6 @@
 package com.citystates.neoforge;
 
+import com.citystates.neoforge.persistence.SimulationPersistenceService;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
@@ -330,8 +331,8 @@ public final class SimulationCommands {
         if (active == null) {
             return noSimulation(source);
         }
-        return reply(source,
-                statusLines(active.simulation(), active.dataVersion(), active.readOnlySession()));
+        return reply(source, statusLines(active.simulation(), active.dataVersion(),
+                active.readOnlySession(), active.persistenceState()));
     }
 
     private static int listSettlements(CommandContext<CommandSourceStack> context) {
@@ -1055,7 +1056,8 @@ public final class SimulationCommands {
     // ------------------------------------------------------------------------------------------
 
     /** The lines {@code /citystates status} prints. */
-    static List<String> statusLines(WorldSimulation simulation, int dataVersion, boolean readOnly) {
+    static List<String> statusLines(WorldSimulation simulation, int dataVersion, boolean readOnly,
+            SimulationPersistenceService.State persistence) {
         SimulationTime time = SimulationTime.of(simulation.tickCount());
         List<String> lines = new ArrayList<>();
         lines.add("City States simulation status");
@@ -1081,7 +1083,21 @@ public final class SimulationCommands {
         lines.add("  random seed: " + simulation.randomSeed());
         lines.add("  persistence: " + (readOnly
                 ? "READ-ONLY this session - the save could not be read, so nothing will be written"
-                : "normal - written on the usual schedule and at shutdown"));
+                : "normal - prepared in the background and committed at each flush"));
+        if (persistence != null) {
+            // The generation counters are here because they are the only visible answer to "is a save
+            // keeping up?": prepared behind requested means the worker is behind, and committed behind
+            // requested means the file is knowingly older than the world.
+            lines.add(String.format("  persistence generations: %d requested, %d preparing, "
+                    + "%d prepared, %d committed", persistence.requested(), persistence.preparing(),
+                    persistence.prepared(), persistence.committed()));
+            lines.add("  persistence writes: " + persistence.promotions() + " promoted, "
+                    + persistence.fallbacks() + " prepared on the flushing thread, "
+                    + persistence.failures() + " failed"
+                    + (persistence.lastFailure().isEmpty()
+                            ? ""
+                            : " (last: " + persistence.lastFailure() + ")"));
+        }
         return lines;
     }
 
@@ -1914,10 +1930,18 @@ public final class SimulationCommands {
         return active == null ? null : active.simulation();
     }
 
+    /**
+     * Marks the current world as the generation the next durability flush must commit.
+     *
+     * <p>Called after every command that changes canonical state, so an operator's change is never
+     * waiting on the periodic interval to be worth persisting. It returns immediately: the file is
+     * written at the next flush, which is the cadence this project has always had, and the expensive
+     * half of it now happens on the persistence worker rather than on this thread.
+     */
     private static void activeSave(CommandSourceStack source) {
         ServerSimulation active = ServerSimulation.of(source.getServer());
         if (active != null) {
-            active.save();
+            active.requestSave();
         }
     }
 

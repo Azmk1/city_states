@@ -38,7 +38,7 @@ what they need in order to run at all:
 | | `:simulation:test` | `:simulation:performanceTest` |
 | --- | --- | --- |
 | Source set | `src/test/java` | `src/performanceTest/java` |
-| Test methods | 531 | 16, across 12 harness classes |
+| Test cases | 815 (610 in `:simulation:test`, 205 in `:neoforge:test`) | 16, across 12 harness classes |
 | Worker heap | Gradle default, `-Xmx512m` | `-Xmx4g` |
 | Runs on `build` | yes | no |
 | Duration from clean | ~45 s | ~4 min |
@@ -101,6 +101,7 @@ was nonzero.
 | `MeasureShardedSnapshotCostTest` (adapter) | every record comes back out of the shard files, and sharding rewrites strictly less than the whole payload whenever any shard is untouched — the degenerate one-shard case is asserted to be the only exception | `SimulationDataCodecTest` — the shard payloads are the codec's own encoded output, so a meaningless shard cannot be written |
 | `MeasureSnapshotCaptureCostTest` | a capture hands over the very list instances the world holds rather than copies; a full day plus one of every domain change leaves the captured generation's fingerprint unchanged while a fresh capture differs and the person born after it is absent; the outer lists, nested parent and member lists and a settlement ledger all refuse mutation | `WorldSimulationTest`, `BirthTest`, `LogicalDeathTest`, `OccupationTest`, `SemanticLocationTest`, `ResourceAccountingTest` — the harness drives the same domain operations, so an unmodifiable container that could be written would fail here |
 | `MeasurePreparedSaveCostTest` (adapter) | the prepared document encodes byte-identically to the synchronous one and the promoted file decodes to the world that prepared it and equals what the current path writes; a held-open encoder retains exactly two of fifty generations, coalesces 48 and publishes the newest; the fencing rule allows a newer completion, refuses an equal one and refuses an older one; a drain produces the newest generation and says when it had to encode it on the caller's thread | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, `SimulationDataRoundTripTest` — the candidate's bytes are the production codec's bytes, so a prepared file that differed would fail here |
+| `MeasurePreparedPersistenceCostTest` (adapter) | the measured path is the production path: the capture hands over the list the world holds, the promoted file decodes to the document that prepared it, and a second flush for the same generation writes nothing | `SimulationSnapshotTest.capturingCopiesNothingTheWorldIsHolding`, `PreparedSaveFileTest`, `SimulationPersistenceServiceTest.aFlushThatHasNothingNewToDoCommitsNothing` |
 
 **Nothing was promoted, because nothing needed to be.** Every correctness claim above already had a
 small-form test on `build`, so promoting a copy would have been the duplication this file's rules
@@ -311,6 +312,14 @@ Each of these has at least one test that fails if the property is broken.
 | The simulation owns its own mutation; no public setters | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | The core is free of Minecraft types | `:simulation:checkNoMinecraftReferences` |
 | The world port cannot force-load a chunk or express a global scan | interface shape, documented in [adr/0002](adr/0002-module-boundaries.md) |
+| A captured generation is frozen: it shares the world's lists rather than copying them, and sees nothing committed after it | `SimulationSnapshotTest` |
+| A request is not a write; the file changes only at a flush | `SimulationPersistenceServiceTest`, `PreparedSaveFileTest` |
+| A flush commits the newest requested generation or refuses — it never commits an older one, and never reports success for queued work | `SimulationPersistenceServiceTest` |
+| An older preparation that finishes late can never become authoritative over a newer committed generation | `SimulationPersistenceServiceTest` |
+| One active and one pending generation, with a third request coalescing the second away | `SimulationPersistenceServiceTest` |
+| A failed preparation leaves the previous file valid and does not disable the fallback; a partial candidate is never promoted | `SimulationPersistenceServiceTest` |
+| An abandoned candidate is deleted at startup and never treated as authority; only `simulation.dat` is read | `SimulationPersistenceServiceTest`, `PreparedSaveFileTest` |
+| The prepared file is byte-identical to what the game's own writer produces, and reloads a birth or a day boundary whole | `PreparedSaveFileTest` |
 
 Note the world-port row honestly: it is enforced by the *shape* of `WorldView` — two methods, no
 collections — and by the boundary check on its one implementation using `hasChunk`. No simulation
@@ -669,6 +678,32 @@ What it pins:
 - schema 17 writes `at_work` as a location with no companion reference, a schema 16 document loads
   every person exactly where they were, and a document claiming `at_work` for a person whose
   occupation names no workplace is rejected rather than repaired;
+- **the prepared-save path is one generation, one file** (2026-09-27, Task 33). These are the
+  invariants behind [ADR-0033](adr/0033-prepared-monolithic-persistence.md), and each is stated as
+  the thing that must hold rather than as the code that holds it:
+  - a captured generation hands over the list instances the world holds, and is blind to everything
+    committed after it (`SimulationSnapshotTest`);
+  - a request is not durability: it touches no file, and `commitForFlush` returns `NOTHING_REQUIRED`
+    for a world nobody asked to persist;
+  - a requested generation reaches the file at a flush, by promoting a prepared candidate; a flush
+    with nothing fresh prepares the generation itself rather than committing an older world; a
+    generation the file already holds is never written twice;
+  - N preparing with N+1 and N+2 requested leaves N and N+2 prepared and N+1 coalesced away
+    (asserted by counting what the preparer was actually asked to write, not by inspecting a queue);
+  - a preparation that finishes after a newer generation was committed is never published, and its
+    candidate is deleted rather than left where a later flush could promote it;
+  - a failed preparation leaves the authoritative file exactly as it was, is reported, and does not
+    disable the synchronous fallback; a candidate that was only partly written is never promoted and
+    is reclaimed at the next close;
+  - an abandoned candidate from a previous session is deleted at startup, never read, and never
+    promoted; only `simulation.dat` is authority, and the generation counters begin again at zero;
+  - a shutdown commits the newest required generation, or writes nothing and reports the failure,
+    and stops its worker; a request after the drain is refused and counted;
+  - a prepared file is **byte-for-byte** what the game's own saved-data writer produces, reloads
+    through the game's own reader shape, and carries a birth's person, household membership and fact
+    — and a day boundary's several changed collections — all or nothing (`PreparedSaveFileTest`);
+  - the core still contains no Minecraft type: the generation the worker carries is a
+    `SimulationSnapshot` in `:simulation`, and `checkNoMinecraftReferences` still passes.
 
 ## What the command tests cover, and what they cannot
 
@@ -951,6 +986,54 @@ bytes it must interpret rather than bytes it can assume. Last performed on 2026-
    placement that replaced it and was refused by the model with *person 1 is not the current record in
    this simulation* — a correct refusal of a stale record, found only because the test runs on a real
    server.
+
+10. **Prepared persistence: autosave, `/save-all`, shutdown and restart.** Two dedicated-server runs
+    on 2026-09-27 against the development world (`world-coverage`, `level-name` in
+    `neoforge/run/server.properties`), holding 4 settlements, 143 people, 2 households and 12 facts
+    at schema v20 with seed 424242, driven over RCON. The first run covered load, status, an explicit
+    flush, a vanilla autosave and a shutdown; the second covered the restart and the shutdown flush
+    that follows it.
+    - **Load, with no parse errors and nothing lost.** The first start logged
+      `City States simulation started at tick 578598 (data schema v20, 4 settlement(s), 143
+      person(s), 0 building(s), 2 household(s), 12 historical fact(s), 6 subsystem(s), seed=424242,
+      persistent=true, invalidated projection(s)=0, ...)`. No migration, no error, no exception.
+    - **The new diagnostics, and a worker that is ahead of the file.** `/citystates status` reported
+      `persistence: normal - prepared in the background and committed at each flush`,
+      `persistence generations: 6 requested, 0 preparing, 6 prepared, 5 committed` and
+      `persistence writes: 2 promoted, 0 prepared on the flushing thread, 0 failed` — that is, six
+      generations asked for, six prepared, five committed, and two flushes that each promoted a
+      candidate rather than encoding anything themselves. **No duplicate writes**, and the file was
+      never ahead of the state that asked for it.
+    - **`/save-all flush` promotes.** Before the command: `1 requested, 0 preparing, 1 prepared, 0
+      committed`. After it: `0 prepared, 1 committed, 1 promoted, 0 failed`, with the log line
+      `Simulation file committed at tick 580245 by promoting a prepared file (generation 1)`.
+    - **Vanilla autosave, on the game's own cadence.** Five minutes in, with no `/save-all` involved,
+      the game's autosave posted the flush hook and the log read
+      `Simulation file committed at tick 584597 by promoting a prepared file (generation 5)`. The
+      cadence is the game's, unchanged, and the preparation was already waiting for it.
+    - **Shutdown commits the newest generation, and now says so.** The second run's `stop` produced
+      `Simulation file committed at tick 588006 by a synchronous preparation, because nothing fresh
+      was prepared (generation 3)`. That is the fallback working as designed: shutdown requests the
+      world *as it is now* and flushes immediately, so nothing had been prepared for that generation
+      yet, and the flush did the work itself rather than committing generation 2. Both runs ended with
+      `BUILD SUCCESSFUL`, zero error/exception/severe lines, and a data directory holding **only**
+      `simulation.dat` — every candidate and temporary file reclaimed. The generation the file held
+      was `simulation.dat.<n>.prepared`'s promoted content, never the candidate itself.
+    - **Restart reads exactly the committed generation.** The next start logged
+      `City States simulation started at tick 586379 (data schema v20, 4 settlement(s), 143 person(s),
+      0 building(s), 2 household(s), 12 historical fact(s), 6 subsystem(s), seed=424242, ...)` with no
+      upgrade and no error: the tick the shutdown flush wrote, the same population, the same history
+      and the same households. The generation counters began again at zero, as designed — they are a
+      session's bookkeeping and nothing about them is read back from the directory.
+
+    **This step found a defect no unit test had.** The first run's shutdown silently committed without
+    logging: the drain inside `SimulationPersistenceService.close()` performs a promote-or-fall-back
+    commit, and only `ServerSimulation.flushPersistence` reported one — so the most important write of
+    a session was the only one that produced no line. The fix is that `onServerStopping` now requests
+    the newest generation, flushes it explicitly (logged like any other flush) and then closes the
+    service, which finds the generation already committed and writes nothing. The second run above is
+    the run that shows the resulting line, and it is the run that made the fallback's real-server
+    behaviour visible as well.
 
 This layer earned its keep on the first run. Loading a real v2 world is what revealed that an empty
 `history` was being omitted from every file the mod wrote, because DFU's `optionalFieldOf(name,

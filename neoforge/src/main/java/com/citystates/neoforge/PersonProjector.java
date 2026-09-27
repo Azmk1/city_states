@@ -83,7 +83,7 @@ final class PersonProjector {
         PersonProjectionEntity npc = CityStatesMod.PERSON_PROJECTION.get().create(level, EntitySpawnReason.COMMAND);
         if (npc == null) {
             active.simulation().dematerializePerson(id);
-            active.save();
+            active.requestSave();
             throw new IllegalStateException("Minecraft could not create a villager projection");
         }
 
@@ -91,7 +91,7 @@ final class PersonProjector {
         if (!level.noCollision(npc, npc.getBoundingBox())) {
             npc.discard();
             active.simulation().dematerializePerson(id);
-            active.save();
+            active.requestSave();
             throw new IllegalStateException("Minecraft position " + position.toShortString()
                     + " is obstructed; person " + id.value() + " remains at the same semantic location");
         }
@@ -106,14 +106,14 @@ final class PersonProjector {
 
         if (!level.addFreshEntity(npc)) {
             active.simulation().dematerializePerson(id);
-            active.save();
+            active.requestSave();
             throw new IllegalStateException("Minecraft refused the person projection at " + position.toShortString());
         }
         loadedProjectionByPerson.put(person.id(), npc.getUUID());
         if (automatic) {
             acquireAutomatic(person.id());
         }
-        active.save();
+        active.requestSave();
         return new MaterializationResult(person, npc, true);
     }
 
@@ -159,7 +159,7 @@ final class PersonProjector {
             loadedProjectionByPerson.remove(id);
         }
         releaseAutomatic(id);
-        active.save();
+        active.requestSave();
         return new DematerializationResult(person, removed);
     }
 
@@ -204,7 +204,7 @@ final class PersonProjector {
         }
         forgetIfOwned(entity);
         releaseAutomatic(metadata.personId());
-        active.save();
+        active.requestSave();
     }
 
     @SubscribeEvent

@@ -6,6 +6,7 @@ import com.citystates.simulation.building.BuildingProjection;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
+import com.citystates.simulation.data.SimulationSnapshot;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
@@ -1135,6 +1136,27 @@ public final class WorldSimulation {
      */
     public void restoreTick(long restoredTick) {
         context.setTime(SimulationTime.of(restoredTick));
+    }
+
+    /**
+     * Freezes everything the world currently is, as one value, for something outside the simulation
+     * to carry away — in practice, to be validated and written by persistence.
+     *
+     * <p>This is the whole of what the server thread has to do to make a save possible under a design
+     * where the expensive half happens elsewhere: take the clock, the seed and the list instances the
+     * collections are already holding. Nothing is copied except history, whose append-in-place
+     * representation makes a read an O(n) copy, and nothing is validated — the caller decides where to
+     * pay for that, by calling {@link SimulationSnapshot#document()} wherever it is affordable.
+     *
+     * <p>The result is immutable and sees nothing that happens afterwards: a later commit replaces a
+     * record in a new list, and the snapshot is still pointing at the list it was taken from. It holds
+     * no reference to this simulation, so it is safe to read from another thread, and reading it cannot
+     * change the world. Whether a snapshot is ever taken is the caller's decision: nothing here
+     * persists, schedules or retains anything by itself.
+     */
+    public SimulationSnapshot captureSnapshot() {
+        return new SimulationSnapshot(tickCount(), randomSeed(), settlements().all(), persons().all(),
+                buildings().all(), households().all(), history().all());
     }
 
     /** Advances the simulation by exactly one tick. */

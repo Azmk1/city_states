@@ -191,7 +191,7 @@ final class BuildingProjector {
         // One write for the whole cycle, and none at all when nothing changed anywhere. A poll that
         // only re-reads a finished or unreachable city costs no save.
         if (changed) {
-            active.save();
+            active.requestSave();
         }
         return placed;
     }

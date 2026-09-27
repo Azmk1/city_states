@@ -224,34 +224,44 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 
 ## When it is written
 
-The simulation calls `setDirty()` whenever it has new data to persist, but it never forces a world
-save. The file is flushed when the game flushes dirty saved data:
+The simulation does not write the file, and it does not mark anything dirty. Once a minute the glue
+**captures one frozen generation** of the world — the clock, the seed and the list instances the
+collections are already holding — and hands it to the persistence service, which validates it, encodes
+it, compresses it, forces it and writes it as a candidate file on its own thread. The file itself is
+replaced at a flush the game performs:
 
 - **Vanilla autosave**, every `AUTOSAVE_INTERVAL = 6000` ticks (~5 minutes of real time) —
   `MinecraftServer.java`;
 - **an explicit save**, e.g. `/save-all`, or `save-all flush` over RCON;
 - **server shutdown**.
 
-The rhythm is deliberate: `save()` in the glue runs once a minute so the dirty flag is set promptly
-and the tick loop does no I/O, and the game decides when it is worth touching the disk. Forcing a
-full world save every minute would be exactly the cost this project is designed to avoid, and the
-most a hard crash can lose is a few minutes of simulation.
+At such a flush the promotion happens inside the game's own `saveAllChunks`, through the
+`LevelEvent.Save` hook, and it takes one of two shapes: promote the candidate for the newest requested
+generation by an atomic rename (about 1 ms, whatever the world weighs), or — when nothing fresh was
+prepared — prepare and commit on the flushing thread, which costs what a save used to cost and is what
+keeps a flush from ever committing a world older than the one it was asked for. Either way a flush that
+returns has made the newest requested generation durable, which is why `/save-all` still cannot report
+success for work that is merely queued. See
+[ADR-0033](adr/0033-prepared-monolithic-persistence.md) for the ownership split and the generation
+model.
 
-**What that rhythm costs is measured, and it is not free.** A whole-world save is about 0.6 ms of
-server thread at the current 143-identity development world (arithmetic on the measured per-identity
-cost), and at a million identities it is 11.08 s of
-work — 4.31 s of it blocking the server thread and the rest compression, fsync and rename on the I/O
-pool — for a write that changes nothing at all in a quiet interval, and rewrites the whole 22.78 MB
-file for a one-record change. The stage-by-stage figures, the dirty-state distributions and the
-extrapolated identity counts at which each budget is exhausted are in
-[PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the architecture
-this implies, and the thresholds that should trigger it, are in
-[ADR-0031](adr/0031-persistence-scale.md). **The first of those budgets to run out is the server-thread
-half**, which crosses one 50 ms tick at roughly 11,600 identities; [ADR-0032](adr/0032-save-stall.md)
-measures whether that half can move off the thread while this file stays exactly what it is — one
-`simulation.dat`, one atomic rename, the same bytes — and recommends that it can, by preparing the next
-file in the background and promoting it. It is a recommendation, not an implementation. Nothing about
-the cadence is changed today.
+The durability *moments* are therefore exactly what they were, and the cadence is unchanged: the
+glue's tick calls only capture a generation, the worker does the I/O off the tick, and the game still
+decides when it is worth replacing the file. Forcing a full world save every minute would be exactly
+the cost this project is designed to avoid, and the most a hard crash can lose is still a few minutes of
+simulation.
+
+**What that rhythm costs is measured, and it is not free.** A whole-world save is 11.08 s of work at a
+million identities — 4.31 s of which used to block the server thread, encoding the entire document
+before the write could even start, and it crossed one 50 ms tick at roughly 11,600 identities. That
+half has now moved off the thread: what the server thread pays is the capture (3.9 ms at a million
+identities, of which history's defensive copy is nearly all) and, at a flush, one rename (~1 ms at
+every scale). Nothing about the file, the schema or the moment it becomes durable changed. The
+stage-by-stage figures are in
+[PERFORMANCE.md](PERFORMANCE.md#what-the-production-path-costs-capture-included) and
+[ADR-0033](adr/0033-prepared-monolithic-persistence.md); the *remaining* problem — a one-record change
+still rewriting the whole 22.78 MB document — is unchanged and deferred to
+[ADR-0031](adr/0031-persistence-scale.md), which sets the thresholds for it.
 
 **The autonomous subsystems add almost no persisted state of their own.** Every one of them is a
 function of what is already on disk plus the tick: population and subsistence capacity are
@@ -318,36 +328,53 @@ in Minecraft 26.2 / NeoForge 26.2.0.88 — and three labels are used deliberatel
 guarantee** has a test in this repository, an **implementation property** is true of the code as
 written but is not defended by a test here, and an **assumption** is something nobody has checked.
 
+### Who owns what
+
+Four things have to be true at once, and each has exactly one owner. The split is the whole design; the
+code that implements it is `SimulationPersistenceService` and `SimulationSnapshot`.
+
+| | Owner | Notes |
+| --- | --- | --- |
+| **Snapshot request** | The server thread | `WorldSimulation.captureSnapshot()` copies nothing but history's list; the glue calls it at its 1,200-tick interval and at the deliberate command paths that already asked for a save. A request is not durability. |
+| **Preparation** | One bounded worker thread (`citystates-persistence`) | Validates (`SimulationSnapshot.document()`), encodes, compresses, `force`s and writes a candidate beside the file. It reads a frozen generation and a path, and nothing else — no Minecraft type, no domain operation, no clock. |
+| **Durable commit** | The server thread, inside a flush the game performs | Promotes a prepared candidate by one atomic rename, or prepares and commits synchronously when nothing fresh was prepared. Never waits for the worker, and never commits an older world. |
+| **Dirty acknowledgement** | Nobody: the record is deliberately never dirty | The game's own encoder is switched **off** for this file rather than left running beside ours, and a record found dirty at a flush is logged as an error and cleared. |
+
 ### The pipeline, in order
 
-1. **A snapshot is built in memory.** `ServerSimulation.save` constructs one `SimulationData` from the
-   live lists and hands it to `SavedData.applyData`, which replaces the stored value and marks it dirty
-   only when the new document is not equal to the old one. No record is copied: the lists are already
-   immutable, and `List.copyOf` returns the same instance. *Tested guarantee:* the document shares the
-   live model's lists rather than copying them.
-2. **The dirty flag alone writes nothing.** The glue's call every 1,200 ticks does no I/O at all
-   *(implementation property)*; the file is touched when the game flushes dirty saved data.
-3. **On a flush, every dirty document is encoded — on the server thread.** `saveAndJoin` (an explicit
-   flush) and `scheduleSave` (autosave) both call `collectDirtyTagsToSave`, which runs the codec in
-   full in the calling thread and clears the dirty flag *before* the write starts. *(Implementation
-   property; measured in
-   [PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites) — at a million
-   identities this is 4.31 s of server thread.)*
-4. **The bytes are written on the I/O pool.** NeoForge's `IOUtilities.writeNbtCompressed` creates a
-   temporary file beside the target, writes the gzip stream, `force(true)`s it, and then
-   `Files.move(..., ATOMIC_MOVE)`s it over `simulation.dat`, falling back to a replace where the
-   filesystem does not support an atomic move. *(Implementation property.)*
-5. **Load** decodes, migrates, restores and validates, and any failure pre-empts the whole session's
-   writes.
+1. **A generation is captured in memory.** `ServerSimulation.requestSave` calls
+   `WorldSimulation.captureSnapshot()`, which takes the clock, the seed and the list instances the
+   collections are already holding. No record is copied; `List.copyOf` on an already-immutable list
+   returns the same instance, and the one exception is `WorldHistory.all()`, which is a defensive copy.
+   *Tested guarantee:* a captured generation shares the live model's lists rather than copying them, and
+   is blind to everything that happens after it.
+2. **The capture alone writes nothing, and marks nothing dirty.** The glue's call every 1,200 ticks does
+   no I/O at all *(implementation property)*; it makes the generation the one the next flush will commit.
+3. **A preparation happens on the worker.** The service's `SavePreparer` — `CodecSavePreparer` in
+   production — validates the generation by building its document, encodes it with the same codec a load
+   uses, wraps it exactly as the game's own writer does, and writes it with `IOUtilities` beside the
+   live file, under a generation-stamped name (`simulation.dat.<n>.prepared`). *(Tested: the resulting
+   bytes are identical to the game's own.)*
+4. **On a flush, the newest requested generation is committed.** `LevelEvent.Save` is posted inside
+   `ServerLevel.save`, which autosave, `/save-all` and shutdown all call; the hook promotes the prepared
+   candidate with `Files.move(..., ATOMIC_MOVE)` (falling back to a replace where the filesystem has no
+   atomic move), or prepares and commits on the flushing thread if no fresh candidate exists. *(Tested
+   guarantee: a stale candidate is never promoted, a failed preparation leaves the previous file
+   untouched, and a flush never reports success for queued work.)*
+5. **Load** is unchanged and is still the game's own: the registered `SavedData` reads and decodes the
+   file, the migration chain runs in memory, and any failure pre-empts the whole session's writes. The
+   read path is the only thing the record is for.
+6. **Candidates are never authority.** A candidate left behind by a crash is deleted when the next
+   session starts, and only `simulation.dat` is ever read. *(Tested guarantee.)*
 
 ### What a crash leaves
 
 | Crash point | On disk afterwards | Loss |
 | --- | --- | --- |
-| before the snapshot is built | the previous `simulation.dat`, untouched | simulation progress since the last flush |
-| during `SimulationData` validation, or during encoding | the previous file, untouched | as above |
-| during the temporary write or the `force` | the previous file, untouched, plus an abandoned `simulation.dat*.neoforge-tmp` | as above |
-| during the rename | the previous file or the new one, never a mixture *(implementation property: an atomic rename; where `ATOMIC_MOVE` is unsupported NeoForge falls back to a non-atomic replace, and in that window this can be a truncated file)* | as above, or nothing |
+| before a generation is captured | the previous `simulation.dat`, untouched | simulation progress since the last flush |
+| after capture, before any preparation | the previous file, untouched | as above |
+| during validation, encoding, compression or the candidate write | the previous file, untouched, plus a partial `simulation.dat.<n>.prepared` and/or an abandoned `simulation.dat*.neoforge-tmp` | as above; both leftovers are deleted at the next start, and the game's own load-time cleanup already removes the temporary files |
+| during the rename (the commit) | the previous file or the new one, never a mixture *(implementation property: an atomic rename; where `ATOMIC_MOVE` is unsupported NeoForge falls back to a non-atomic replace, and in that window this can be a truncated file)* | as above, or nothing |
 | between the rename and the next flush | the new file | nothing |
 | at any point in another saved-data file's write | each file is internally consistent; two files may be a generation apart | as above for this file |
 
@@ -357,14 +384,17 @@ logical operation that changes a person, a household and history together is one
 document is replaced in one step. That is the property which makes a database-free persistence design
 viable here, and it is also the property a future sharded format has to buy back explicitly — see
 [ADR-0031](adr/0031-persistence-scale.md). A prepared file keeps it: the commit is still one rename, so
-the table above is unchanged, except that a candidate left behind by a crash has to be ignored and
-reclaimed rather than trusted — see [ADR-0032](adr/0032-save-stall.md).
+the table above is unchanged, except that a candidate left behind by a crash is ignored and **deleted**
+rather than trusted — the service reclaims every `simulation.dat.*.prepared` and `.fallback` in the
+directory when a session starts, and only `simulation.dat` is ever read. See
+[ADR-0033](adr/0033-prepared-monolithic-persistence.md).
 
-**The dirty flag is cleared before the write completes** *(implementation property)*. A crash after the
-flag is cleared but before the rename leaves a file one generation old and a state that believes it has
-been saved — except that the glue re-marks it within one save interval, because the document carries
-the tick and the tick always changes. The window is therefore bounded by the glue's 1,200 ticks, not by
-the next unrelated change.
+**The durability point of this file is now the rename, and it happens inside the flush** *(tested
+guarantee)*. That is worth stating because it is the one thing this design changes about the contract's
+shape: the game's own dirty flag is not involved for this file at all, so there is no window in which
+some other layer believes the world was saved. A crash between a request and a flush still loses up to
+one interval of simulation — the capture is not a write — and the glue re-requests within one save
+interval, because the generation carries the tick and the tick always changes.
 
 **An unreadable file starts an empty world in memory, and writes nothing** *(tested guarantee)*. The
 session keeps the file for inspection and refuses to save, so what is on disk is preserved; what an
@@ -374,10 +404,12 @@ repaired and nothing is partially applied.
 ### What a migration does to the file
 
 `SimulationDataMigrations.migrate` runs in memory on what was decoded, so the file on disk is the old
-schema until the next flush. Because the migrated document differs from the one that was read, the
-glue marks it dirty and the next flush writes the normalised file *(implementation property)*. A crash
-before that leaves the old file, and the next start repeats the same migration from the same bytes —
-safe precisely because a step invents nothing and produces the same result twice. **An old schema is
+schema until the next flush. When a migration (or an invalidation of stored projections) changed the
+state at startup, the glue **requests a save immediately**, so the generation the next flush commits is
+the migrated one and the file is normalised rather than left in the old schema *(implementation
+property; the request is a capture, and the write still happens at the game's flush)*. A crash before
+that leaves the old file, and the next start repeats the same migration from the same bytes — safe
+precisely because a step invents nothing and produces the same result twice. **An old schema is
 stamped in memory at startup and rewritten at the next flush, not immediately on load.**
 
 ### Determinism of the file
@@ -517,6 +549,9 @@ the first. The physical Minecraft entity has its own native persistence and is n
 | A birth fact naming a person the document does not hold, or whose `at` disagrees with that person's `birth_tick` | Same as above. The fact and the world must agree about when somebody was born; a file holding two answers is not resolved by keeping either. |
 | Two birth facts for one person | Same as above. A person is born once, and the only writer of a birth fact creates the identity it describes, so a second fact is a document the model cannot have produced. |
 | A death fact naming a person the document does not hold | Same as above. History is a record about the people in the file, and a fact about somebody the world lost rather than buried is corrupt. |
+| A background preparation fails (out of space, an unreadable directory, a validation refusal) | Logged and counted, and the authoritative file is untouched. The generation is not published as prepared, so the next flush prepares the document itself rather than committing an older world: **one failure never disables the fallback**. Nothing about it reaches simulation state. |
+| A flush cannot promote or prepare | `FAILED` is reported and logged with an explicit stale-file warning, and the previous file stays valid. A shutting-down server therefore writes nothing and says so rather than reporting success. |
+| A partial candidate, or one left by a crashed session | Never promoted, never read, and deleted at the next start of a session. Only `simulation.dat` is authority. |
 
 The common rule: a file we do not fully understand is never written over. The cost is one session of
 simulation progress and a log line for the operator; the alternative is silently replacing a
@@ -625,6 +660,32 @@ counts it loaded:
 ```
 City States simulation started at tick 648364 (data schema v20, 2 settlement(s), 41 person(s), 0 building(s), 1 household(s), 9 historical fact(s), 6 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: 0 with a home, 1 without, 7 member(s))
 ```
+
+**The persistence path itself is visible from the console, and worth watching.** `/citystates status`
+reports the four generations and the write counters, so a world whose `prepared` is behind `requested`
+has a worker that is behind, and a world whose `fallbacks` climbs is a world whose flushes keep arriving
+before a preparation finished. The directory should hold `simulation.dat` and, between a preparation and
+the next flush, exactly one `simulation.dat.<n>.prepared` — never a second candidate, never a
+`*.neoforge-tmp`, and never a candidate that outlives a clean stop. Observed on 2026-09-27 against the
+development world at five minutes of runtime, `save-all flush` over RCON, a shutdown and a restart:
+
+```
+  persistence: normal - prepared in the background and committed at each flush
+  persistence generations: 6 requested, 0 preparing, 6 prepared, 5 committed
+  persistence writes: 2 promoted, 0 prepared on the flushing thread, 0 failed
+
+Simulation file committed at tick 580245 by promoting a prepared file (generation 1)
+Simulation file committed at tick 584597 by promoting a prepared file (generation 5)   <- vanilla autosave
+Simulation file committed at tick 588006 by a synchronous preparation, because nothing fresh was
+    prepared (generation 3)                                                            <- shutdown
+```
+
+The shutdown line is the interesting one and it is the fallback, correctly: shutdown requests the world
+as it is *now* and then flushes immediately, so nothing had been prepared for that generation yet and
+the flush did the work itself rather than committing the previous generation. A restart then read
+`tick 586379 (data schema v20, 4 settlement(s), 143 person(s), ... 12 historical fact(s), 6
+subsystem(s), seed=424242)` with no upgrade and no fact lost, and the directory held only
+`simulation.dat` afterwards.
 
 **The strongest check available today** is to hand-write the previous schema's file and let the real
 server migrate it, because that exercises the loader, the codec, the migration chain and the write

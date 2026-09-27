@@ -50,6 +50,8 @@ has an argument attached.
                 ├── Households / Household           state, never ticked; members + optional home
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
+                ├── SimulationSnapshot               one frozen generation: the clock, the seed and
+                │                                     the list instances, validated nowhere
                 └── SimulationData + migrations      the persisted projection
                     ^
                     | implementation dependency
@@ -64,6 +66,10 @@ has an argument attached.
               MinecraftWorldView read-only adapter onto one level
               HouseholdSummary   the one phrasing of how a world's households stand
               SimulationDataCodec maps SimulationData to NBT
+              SimulationPersistenceService  owns the file: one bounded worker prepares the next
+                                  candidate, the server thread promotes it at a flush
+              CodecSavePreparer   the only place that turns a generation into bytes
+              SavedSimulationState the read path: the registered, deliberately clean record
               SimulationCommands  gamemaster-gated inspection and founding
 ```
 
@@ -284,15 +290,23 @@ is never overwritten: the loader starts fresh, logs, and suppresses writes for t
 **Current, and measured.** The whole world is one NBT compound in one file, replaced by one atomic
 rename, which is what makes a logical operation that changes a person, a household and history
 together atomic without a database. What that costs is recorded rather than assumed: a save is 22.8
-compressed bytes per identity and ~11 µs of work per identity, two fifths of which is on the server
-thread, and a one-record change rewrites the entire file. The stage-by-stage figures, the dirty-state
-distributions by workload, and the identity counts at which the format stops being affordable are in
-[PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the recommended
-successor — bounded immutable shards committed by one manifest swap, not built yet — is
-[ADR-0031](adr/0031-persistence-scale.md). The first budget to run out is the server-thread half of
-the encode, so [ADR-0032](adr/0032-save-stall.md) measures removing just that — an immutable
-generation captured on the server thread, encoded and written as a candidate file by one bounded
-worker, and committed by the same atomic rename — and recommends it, unchanged format and all.
+compressed bytes per identity and ~11 µs of work per identity, and a one-record change rewrites the
+entire file. The stage-by-stage figures, the dirty-state distributions by workload, and the identity
+counts at which the format stops being affordable are in
+[PERFORMANCE.md](PERFORMANCE.md#the-durability-pipeline-and-what-one-save-rewrites); the successor for
+the remaining problem — bounded immutable shards committed by one manifest swap, not built yet — is
+[ADR-0031](adr/0031-persistence-scale.md).
+
+**Current: the encode is off the server thread.** The first budget to run out was the server-thread
+half of the encode, about 11,600 identities at one 50 ms tick, so [ADR-0032](adr/0032-save-stall.md)
+measured removing just that and [ADR-0033](adr/0033-prepared-monolithic-persistence.md) implemented it:
+the server thread captures one immutable generation, one bounded worker validates, encodes, compresses
+and writes the next file as a candidate, and a flush promotes it with the same atomic rename the format
+always used. The file, the schema, the cadence and the crash semantics are unchanged — that is the point
+of the change — and what the server thread now pays is the capture (3.9 ms at a million identities,
+nearly all of it history's defensive copy) and one rename at a flush (~1 ms at every scale). Write
+amplification is untouched and still deferred to sharding, which should reuse this capture / prepare /
+commit boundary rather than bypass it.
 
 ### Clients never own canonical simulation state
 
@@ -422,11 +436,11 @@ Not "planned" — absent, with an argument recorded:
   sourcing and is still declined: sharded snapshots committed by a manifest swap buy the same crash
   consistency with no replay, no compaction and no second migration surface
   ([ADR-0031](adr/0031-persistence-scale.md)).
-- **No background persistence worker yet.** [ADR-0032](adr/0032-save-stall.md) recommends one — a
-  frozen generation encoded and written ahead of the flush, promoted by the existing atomic rename —
-  but the measured server-thread stall is under a millisecond at today's 143 identities, and taking
-  over the flush is a decision to make when the stall is real rather than in advance. The simulation
-  thread stays the only writer of canonical state whether or not the worker exists.
+- **No second persistence worker, and no pool.** There is exactly one bounded worker
+  ([ADR-0033](adr/0033-prepared-monolithic-persistence.md)): one active preparation, one pending
+  generation, a third request coalescing the second away, and no unbounded queue. A pool, a second
+  encoder or a per-shard worker would each need a measurement and a decision, and the simulation thread
+  stays the only writer of canonical state.
 - **No encoded-record cache and no retained encoded document.** Both were measured and both are
   declined on retained memory: caching the encoded form of a million identities costs 674 MiB on top
   of the model, and retaining one prepared document costs 1.27 GiB, against a 22.78 MB compressed file

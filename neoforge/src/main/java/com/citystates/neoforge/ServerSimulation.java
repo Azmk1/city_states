@@ -1,6 +1,8 @@
 package com.citystates.neoforge;
 
+import com.citystates.neoforge.persistence.CodecSavePreparer;
 import com.citystates.neoforge.persistence.SavedSimulationState;
+import com.citystates.neoforge.persistence.SimulationPersistenceService;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
@@ -18,12 +20,16 @@ import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
+import java.nio.file.Path;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.storage.LevelResource;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.event.level.LevelEvent;
 import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
@@ -58,9 +64,20 @@ public final class ServerSimulation {
     private final BuildingProjector buildingProjector;
     private final boolean persistent;
 
-    private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState, boolean persistent) {
+    /**
+     * The durability service that owns the simulation file, or {@code null} in a read-only session.
+     *
+     * <p>Null is not a missing dependency: a session that could not read its save is a session with no
+     * write path at all, and the null is how that is expressed rather than a flag checked at every call
+     * site. See {@link #onServerStarting}.
+     */
+    private final SimulationPersistenceService persistence;
+
+    private ServerSimulation(WorldSimulation simulation, SavedSimulationState savedState,
+            SimulationPersistenceService persistence, boolean persistent) {
         this.simulation = simulation;
         this.savedState = savedState;
+        this.persistence = persistence;
         this.persistent = persistent;
         this.personProjector = new PersonProjector();
         this.personInterest = new PersonInterest(personProjector);
@@ -80,6 +97,7 @@ public final class ServerSimulation {
         Households households = Households.empty();
         WorldHistory history = WorldHistory.empty();
         boolean persistent = true;
+        boolean migrated = false;
         try {
             SimulationData onDisk = savedState.data();
             restored = SimulationDataMigrations.migrate(onDisk);
@@ -91,9 +109,8 @@ public final class ServerSimulation {
             if (onDisk.dataVersion() != restored.dataVersion()) {
                 CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
                         onDisk.dataVersion(), restored.dataVersion());
+                migrated = true;
             }
-            // Normalise the file to the schema this build writes (a no-op unless a migration ran).
-            savedState.applyData(restored);
         } catch (RuntimeException e) {
             // Not a crash: starting a fresh simulation is recoverable, destroying somebody's world
             // data is not. So we keep the bad file exactly as it is and refuse to write this
@@ -139,12 +156,28 @@ public final class ServerSimulation {
         simulation.restoreTick(restored.tick());
         int invalidatedProjections = simulation.recoverPersonProjections();
 
-        ServerSimulation active = new ServerSimulation(simulation, savedState, persistent);
+        // The durability service owns the file from here on, and it is created only for a session that
+        // is allowed to write: an unreadable save leaves the file exactly as it is, which means having no
+        // writer at all rather than a writer that is careful.
+        SimulationPersistenceService persistence = persistent
+                ? new SimulationPersistenceService(simulationFile(server), new CodecSavePreparer(),
+                        (message, cause) -> CityStatesMod.LOGGER.error(
+                                "Simulation persistence: {}", message, cause))
+                : null;
+
+        ServerSimulation active = new ServerSimulation(simulation, savedState, persistence, persistent);
+        // Now that this record is only how the file is read, it must not be dirty: a dirty record is one
+        // the game's flush encodes and writes itself, which would put a second, slower writer on the same
+        // file. It can be dirty here without anybody asking — the storage dirties the record it creates
+        // when a file is missing or unreadable — so the guarantee is made explicitly, every session.
+        savedState.keepClean();
         ACTIVE.put(server, active);
-        if (persistent && invalidatedProjections > 0) {
-            // Persist the conservative restart decision immediately. If the process dies before the
-            // periodic save, the next startup safely repeats the same invalidation.
-            active.save();
+        if (persistent && (invalidatedProjections > 0 || migrated)) {
+            // Persist the conservative restart decision immediately, and normalise a migrated file to the
+            // schema this build writes. Both are the same request: make the state the world is in now the
+            // generation the next flush commits. If the process dies before that flush, the next startup
+            // repeats the same invalidation (or migration) safely.
+            active.requestSave();
         }
         CityStatesMod.LOGGER.info(
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
@@ -180,19 +213,55 @@ public final class ServerSimulation {
         active.buildingProjector.tick(active, event.getServer());
 
         if (active.persistent && active.simulation.tickCount() % SAVE_INTERVAL_TICKS == 0L) {
-            active.save();
+            active.requestSave();
         }
     }
 
     /**
-     * Save before the server's data storage closes. ServerStoppedEvent is too late in the current
-     * NeoForge lifecycle to guarantee that a newly dirtied SavedData is flushed.
+     * Makes the simulation's file durable inside a flush the game is already performing.
+     *
+     * <p>{@code LevelEvent.Save} is posted inside {@code ServerLevel.save}, which every flush path
+     * ({@code MinecraftServer.saveAllChunks}) calls before it writes saved data — for autosave, for
+     * {@code /save-all} and for shutdown alike. So this hook is a durability flush rather than a timer:
+     * when it returns, the simulation's file holds the newest generation the server asked for, and the
+     * command or the autosave that triggered it can report success truthfully.
+     *
+     * <p>It fires once per level, and the extra firings are harmless: the second one finds the required
+     * generation already committed and does nothing.
+     */
+    @SubscribeEvent
+    public static void onLevelSave(LevelEvent.Save event) {
+        if (!(event.getLevel() instanceof ServerLevel level)) {
+            return;
+        }
+        ServerSimulation active = ACTIVE.get(level.getServer());
+        if (active != null) {
+            active.flushPersistence();
+        }
+    }
+
+    /**
+     * Make the newest generation durable and drain the persistence service before the server's data
+     * storage closes.
+     *
+     * <p>ServerStoppedEvent is too late in the current NeoForge lifecycle: by then the storage is
+     * closed, and the point of this hook is that the newest canonical generation is on disk before
+     * anything starts shutting down. The newest state is requested first, so what gets committed is the
+     * world as it is now rather than as it was at the last interval — the same thing the previous design
+     * did by marking the record dirty on the way out.
+     *
+     * <p>The flush is explicit rather than left to the drain inside {@code close}, and that is deliberate:
+     * a commit performed by the drain is a commit nothing reports, and a shutdown is exactly the moment
+     * where "which generation is on disk" is worth a line in the log. Both do the same thing, so the
+     * second one finds the generation already committed and writes nothing.
      */
     @SubscribeEvent
     public static void onServerStopping(ServerStoppingEvent event) {
         ServerSimulation active = ACTIVE.get(event.getServer());
         if (active != null) {
-            active.save();
+            active.requestSave();
+            active.flushPersistence();
+            active.closePersistence();
         }
     }
 
@@ -200,24 +269,101 @@ public final class ServerSimulation {
     public static void onServerStopped(ServerStoppedEvent event) {
         ServerSimulation active = ACTIVE.remove(event.getServer());
         if (active != null) {
-            active.save();
+            active.closePersistence();
         }
     }
 
-    /** Saves the current logical projection and marks the SavedData dirty. */
-    void save() {
-        if (!persistent) {
+    /**
+     * Makes the current world the generation the next flush will commit, and returns immediately.
+     *
+     * <p>This is what used to be "save": the deliberate request that the state as of right now is worth
+     * persisting. It is called from the world's own interval and from the commands and projections that
+     * change something an operator would be annoyed to lose. It is deliberately <b>not</b> called from any
+     * per-tick or per-mutation path inside the simulation: capturing a generation costs a copy of
+     * history, and coalescing means a burst of requests prepares one file rather than many.
+     *
+     * <p>A request is not durability. The file changes at a flush — autosave, {@code /save-all} or
+     * shutdown — which is the cadence this project has always had.
+     */
+    void requestSave() {
+        if (persistence == null) {
             return;
         }
-        savedState.applyData(new SimulationData(
-                SimulationData.CURRENT_VERSION,
-                simulation.tickCount(),
-                simulation.randomSeed(),
-                simulation.settlements().all(),
-                simulation.persons().all(),
-                simulation.buildings().all(),
-                simulation.households().all(),
-                simulation.history().all()));
+        persistence.request(simulation.captureSnapshot());
+    }
+
+    /**
+     * Makes the required generation durable, on this thread, inside a flush.
+     *
+     * <p>Promotes a prepared candidate when one is fresh enough and prepares the document here when it is
+     * not, so this never reports success for work that is only queued and never commits a stale world.
+     */
+    void flushPersistence() {
+        if (persistence == null) {
+            return;
+        }
+        keepTheGameOutOfTheFile();
+        SimulationPersistenceService.Commit commit = persistence.commitForFlush();
+        if (commit == SimulationPersistenceService.Commit.FAILED) {
+            CityStatesMod.LOGGER.error("The simulation file was not written: {} may be stale. {}",
+                    savedState.TYPE.id(), persistence.state().lastFailure());
+            return;
+        }
+        if (commit == SimulationPersistenceService.Commit.PROMOTED
+                || commit == SimulationPersistenceService.Commit.SYNCHRONOUS) {
+            // Worth a line either way: which of the two happened is exactly what an operator wants to
+            // know when a save felt slow, and the fallback is the visible case where the background
+            // worker did not keep up with the flush.
+            CityStatesMod.LOGGER.info("Simulation file committed at tick {} by {} (generation {})",
+                    simulation.tickCount(),
+                    commit == SimulationPersistenceService.Commit.PROMOTED
+                            ? "promoting a prepared file"
+                            : "a synchronous preparation, because nothing fresh was prepared",
+                    persistence.state().committed());
+        }
+    }
+
+    /**
+     * Stops the persistence worker, after making the newest required generation durable.
+     *
+     *
+     * <p>Idempotent, because the server is stopped through more than one event and both want the same
+     * guarantee. After this the flush hook still runs — the game saves again on its way out — and finds
+     * the generation already committed.
+     */
+    void closePersistence() {
+        if (persistence != null) {
+            persistence.close();
+        }
+    }
+
+    /**
+     * Guards the one way the game could end up writing this file itself.
+     *
+     * <p>Only this mod ever dirties the record, so a dirty record here is a bug worth seeing in the log —
+     * and it is cleared rather than logged and left, because leaving it would let the game's own encoder
+     * overwrite the file with a document from an older generation. Doing it inside the flush, before the
+     * storage reads the flag, is what makes the guarantee unconditional rather than hopeful.
+     */
+    private void keepTheGameOutOfTheFile() {
+        if (savedState.isDirty()) {
+            CityStatesMod.LOGGER.error(
+                    "The simulation saved-data record was dirty, which would have made the game write the "
+                            + "file as well; clearing it and leaving the persistence service as the only writer.");
+            savedState.keepClean();
+        }
+    }
+
+    /**
+     * Where this world's simulation file lives.
+     *
+     * <p>Derived from the registered type the same way the game's own storage derives it — the identifier
+     * with {@code .dat} appended, resolved against the world's data directory — so the service writes the
+     * file the game reads rather than a path that merely looks like it.
+     */
+    private static Path simulationFile(MinecraftServer server) {
+        return SavedSimulationState.TYPE.id().withSuffix(".dat")
+                .resolveAgainst(server.getWorldPath(LevelResource.DATA));
     }
 
     /** The live simulation for a server, if one is running. Exists for tests and diagnostics. */
@@ -267,12 +413,24 @@ public final class ServerSimulation {
     }
 
     /**
-     * The schema version of the data this session holds: what was read (after migration), and what
-     * would be written. An administrator reading a status line wants to know the version of their
-     * save, not only the version this build prefers.
+     * The schema version of the file: what was read (after migration), and what this build writes.
+     *
+     * <p>An administrator reading a status line wants to know the version of their save, not only the
+     * version this build prefers. Until this session has committed anything, that is the version the
+     * file was read as; from its first commit onward it is this build's version, because every document
+     * a snapshot produces is written in the current schema. Read from the persistence service rather
+     * than from a fresh document, deliberately: building a document to answer a diagnostic would cost
+     * the same hundreds of milliseconds the write path exists to avoid.
      */
     int dataVersion() {
-        return savedState.data().dataVersion();
+        return persistence != null && persistence.state().committed() > 0L
+                ? SimulationData.CURRENT_VERSION
+                : savedState.data().dataVersion();
+    }
+
+    /** The persistence service's own state, or {@code null} when this session cannot write. */
+    SimulationPersistenceService.State persistenceState() {
+        return persistence == null ? null : persistence.state();
     }
 
     /**

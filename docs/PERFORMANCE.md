@@ -70,12 +70,23 @@ identity-scale harnesses share one fixture and one object census, `IdentityScale
 `-Xmx`, which is a command rather than a test because it decides how a JVM is started.
 
 **The persistence pipeline is measured in the adapter**, beside the codec, because a `Codec` cannot
-live in the core: `MeasureSavePipelineCostTest`, `MeasureShardedSnapshotCostTest` and
-`MeasurePreparedSaveCostTest` sit in
+live in the core: `MeasureSavePipelineCostTest`, `MeasureShardedSnapshotCostTest`,
+`MeasurePreparedSaveCostTest` and `MeasurePreparedPersistenceCostTest` sit in
 `neoforge/src/test/java/com/citystates/neoforge/persistence` with `SavePipelineFixture`,
-`PreparedSaveWorker` (a prototype of a background encoder) and the older `MeasurePersonSaveSizeTest`. They are ordinary unit tests, so they run on `build` at their committed
+`PreparedSaveWorker` (the Task 32 prototype of a background encoder, kept because the candidate
+measurements were taken through it) and the older `MeasurePersonSaveSizeTest`. The last of those
+measures the **production** service rather than a prototype, and reports capture, handoff, promotion
+and fallback separately. They are ordinary unit tests, so they run on `build` at their committed
 scale, which is deliberately small: the identity counts are a command line away, not a default, since
-the whole point of the split is that an ordinary build does not carry a multi-gigabyte fixture.
+the whole point of the split is that an ordinary build does not carry a multi-gigabyte fixture. The
+command is:
+
+```bash
+# the recorded runs: ten thousand, a hundred thousand and a million identities, on a 6 GB heap
+./gradlew :neoforge:test --tests "*MeasurePreparedPersistenceCostTest*" \
+    -I neoforge/build/tmp/save-scale.init.gradle \
+    -Dcitystates.saveScale=10000,100000,1000000 --console=plain --info
+```
 
 ## Running the harnesses
 
@@ -1728,11 +1739,24 @@ world. A GC-accurate retained-size tool is what would replace this, and the proj
 encoder a frozen generation and keeps the encoded tag; D writes a candidate file in the background and
 promotes it by rename; E is the encoded-record cache ADR-0031 left open.
 
-| identities | **A** build + encode | **B** capture + hand off | **D** capture + promote | **E** scan + assemble |
+| identities | **A** build + encode | **B** hand off *(handoff only)* | **D** hand off + promote *(capture excluded)* | **E** scan + assemble |
 | ---: | ---: | ---: | ---: | ---: |
 | 10,000 | 43.7 ms | 0.6 µs | 0.6 µs + **836 µs** | 6.9 ms |
 | 100,000 | 393.0 ms | 0.5 µs | 0.5 µs + **1,029 µs** | 8.6 ms |
 | 1,000,000 | **4,126.4 ms** | **1.0 µs** | 1.0 µs + **1,096 µs** | **55 ms** |
+
+**Correction, 2026-09-27 — those two rows measure the handoff and not the capture.** The harness timed
+`PreparedSaveWorker.request` on a trivial encoder with a one-record fixture, and handed over a
+`SimulationData` it had *already built*, so the generation capture was in neither figure. The capture is
+the table three sections up: **12–29 µs at 10,000, 146–275 µs at 100,000, 4.2–5.0 ms at 1,000,000**
+identities. The complete server-thread share of B and D is therefore the capture plus the handoff —
+**4.5 ms at a million identities**, not 1.0 µs, and the omitted stage is about four thousand times the
+number the rows reported. The recommendation is unaffected, and it is worth being explicit about why:
+4.5 ms against 4,126 ms of encode is still 9% of one 50 ms tick against 82 ticks of stall, and the
+capture is still about a thousandth of the encode it replaces. What the correction sets is the *floor*:
+the capture cannot leave the authoritative thread, so 3.9–4.5 ms at a million identities is the least a
+non-flushing save can cost until history's defensive copy is removed — which is why the production
+figures below report capture and handoff separately rather than as one number.
 
 The handoff is a synchronised field assignment and a wake-up, and the promotion is one atomic rename —
 neither grows with the world. What the worker pays instead is the same as today's whole save minus the
@@ -1763,6 +1787,50 @@ with nothing outstanding costs **0.07 ms**; the three policies for a newest gene
 are measured separately, and the one the prototype takes (encode it on the caller's thread) costs one
 full encode — 29–42 ms at 10,000 identities, and the measured 3,557 ms of encode at a million — in
 exchange for not committing a world one generation old.
+
+### What the production path costs, capture included
+
+Recorded 2026-09-27 with no development server running, by `MeasurePreparedPersistenceCostTest` in the
+adapter's unit tests: the **production** `SimulationPersistenceService` over the production
+`CodecSavePreparer`, on the same `SavePipelineFixture`, at the same three identity counts, with a real
+`WorldSimulation` behind the capture rather than a pre-built document. This is the evidence behind
+[ADR-0033](adr/0033-prepared-monolithic-persistence.md), and it is the corrected accounting of the
+table above: capture and handoff are separate rows because conflating them is exactly the error that
+made the previous table's server-thread share wrong by four thousand times at a million identities.
+
+| identities | records | capture | capture + validate | **request** (capture + handoff) | handoff alone | prepare (validate + encode + gzip + force + write) | promote (rename) | fallback (prepare here + rename) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 18,393 | 10.9 µs | 18.4 ms | **15.8 µs** | 4.9 µs | 123.5 ms | 922 µs | 132.3 ms |
+| 100,000 | 183,933 | 175.4 µs | 38.4 ms | **157.7 µs** | −17.7 µs | 1,170.2 ms | 1,034.5 µs | 981.7 ms |
+| 1,000,000 | 1,839,333 | **3,927 µs** | 350.9 ms | **4,467.5 µs** | 540.3 µs | **14,676.4 ms** | **1,025.8 µs** | 10,932.9 ms prepare + 3,715.9 µs rename |
+
+How to read it:
+
+- **The server thread's share of a request is the capture.** 15.8 µs at 10,000 identities, 157.7 µs at
+100,000, 4.47 ms at 1,000,000 — against 4,126 ms of encode that no longer happens there. The handoff's
+own cost is in the noise, and the negative entry at 100,000 is two independent microsecond-scale
+measurements subtracted from each other, which is a statement about the fixture's resolution rather
+than about the code.
+- **The flush's share is one rename, and it does not grow.** 922 µs / 1,034 µs / 1,026 µs at the three
+scales: a promoted candidate is the same operation whatever the file weighs, because it is a move and
+not a copy. The `fallback` column is what a flush pays when nothing fresh was prepared — one
+preparation on the calling thread plus the same rename — and it is the price of never committing a
+stale world by accident.
+- **The capture is now the floor, and history is the reason.** 3.9 ms of the 4.47 ms request at a
+million identities is history's defensive `List.copyOf` (the section above attributes 4.6 ms of the
+4.2–5.0 ms capture to it). A read-only view instead of a copy would make the authoritative thread's
+share of a save independent of the world; it is a core accessor change, it is not in this checkpoint,
+and it is recorded as the first item that would update ADR-0033.
+- **Nothing here says total save throughput improved.** The worker does the same validation, encoding,
+compression, `force` and write as before, and the file is the same size; the capture and the promotion
+are the only server-thread stages left. Write amplification remains untouched and deferred to
+sharding ([ADR-0031](adr/0031-persistence-scale.md)), which should reuse this capture/prepare/commit
+boundary rather than bypass it.
+
+A world can also see how its own persistence is doing: `/citystates status` reports the four
+generations plus promoted / fallback / failed counts, so a world where the worker is behind (`prepared`
+behind `requested`) or where every flush is falling back (`fallbacks` growing) is visible rather than
+inferred from a slow save.
 
 ## What we know is fast, and why
 
