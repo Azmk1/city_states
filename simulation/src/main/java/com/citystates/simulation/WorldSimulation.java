@@ -8,6 +8,8 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.data.SimulationSnapshot;
 import com.citystates.simulation.demography.DemographicOutcome;
+import com.citystates.simulation.founding.Founding;
+import com.citystates.simulation.founding.FoundingHousehold;
 import com.citystates.simulation.demography.DemographicTransition;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
@@ -38,6 +40,7 @@ import com.citystates.simulation.settlement.SettlementFoodStress;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -557,6 +560,223 @@ public final class WorldSimulation {
         List<Person> created = context.persons().createCohort(drafts);
         context.settlements().applyLivingPopulationChanges(livingIdentitiesBySettlement(created));
         return created;
+    }
+
+    /**
+     * Commits a whole founding plan: the world's initial human population, the households it begins
+     * in, and the spouse pairs it begins with — as one transaction, or not at all.
+     *
+     * <h2>Founders are initial state, not births</h2>
+     *
+     * <p>A founder is a person who existed before this world's recorded history began. So the people
+     * created here carry a known {@code birthAt} each and <b>no</b> {@code PersonBorn} fact, no
+     * parents, and no other history of any kind: a forty-year-old present at the world's first tick
+     * is not a birth that happened there, and a fact claiming it would be a false statement about
+     * the past rather than a convenient one
+     * ({@code docs/adr/0006-world-history.md}, {@code docs/adr/0046-founding-population-research.md}).
+     * <b>"No parents" means the model does not know their parents</b>, not that they had none — a
+     * parent link is a witnessed biological claim, and this one is not going to invent prehistory.
+     *
+     * <h2>All or nothing, and that includes identity</h2>
+     *
+     * <p>Founding is not a recurring demographic window, so it does not report per-founder outcomes
+     * and does not commit the valid part of a malformed plan. Thirty-seven founders committed,
+     * founder thirty-eight refused, thirty-nine to fifty skipped is not a refusal — it is an
+     * accidental society built out of bad initialization data, and a worse outcome than founding
+     * nothing. So the plan is judged whole first and written whole second, and a refusal leaves
+     * persons, households, settlements and history exactly as they were with <b>no identity
+     * consumed</b>, so a later corrected plan allocates the same ids the failed one would have.
+     *
+     * <h2>The four phases, and why publication cannot fail part-way</h2>
+     *
+     * <ol>
+     *   <li><b>Validate the request.</b> Every founder's name, birth time and settlement; every
+     *       household's settlement and members; that no founder is claimed by two households; that
+     *       each household's members belong to that household's settlement. Nothing is mutated, and
+     *       no id is allocated.
+     *   <li><b>Allocate and commit identities.</b> {@link Persons#createFounders} computes the
+     *       prospective ids, builds every final record, resolves the plan-local founder references
+     *       and stages the canonical spouse links — all before it replaces a snapshot, so a pair that
+     *       refers to nobody or gives a founder a second spouse is refused here with nothing stored.
+     *   <li><b>Move the population counts.</b> One {@code applyLivingPopulationChanges} carrying
+     *       {@code +the number of founders in each affected settlement}, through the same projection
+     *       every other demographic commit uses.
+     *   <li><b>Create the households and their membership.</b> One household commit and one
+     *       membership commit, both already-staged operations.
+     * </ol>
+     *
+     * <p><b>Nothing after step 2 can refuse.</b> The count move can only decline for a settlement
+     * that is not there, and every named settlement was checked in step 1; its deltas are positive,
+     * so it cannot reach the below-zero floor either. Household creation can only decline for a null
+     * settlement id, also checked in step 1. Membership can only decline for an unknown household —
+     * the ones just created — or a member already in one, and a founder is brand new and the plan
+     * forbids naming them twice. That is the whole of the proof, and it is why no transaction
+     * manager, rollback log or compensating write exists here: the batched birth commit already
+     * needed exactly this argument, and adding infrastructure for it a second time would be the
+     * generalized machinery this model keeps refusing.
+     *
+     * <h2>What this refuses that an ordinary creation would not</h2>
+     *
+     * <p><b>The world must have no people in it.</b> Founding means initial population; allowing it
+     * against a populated world would let a duplicated or malformed bootstrap inject strangers into a
+     * living civilization, each carrying an asserted age the model never witnessed and a history
+     * with a hole where an arrival should be. This is a safety invariant of the mechanism, not the
+     * activation rule: <i>whether</i> and <i>when</i> a world is founded belongs to the bootstrap,
+     * and this method is never called automatically by anything
+     * ({@code docs/adr/0047-batched-founding-commit.md}).
+     *
+     * <p><b>A founder cannot be born after the world is.</b> A {@code birthAt} later than the
+     * current clock is refused outright — not clamped forward, not rounded, and not quietly
+     * converted into an unknown age, which would turn a caller bug into a person no demographic rule
+     * can reason about. {@link SimulationTime} already refuses a negative tick, so a birth time
+     * before the world's origin is structurally impossible rather than merely discouraged.
+     *
+     * <p><b>Nothing about the founding is enforced by fertility.</b> A spouse pair is a canonical
+     * relationship the plan states, and a relationship is not a biological capacity: two people may
+     * be recorded as married whether or not fertility would ever consider them
+     * ({@code docs/adr/0043-fertility-v1-policy.md}). Likewise a household states co-residence and
+     * nothing else — never parentage, kinship or dependency — and a founder's biological sex is
+     * recorded exactly as the plan stated it, including unknown, without being inferred from
+     * anything.
+     *
+     * <h2>What it does not do</h2>
+     *
+     * <p>It creates no settlement, moves no clock, registers no subsystem, and stores no marker that
+     * a founding happened: afterwards a founder is an ordinary {@link Person} with a
+     * {@link PersonId}, a name that may be unknown, a birth time, a household and a spouse, and
+     * nothing that marks them out. Whether this is ever called, and with what population, is
+     * bootstrap and policy work that this method deliberately knows nothing about.
+     *
+     * @param founding the whole plan; an empty founder list is a no-op
+     * @return the created people, in founder order, which is also their id order
+     * @throws IllegalArgumentException if the world already has people, a founder's name is one the
+     *     model refuses, a birth time is later than the current clock, a named settlement does not
+     *     exist, a founder reference names nobody, a founder is claimed by two households or joined
+     *     to the wrong settlement's household, or a pair is self-referential or conflicting.
+     *     Nothing is created and no identity is consumed.
+     */
+    public List<Person> commitFounding(Founding founding) {
+        Objects.requireNonNull(founding, "founding");
+        List<Persons.Founder> founders = founding.founders();
+        if (founders.isEmpty()) {
+            return List.of();
+        }
+        if (!context.persons().isEmpty()) {
+            throw new IllegalArgumentException("a founding commit creates a world's initial population, but this"
+                    + " world already holds " + context.persons().size() + " people; founding is initial state"
+                    + " and cannot augment an existing civilization");
+        }
+        SimulationTime now = context.time();
+        int size = founders.size();
+
+        // --- stage 1: judge the whole plan against the world as it is right now ---------------------
+        //
+        // Every check that can decline runs here, before a single id is allocated or a single
+        // snapshot is replaced, so that reaching the end of this section means the rest is a
+        // sequence of commits that are already known to succeed.
+        for (int ordinal = 0; ordinal < size; ordinal++) {
+            Persons.Founder founder = Objects.requireNonNull(founders.get(ordinal), "founder");
+            // The same rule the record constructor applies, asked here so that one bad name is a
+            // refusal of the whole plan rather than a thrown exception out of the identity commit.
+            Person.validateProposedName(founder.name());
+            if (founder.birthAt().tick() > now.tick()) {
+                throw new IllegalArgumentException("founder " + ordinal + " is dated at tick "
+                        + founder.birthAt().tick() + " but the world is at tick " + now.tick()
+                        + ", so the plan asks for a person born after the world already is");
+            }
+            if (context.settlements().find(founder.settlementId()).isEmpty()) {
+                throw new IllegalArgumentException("no settlement with id "
+                        + founder.settlementId().value());
+            }
+        }
+
+        // `householdOf` answers "which plan household already claimed this founder", so the second
+        // claim is caught rather than silently producing a person in two households. An array, not a
+        // map: the key is the ordinal, and nothing here may depend on hash iteration order.
+        int[] householdOf = new int[size];
+        Arrays.fill(householdOf, -1);
+        for (int index = 0; index < founding.households().size(); index++) {
+            FoundingHousehold household =
+                    Objects.requireNonNull(founding.households().get(index), "household");
+            if (context.settlements().find(household.settlementId()).isEmpty()) {
+                throw new IllegalArgumentException("no settlement with id "
+                        + household.settlementId().value() + " for founding household " + index);
+            }
+            if (household.members().isEmpty()) {
+                throw new IllegalArgumentException("founding household " + index + " names no members;"
+                        + " a founding household exists to group founders, and one with nobody in it"
+                        + " is a plan defect rather than an initial state");
+            }
+            for (Persons.FounderRef member : household.members()) {
+                int ordinal = foundingOrdinal(member, size);
+                SettlementId memberSettlement = founders.get(ordinal).settlementId();
+                if (!memberSettlement.equals(household.settlementId())) {
+                    throw new IllegalArgumentException("founder " + ordinal + " belongs to settlement "
+                            + memberSettlement.value() + " but founding household " + index
+                            + " belongs to settlement " + household.settlementId().value());
+                }
+                if (householdOf[ordinal] != -1) {
+                    throw new IllegalArgumentException("founder " + ordinal + " is in founding household "
+                            + householdOf[ordinal] + " and cannot also be in founding household " + index);
+                }
+                householdOf[ordinal] = index;
+            }
+        }
+
+        // The pairs are handed over as they were written. Persons owns the canonical-link rules, and
+        // it refuses a bad one before it stores anything, so there is nothing to pre-judge here.
+        List<Persons.FounderPair> pairs = new ArrayList<>(founding.spousePairs().size());
+        for (Founding.SpousePair pair : founding.spousePairs()) {
+            Objects.requireNonNull(pair, "spousePair");
+            pairs.add(new Persons.FounderPair(pair.first(), pair.second()));
+        }
+
+        // --- stage 2: the identity commit, which builds and refuses before it stores anything ------
+        List<Person> committed = context.persons().createFounders(founders, pairs);
+
+        // --- stage 3: publication, in an order where no step can decline ----------------------------
+        //
+        // The demographic half goes first for the reason the single birth has always given: a world
+        // that stopped between the two would hold a count claiming people who do not exist. Every
+        // founder is a living person, so the projection moves by exactly the number committed into
+        // each settlement — grouped, one commit, no anonymous population and nothing to reconcile
+        // afterwards.
+        context.settlements().applyLivingPopulationChanges(livingIdentitiesBySettlement(committed));
+
+        // The households and their membership are initial state about where people live, not
+        // demographics, and they are the last thing written because they are the only part that
+        // needs the identities to exist first.
+        List<SettlementId> householdSettlements = new ArrayList<>(founding.households().size());
+        for (FoundingHousehold household : founding.households()) {
+            householdSettlements.add(household.settlementId());
+        }
+        List<Household> created = context.households().createBatch(householdSettlements);
+
+        Map<HouseholdId, List<PersonId>> joining = new LinkedHashMap<>();
+        for (int index = 0; index < founding.households().size(); index++) {
+            List<PersonId> members = new ArrayList<>(founding.households().get(index).members().size());
+            for (Persons.FounderRef member : founding.households().get(index).members()) {
+                members.add(committed.get(foundingOrdinal(member, size)).id());
+            }
+            joining.put(created.get(index).id(), List.copyOf(members));
+        }
+        context.households().addMembers(joining);
+        return committed;
+    }
+
+    /**
+     * The index of one founder in a plan, checked against the plan's own size.
+     *
+     * <p>A reference that names nobody is a plan defect. It is caught here, while nothing has been
+     * written, rather than surviving to become a relationship that silently never existed.
+     */
+    private static int foundingOrdinal(Persons.FounderRef ref, int size) {
+        Objects.requireNonNull(ref, "founder");
+        if (ref.ordinal() < 0 || ref.ordinal() >= size) {
+            throw new IllegalArgumentException("founding plan refers to founder " + ref.ordinal()
+                    + " but the plan holds " + size + " founders");
+        }
+        return ref.ordinal();
     }
 
     /**

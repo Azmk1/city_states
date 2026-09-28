@@ -317,6 +317,225 @@ public final class Persons {
     }
 
     /**
+     * Creates <i>k</i> founders in one commit: parentless, each with their own known birth time, and
+     * each carrying whatever canonical spouse link the founding plan asked for.
+     *
+     * <p>This is the third creation shape, and it exists because the other two cannot express a
+     * founding population. {@link #createCohort} invents no birth time, so every person it makes is
+     * {@code AGE_UNKNOWN} to both demographic rules; {@link #createBornBatch} carries one shared
+     * birth time for the whole list and requires parents for each child. A population whose members
+     * have <i>heterogeneous</i> ages and <i>no</i> parents is a shape neither expresses, and
+     * contorting either into it would be worse duplication than a third method sharing one commit
+     * ({@code docs/adr/0047-batched-founding-commit.md}).
+     *
+     * <p><b>Founders are initial state, not births.</b> Every person here is created with a known
+     * {@code birthAt} and no parent links, and the caller's transaction is the only thing that writes
+     * no fact about them: a founder predates the record, so there is no {@code PersonBorn} and no
+     * event of any kind to record. A founder's parents are <i>unknown</i>, not absent — a parent
+     * link is a historical biological claim, and this model makes none for a life it did not
+     * witness.
+     *
+     * <p><b>Whole-call atomic, and identity allocation is part of that.</b> The prospective ids are
+     * computed into a local array without advancing the counter, every record is constructed and
+     * validated, and only then does {@link #commitNew} run — once, whatever the founder count. A
+     * founder the model refuses, a null element or a bad pair leaves <i>every</i> founder uncreated
+     * and consumes no identity, so there is no partial civilization and no gap a later batch reuses.
+     *
+     * <p><b>Ids are allocated in founder-input order</b>, contiguously from the previous next id, by
+     * the same {@code max(existing) + 1} law as every other identity
+     * ({@code docs/adr/0004-settlements.md}). Nothing about a household or a pair may influence that
+     * order, so the same plan always produces the same ids.
+     *
+     * <p><b>The spouse link is stored where it always is</b> — on the lower-id endpoint only, with
+     * the higher endpoint answered from the derived index. Because ids are allocated in founder
+     * order, the lower ordinal is always the lower id, which is what makes {@code pair(2, 5)} and
+     * {@code pair(5, 2)} produce identical canonical truth: the link is staged on whichever endpoint
+     * holds the lower id, and the record's own {@code canonicalSpouse > id} check confirms it. This
+     * is a relationship the plan <i>states</i>, not a pair this method chose, and it applies no
+     * fertility rule: whether two people could conceive is
+     * {@code docs/adr/0043-fertility-v1-policy.md}'s predicate, and a founding pair is initial state
+     * that may or may not be one fertility will ever act on.
+     *
+     * <p><b>What this does not check</b> is anything outside the identity index: whether a
+     * settlement exists, whether the world is empty, whether a household exists, and whether a
+     * founder's birth time is in the past are all rules of the domain transaction, which is the only
+     * thing that can see people, settlements, households and the clock at once. See
+     * {@code WorldSimulation.commitFounding}.
+     *
+     * @param founders the founders, in the order their identities should be allocated
+     * @param spousePairs the requested canonical pairs, as founder references; either orientation of
+     *     the same pair produces the same stored truth
+     * @return the created people, in founder order
+     * @throws IllegalArgumentException if a record is invalid (name, birth time), or a pair refers
+     *     to no founder, pairs a founder with itself, or would give one founder a second spouse.
+     *     Nothing is created and no identity is consumed.
+     */
+    public List<Person> createFounders(List<Founder> founders, List<FounderPair> spousePairs) {
+        Objects.requireNonNull(founders, "founders");
+        Objects.requireNonNull(spousePairs, "spousePairs");
+        if (founders.isEmpty()) {
+            return List.of();
+        }
+        int size = founders.size();
+
+        // The prospective identities, held in a local array in founder order. The counter itself is
+        // not read into a field and not advanced: commitNew moves it, and only for what it stores.
+        PersonId[] prospective = new PersonId[size];
+        for (int ordinal = 0; ordinal < size; ordinal++) {
+            prospective[ordinal] = PersonId.of(nextId + ordinal);
+        }
+
+        // The canonical spouse link, indexed by the endpoint that will own it. An array rather than a
+        // map because the key is the ordinal itself, and because nothing here may depend on hash
+        // iteration order.
+        PersonId[] canonicalSpouseOf = new PersonId[size];
+        for (FounderPair pair : spousePairs) {
+            int first = ordinalOf(pair.first(), size);
+            int second = ordinalOf(pair.second(), size);
+            if (first == second) {
+                throw new IllegalArgumentException("founder " + first + " cannot be their own spouse");
+            }
+            if (canonicalSpouseOf[first] != null || canonicalSpouseOf[second] != null) {
+                throw new IllegalArgumentException("a founder in a spouse pair cannot be assigned a second spouse,"
+                        + " but founders " + first + " and " + second
+                        + " are each already in one of the plan's pairs");
+            }
+            int lower = Math.min(first, second);
+            int higher = Math.max(first, second);
+            canonicalSpouseOf[lower] = prospective[higher];
+        }
+
+        // Every final record, built and validated while both snapshots still hold the old world. A
+        // name the model refuses, a null founder or a null birth time throws out of here with nothing
+        // stored and the counter where it was.
+        List<Person> newcomers = new ArrayList<>(size);
+        for (int ordinal = 0; ordinal < size; ordinal++) {
+            Founder founder = Objects.requireNonNull(founders.get(ordinal), "founder");
+            Person person = new Person(prospective[ordinal], founder.name(), founder.settlementId(),
+                    true, 0L, false, List.of(), Optional.empty(), Optional.of(founder.birthAt()),
+                    PersonLocation.atSettlement(), Occupation.UNASSIGNED, founder.biologicalSex());
+            newcomers.add(canonicalSpouseOf[ordinal] == null
+                    ? person
+                    : person.withCanonicalSpouse(canonicalSpouseOf[ordinal]));
+        }
+
+        // The derived spouse index, built here so that publishing is two assignments and no work that
+        // could fail. A founder's id is one this call is handing out, so it cannot already be an
+        // entry's key and cannot displace an existing pair.
+        Map<PersonId, PersonId> updatedSpouseOwnerById = new LinkedHashMap<>(spouseOwnerById);
+        for (int ordinal = 0; ordinal < size; ordinal++) {
+            if (canonicalSpouseOf[ordinal] != null) {
+                updatedSpouseOwnerById.put(canonicalSpouseOf[ordinal], prospective[ordinal]);
+            }
+        }
+
+        List<Person> committed = commitNew(newcomers);
+        this.spouseOwnerById = immutableSnapshot(updatedSpouseOwnerById);
+        return committed;
+    }
+
+    /**
+     * The index of one founder in the plan, checked against the plan's own size.
+     *
+     * <p>A reference that names nobody is a plan defect, and it is caught here — before any record
+     * is built — so that a typo in a founding plan is a refusal rather than a silently dropped
+     * relationship.
+     */
+    private static int ordinalOf(FounderRef ref, int size) {
+        Objects.requireNonNull(ref, "founder");
+        if (ref.ordinal() < 0 || ref.ordinal() >= size) {
+            throw new IllegalArgumentException("founding plan refers to founder " + ref.ordinal()
+                    + " but the plan holds " + size + " founders");
+        }
+        return ref.ordinal();
+    }
+
+    /**
+     * One founder's explicit facts, as a founding plan states them: what they are called, where they
+     * belong, when they were born, and what is recorded about their biology.
+     *
+     * <p>A request, not a record — nothing here is in the world until the founding commit accepts
+     * the whole plan. It is the same shape as {@link PersonDraft} with the one field that separates
+     * a founder from a cohort member: a <b>known {@code birthAt}</b>, each founder's own. A cohort
+     * has no birth time because inventing a plausible one would fabricate history; a founder has a
+     * birth time because the caller is stating a fact about a life that already happened, and age
+     * is derived from it and never stored ({@code docs/adr/0016-temporal-identity.md}).
+     *
+     * <p><b>What it deliberately has no field for.</b> There is no parent list, because a founder's
+     * genealogy is unknown and asserting it would claim ancestry the model never witnessed. There
+     * is no founder flag, because being a founder is provenance of world initialization rather than
+     * a property of the person, and a persisted one would be a second thing to keep true forever.
+     * There is no age, for the reason above. Occupations, homes, titles and locations are not here
+     * either: they are acquired through the operations that own them, and a creation batch that
+     * filled one in would be asserting something nothing observed.
+     *
+     * <p>The name and the biological sex are both {@link Optional} for the same reason they are on a
+     * draft: the caller is stating what is recorded, and "the model does not know" is a real answer
+     * that this records rather than fills in ({@code docs/adr/0041-name-and-identity-label-semantics.md},
+     * {@code docs/adr/0040-reproductive-identity.md}). Nothing here validates either; the record
+     * constructor remains the single authority, so a founder is refused on exactly the same name
+     * rules as anybody else.
+     *
+     * @param name what this person is called, or empty when the caller does not know
+     * @param settlementId the one settlement this person belongs to, which must exist by commit
+     * @param birthAt when this person was born; a founding transaction requires it to be no later
+     *     than the current simulation time
+     * @param biologicalSex the coarse biological classification to record, or empty when unknown
+     */
+    public record Founder(Optional<String> name, SettlementId settlementId, SimulationTime birthAt,
+            Optional<BiologicalSex> biologicalSex) {
+
+        public Founder {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(settlementId, "settlementId");
+            Objects.requireNonNull(birthAt, "birthAt");
+            Objects.requireNonNull(biologicalSex, "biologicalSex");
+        }
+    }
+
+    /**
+     * A founder as a founding plan refers to them: their position in the plan's own list, before the
+     * world has given them an identity.
+     *
+     * <p><b>This is a batch-local reference and nothing else.</b> It exists because a plan has to be
+     * able to say "these two founders are married" and "these four share a household" <i>before</i>
+     * anyone has a {@link PersonId}, and the two obvious alternatives are both worse. Reserving ids
+     * to seed a plan would let a refused founding burn identity and leave a gap; inventing a
+     * general temporary-entity reference framework would be infrastructure for one caller.
+     *
+     * <p>An ordinal is enough because {@link #createFounders} allocates identities in founder order,
+     * so ordinal <i>n</i> <i>is</i> the <i>n</i>-th id, and the translation is a lookup rather than
+     * a search. It is never persisted: nothing in a {@link Person}, a save file or any query result
+     * carries it, and once the commit returns the only reference to a founder is their canonical
+     * {@code PersonId}.
+     *
+     * @param ordinal the founder's zero-based position in the founding plan's founder list
+     */
+    public record FounderRef(int ordinal) {
+    }
+
+    /**
+     * One requested canonical spouse pair, named by plan-local references rather than ids.
+     *
+     * <p><b>Either orientation is accepted and both store the same truth.</b> The link is placed on
+     * whichever endpoint will hold the lower id, which is the existing one-sided contract; writing
+     * the pair the other way round therefore cannot change what is persisted.
+     *
+     * <p>This states a relationship and nothing more. It does not choose a partner, does not consider
+     * biology, age, kinship or co-residence, and does not refuse two people that fertility would
+     * refuse — a canonical spouse relationship and a biological capacity to conceive are different
+     * claims, owned by different code
+     * ({@code docs/adr/0043-fertility-v1-policy.md}).
+     */
+    public record FounderPair(FounderRef first, FounderRef second) {
+
+        public FounderPair {
+            Objects.requireNonNull(first, "first");
+            Objects.requireNonNull(second, "second");
+        }
+    }
+
+    /**
      * One rebuild of the immutable identity index and the creation-ordered list, from records that are
      * already final and validated. Every creation path ends here so there is exactly one commit shape
      * to get right — one record or a cohort of them — and no caller can observe a partially

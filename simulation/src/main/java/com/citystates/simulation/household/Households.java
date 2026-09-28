@@ -130,6 +130,65 @@ public final class Households {
         return household;
     }
 
+    /**
+     * Creates a whole run of households in one commit, allocating their ids in the order given.
+     *
+     * <p><b>Why this exists, and it is not speed.</b> The founding transaction creates the households
+     * a population begins in, and it has to be able to say that the whole of that either happens or
+     * does not. A loop of {@link #create} cannot say that: each call is individually atomic, so a
+     * later refusal would leave the households created before it already published, and a founding
+     * plan that had named a settlement which did not exist would leave a world with some of its
+     * initial households in it ({@code docs/adr/0047-batched-founding-commit.md}).
+     *
+     * <p>It is not built for speed and does not claim to be fast. A6.1 measured household creation
+     * at founder scales and found it cheap; this method exists because <b>all-or-nothing
+     * correctness</b> needs it, and the two are different questions that happen to share a method.
+     *
+     * <p><b>Whole-call atomic, and identity allocation is part of that.</b> Every element is checked
+     * before either snapshot is touched, so a list containing a null consumes no identity and
+     * creates no household. Ids are contiguous from the previous next id in the order the
+     * settlements were given, which is the same {@code max(existing) + 1} law every other identity
+     * follows.
+     *
+     * <p><b>It creates households and nothing else</b>: no members, no home, no food security beyond
+     * the empty state, and no history fact. Membership is {@link #addMembers}, which is a second
+     * commit because a founding plan's two halves are decided independently and either may be empty
+     * — a population may be founded with no households at all.
+     *
+     * @param settlementIds the owning settlement of each household, in id-allocation order
+     * @return the created households, in that same order
+     * @throws NullPointerException if the list or any settlement id is null. Nothing is created.
+     */
+    public List<Household> createBatch(List<SettlementId> settlementIds) {
+        Objects.requireNonNull(settlementIds, "settlementIds");
+        if (settlementIds.isEmpty()) {
+            return List.of();
+        }
+
+        // Every record built first, touching no snapshot.
+        List<Household> created = new ArrayList<>(settlementIds.size());
+        long id = nextId;
+        for (SettlementId settlementId : settlementIds) {
+            Objects.requireNonNull(settlementId, "settlementId");
+            created.add(Household.empty(HouseholdId.of(id), settlementId));
+            id++;
+        }
+
+        Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId.size() + created.size());
+        updatedById.putAll(byId);
+        List<Household> updatedInOrder = new ArrayList<>(ordered.size() + created.size());
+        updatedInOrder.addAll(ordered);
+        for (Household household : created) {
+            updatedById.put(household.id(), household);
+            updatedInOrder.add(household);
+        }
+
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        this.nextId = created.get(created.size() - 1).id().value() + 1L;
+        return List.copyOf(created);
+    }
+
     public Optional<Household> find(HouseholdId id) {
         Objects.requireNonNull(id, "id");
         return Optional.ofNullable(byId.get(id));

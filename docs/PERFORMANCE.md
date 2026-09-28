@@ -1259,7 +1259,54 @@ from an empty one. The full argument, and why it is Campaign B's to fix, is
 [ADR-0046 §7](adr/0046-founding-population-research.md#7-what-the-loop-then-does-and-the-characterization-that-matters).
 
 **This section is not a founding cost that has been paid.** No production code creates a founder, and
-nothing here should be quoted as the cost of a shipped feature.
+nothing here should be quoted as the cost of a shipped feature. The primitive that section priced by
+proxy now exists, and the next section measures it.
+
+## Measured: founding a population is one commit, not one per founder
+
+2026-09-28, A6.2: `MeasureFoundingCommitCostTest`. This measures `WorldSimulation.commitFounding` as
+built, end to end, against the shape it replaces — one single-person commit per founder. The same
+machine, environment and sizes as the section above, so the two are comparable.
+
+| founders | one commit | a loop | ratio | one commit allocates | a loop allocates |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 0.18 ms | 0.94 ms | 5.2× | 0.03 MiB | 0.1 MiB |
+| 50 | 0.34 ms | 1.56 ms | 4.6× | 0.05 MiB | 0.2 MiB |
+| 100 | 0.45 ms | 2.58 ms | 5.7× | 0.06 MiB | 0.8 MiB |
+| 200 | 0.84 ms | 3.78 ms | 4.5× | 0.2 MiB | 2.7 MiB |
+| 1 000 | 2.72 ms | 74.26 ms | **27.3×** | **1.2 MiB** | **62.4 MiB** |
+
+**At a thousand founders the loop allocates 53.9× what one commit does**, and that ratio is the
+harness's *assertion* rather than a printed number. It is the robust form of the structural claim —
+*k* founders rebuild the people collection once, not *k* times — because it does not depend on the
+machine's clock. The small sizes show the same shape: one commit's allocation is dominated by a
+single map copy, so it grows linearly where the loop's grows quadratically.
+
+**Each owning domain on its own**, so the total above is attributable:
+
+| founders | people | households | membership | spouse links | population |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 0.09 ms | 0.04 ms | 0.18 ms | 0.09 ms | 0.06 ms |
+| 50 | 0.15 ms | 0.05 ms | 0.31 ms | 0.14 ms | 0.04 ms |
+| 100 | 0.23 ms | 0.06 ms | 0.54 ms | 0.30 ms | 0.05 ms |
+| 200 | 0.44 ms | 0.08 ms | 0.79 ms | 0.34 ms | 0.05 ms |
+| 1 000 | 1.37 ms | 0.23 ms | 2.56 ms | 1.46 ms | 0.03 ms |
+
+**Only the people were worth batching, and only people would have been quadratic.** A6.1's verdict
+that household creation, membership and spouse wiring are cheap and do not need a batched form for
+latency **stands unchanged** — and the one new method this slice did add to `Households`,
+`createBatch`, is the evidence: it exists because a loop of `create` is only *individually* atomic,
+which is a correctness requirement for an all-or-nothing founding transaction, and it costs 0.23 ms at
+a thousand founders. Batch-for-speed and stage-for-atomicity are different questions, and only the
+second one is a reason that method exists.
+
+**Assembling the plan is the cheaper half, and that is worth knowing**: 0.66 ms to build a
+thousand-founder plan against 5.94 ms to commit it. A request is not free, and the measurement is
+recorded so that nobody later reads a cheap commit as evidence that founding is free.
+
+Nothing here is a budget and nothing is tuned. Founding is a one-time event on a population
+`Settlement.MAX_CAPACITY` caps at 500; these numbers are recorded to make the shape legible and to
+keep the quadratic path from returning unnoticed.
 
 ## Measured: one persistent reproductive attribute on `Person`
 

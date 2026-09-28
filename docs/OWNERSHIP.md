@@ -219,6 +219,44 @@ truth, what each side may observe, what each side may mutate, and what neither o
   render time* and written nowhere
   ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)).
 
+### Founding ↔ the rest of the world
+
+- **A founding plan is a request and owns nothing.** `Founding` carries the founders, their household
+  groupings and their spouse pairs, and decides none of them: no founder count, no age
+  distribution, no sex ratio, no pair fraction, no household size. Who the population *is* is the
+  caller's assertion, and the model's job is to check that the assertions are coherent and commit them
+  exactly as given ([ADR-0047](adr/0047-batched-founding-commit.md)).
+- **Founding is not the seam, and a rule may not propose a founder.** A founder predates the record,
+  so there is no observation to propose one from; `commitFounding` is a domain transaction on
+  `WorldSimulation`, sitting beside `birthPerson` rather than on `SimulationContext.demography()`.
+  Nothing in a demographic window may call it.
+- **`Persons` owns the identity and the canonical spouse link; `Households` owns membership;
+  `Settlements` owns the count; history owns nothing here.** The transaction publishes each of those
+  in that order, and because the first is staged before any of them, no step after it can refuse.
+  **There is no transaction manager** — the argument that publication cannot fail is written out per
+  step, as it is for a batched birth, rather than generalized into infrastructure.
+- **Founding is all-or-nothing, and that includes identity.** A refused plan consumes no
+  `PersonId`, so a corrected one allocates the ids the failed one would have. This is what separates
+  it from a demographic window, which commits what it can and reports the rest.
+- **A founder reference is plan-local and is owned by nothing.** `Persons.FounderRef` is a position in
+  the plan's own founder list; it is not a second identity, is never persisted, and never appears on
+  a person. Ids are allocated in founder order, so ordinal <i>n</i> is the <i>n</i>-th id, and **no id
+  is ever reserved to seed a plan**.
+- **No owner records that a person is a founder.** Not `Persons`, not history, not the save file, and
+  not the schema version. Being a founder is provenance of world initialization rather than a
+  property of the person, so a committed founder is indistinguishable from anybody else under every
+  contract on this page. **Whether and when a world is founded** — the epoch, the settlement that
+  hosts the founders, and the create/load discriminator — belongs to the bootstrap and to nobody else.
+- **The commit refuses a world that already has people**, so it can never inject strangers into a
+  living civilization. That is a safety invariant of the transaction, not the activation rule: the
+  mechanism is still called by nothing, and a world with a settlement and nobody in it is still not
+  founded.
+- **A pair is a canonical relationship and not a fertility claim.** Founding establishes the stated
+  link and applies no biological compatibility, because whether two people could conceive is fertility
+  policy's predicate ([ADR-0043](adr/0043-fertility-v1-policy.md)). A household states co-residence
+  and implies no kinship, and **"no parent links" means the parents are unknown, not that the person
+  had none**.
+
 ### Households and kinship
 
 - **A household owns membership; a person owns their links.** `Household.members` is the canonical

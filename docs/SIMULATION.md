@@ -1063,6 +1063,61 @@ hundred-thousand identities, a thousand-birth window was **44.4 seconds**; commi
   the same births one at a time produce identical people, ids, memberships, counts and facts
   ([ADR-0042](adr/0042-batched-canonical-birth.md)).
 
+## Founding
+
+A **founder** is a person who existed before the world's recorded history began. There is a way to
+create a whole population of them, as one transaction. Nothing calls it.
+
+- **`Founding` is a request, not a rule.** It carries three things and decides none: the founders
+  themselves, the households they begin in, and the spouse pairs they begin with. There is no
+  founder count, age distribution, sex ratio, pair fraction or household size anywhere in it, so
+  there is nothing here that can drift into demographic policy by accident. Who the population *is*
+  is the caller's assertion; the model's job is to check that the assertions are coherent and commit
+  them exactly as given.
+- **A founder is a third creation shape, not a variation on the second.** `Persons.createCohort`
+  invents no birth time; `Persons.createBornBatch` shares one time across the list and requires
+  parents. A founding population needs **per-person** birth times and **no** parents, so
+  `Persons.createFounders` is its own method, sharing the same single `commitNew` as the other two
+  rather than generalizing either.
+- **A founder has a known `birthAt` and no parents, and no history at all.** No `PersonBorn` and no
+  substitute under another name: a founder predates the record, and a fact claiming their arrival
+  would be a statement about the past the model cannot make. **"No parent links" means the model does
+  not know who their parents were — not that they had none.** Every parent link in a founded world is
+  one the simulation watched being made.
+- **Founder references are local to the plan.** A `Persons.FounderRef` is a founder's position in
+  the plan's own list, and exists only so a plan can name relationships before anyone has an id. It
+  is never persisted and never appears on a person; the only reference to a founder afterwards is
+  their `PersonId`. Ids are allocated in founder order, so ordinal *n* **is** the *n*-th id and no id
+  is ever reserved to seed a plan.
+- **A future birth time is refused, not repaired.** `SimulationTime` already makes a birth time
+  before the world's origin unrepresentable, and a `birthAt` later than the current clock is refused
+  outright — not clamped forward and not turned into an unknown age, which would hide a caller's bug
+  behind a person no demographic rule can reason about.
+- **A pair is stated, not found.** The plan says who is married; nothing here seeks a partner,
+  considers kinship or co-residence, or applies **fertility**: a canonical relationship is not a
+  biological capacity to conceive. The link is stored once on the lower id, so `pair(2, 5)` and
+  `pair(5, 2)` persist identically.
+- **A household states co-residence and nothing more** — not parentage, siblinghood, partnership or
+  dependence. A founder may be in at most one household, must belong to that household's settlement,
+  and a household that names nobody is refused as a plan defect.
+- **The population projection is the ordinary one.** Each affected settlement's count moves by
+  exactly the number of founders committed into it, in one batched commit. No anonymous population,
+  and nothing to reconcile after a load.
+- **Founding is all-or-nothing, identity included.** Every part of the plan is judged while the world
+  is still untouched, and a refusal leaves people, households, settlements, history and the next
+  identity exactly as they were. Thirty-seven founders committed and one refused is not a refusal; it
+  is an accidental society built out of bad initialization data.
+- **Nothing is persisted about being a founder.** No flag, no ordinal, no plan, no initialization
+  marker, and no schema change. A committed founder is an ordinary person, subject to the same
+  ageing, fertility, mortality, household, kinship and persistence contracts as everybody else.
+- **The transaction refuses a world that already has people**, so it can never inject strangers into
+  a living civilization. That is a safety invariant of the commit, not the activation rule:
+  **whether and when a world is founded** — the epoch, the settlement to host the founders, and the
+  create/load discriminator — is separate work, and nothing invokes this automatically.
+
+See [ADR-0047](adr/0047-batched-founding-commit.md) and
+[PERFORMANCE.md](PERFORMANCE.md#measured-founding-a-population-is-one-commit-not-one-per-founder).
+
 ## Name and identity labels
 
 A person may have a human name the model knows, or may not. That is the whole of it.

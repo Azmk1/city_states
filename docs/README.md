@@ -56,9 +56,13 @@ tests pass.
 [§Identity and labels](OWNERSHIP.md#identity-and-labels) (**a name is a label, not identity** — it is
 not unique, nothing looks a person up by one, and the model has no source of names) ·
 [§The seam, and what is registered on it](SIMULATION.md#the-seam-and-what-is-registered-on-it) (where a
-rule decides without owning mutation, and what is on the seam today) · contracts in
+rule decides without owning mutation, and what is on the seam today) · [§Founding](SIMULATION.md#founding)
+(people who predate the record: a per-person `birthAt`, no parents, **no history at all**, and a
+transaction that is all-or-nothing) · contracts in
 [OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) and
 [demographic policy ↔ canonical transactions](OWNERSHIP.md#demographic-policy--canonical-person-transactions) ·
+[§Founding ↔ the rest of the world](OWNERSHIP.md#founding--the-rest-of-the-world) (who may found,
+what a plan may contain, and why no owner records that a person is a founder) ·
 [ADR-0006](adr/0006-world-history.md) (which occurrences may be facts),
 [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md),
 [0018](adr/0018-logical-death.md), [0030](adr/0030-identity-scale-and-demographic-authority.md),
@@ -96,7 +100,15 @@ record** and gets no `PersonBorn` fact, why the age model needs no randomness at
 **the clock cannot represent a founder yet** — a fresh world starts at tick 0 and
 `SimulationTime` refuses a negative tick, so every founding age is currently unrepresentable and the
 epoch, a settlement host and a create/load discriminator are named as prerequisites — **research
-only; no founder is created by any code**) · the
+only; no founder is created by any code**) ·
+[0047](adr/0047-batched-founding-commit.md) (**a founding population is one transaction**: a third
+creation shape with a per-person `birthAt` and no parents, plan-local ordinal references so
+relationships can be stated before anyone has an id, ids allocated in founder order with **none
+consumed on refusal**, the canonical spouse link staged on the lower id, **no fertility check**,
+co-residence-only households, **all-or-nothing publication** with the per-step proof that it cannot
+fail, a world that already has people refused, and **no founder flag, no plan and no schema change**
+— **implemented, measured and called by nothing**; the epoch and the create/load discriminator are
+A6.3's) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -104,10 +116,11 @@ clock's own day length is
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
 `FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`,
-`MortalityV1Test`, `MortalityV1CompositionTest`;
+`MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
 `MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
-window's is `MeasureDeathVolumeCostTest`, and the two
+window's is `MeasureDeathVolumeCostTest`, a founding commit's is `MeasureFoundingCommitCostTest`,
+and the two
 per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 `MeasureOptionalPersonNameCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).

@@ -63,8 +63,9 @@ the ADR is authoritative and the code is wrong.
 | [0044](0044-mortality-v1-research.md) | Mortality V1 is a six-band background hazard over every living person that records **no cause** — age is a risk input, never a cause — gives unknown-age people their own hazard rather than immunity, and cannot be written until death is batched: 190 ms per death makes a hundred deaths in a window a nineteen-second stall | accepted (R&D by A5.1, **governing the policy as built by A5.3** — see [§12](0044-mortality-v1-research.md#12-a53-as-built); the unknown-age constant §3 left unwritten was chosen and recorded by [§11](0044-mortality-v1-research.md#11-amendment-the-unknown-age-constant), and the measured boundary moved the A4.6 snapshot-debt decision to **B**) | Demographics | **II / A** |
 | [0045](0045-batched-canonical-death.md) | A death is one rule and a window of them is **one** rebuild of the people: a single death is a batch of one, a repeat inside a run is refused as a repeat, a batch allocates no identity and writes no household, spouse or parent, one `PersonDied` per accepted death in proposal order, and only contiguous Death runs are batched | accepted (implemented by A5.2, frozen at `1f8af52`; mechanism only — the policy that proposes into it is [ADR-0044](0044-mortality-v1-research.md)) | Demographics | **II / A** |
 | [0046](0046-founding-population-research.md) | A founder is an identity that **predates the record** and gets no `PersonBorn` fact; the age model is a stated stratified distribution with no randomness at all, because ordinals are a stronger determinism than a seed; and **the clock cannot represent a founder yet** — a fresh world begins at tick 0, `SimulationTime` refuses a negative tick, and every founding age is therefore currently unrepresentable. Three prerequisites are named rather than worked around, so A6 is four slices | accepted (research by A6.1 — the model is decided and frozen; **no founder is created by any code**, and the epoch, the settlement host and the create/load discriminator do not yet exist) | Demographics | **II / A** |
+| [0047](0047-batched-founding-commit.md) | A founding population is a **third creation shape**, not a variation on a batch: per-person `birthAt`, no parents, and no history at all. Plan-local ordinal references so a plan can name relationships before anyone has an id, ids allocated in founder order with **none consumed on refusal**, the canonical spouse link staged on the lower id so a pair's orientation cannot change what is stored, and **no fertility check** — a relationship is not a capacity to conceive. All-or-nothing, with the per-step proof that publication cannot fail; a world with people is refused; **no founder flag, no plan, no schema change**; 1,000 founders in 2.72 ms against 74.26 ms for the loop, allocating 53.9× less | accepted (A6.2 — the mechanism is built, measured and tested; **called by nothing**, and the epoch and the create/load discriminator remain A6.3's) | Demographics | **II / A** |
 
-**All 45 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 46 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -130,10 +131,12 @@ research-then-mechanism slices, and the pairing is the pattern**: [ADR-0044](004
 measured the mechanism a mortality rule would have to call and refused to implement the rule, and
 [ADR-0045](0045-batched-canonical-death.md) then built the batch that measurement demanded — 100 deaths
 at a million identities from 23,718 ms to 174 ms — without touching what a death *means*. The era's
-remaining slices owe a decision each in the same way — a founding population, labour allocation and
-migration are all authorized but undecided — so a reader
-looking for how Roadmap II does something should expect the answer to be in
-[ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR.
-
+remaining slices owe a decision each in the same way — labour allocation and migration are both
+authorized but undecided — so a reader looking for how Roadmap II does something should expect the
+answer to be in [ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR. A6.2 closes the first of
+those: a founding population now has a mechanism, with **founders as initial state and no recorded
+arrival**, **plan-local references** so relationships can be stated before anyone has an id, and
+**all-or-nothing publication** — and it is still called by nothing, so a reader looking for *how a
+world gets founded* should find the answer in the roadmap rather than in an ADR.
 The template is the shape every record here already uses: **Status · Date · Context · Decision ·
 Consequences**, with an explicit note when it supersedes or is superseded by another.
