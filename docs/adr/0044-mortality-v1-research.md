@@ -1,6 +1,6 @@
 # ADR-0044: Mortality V1 is a background hazard over every living person, and it cannot be written until death is batched
 
-Status: accepted (R&D by A5.1 — the architectural decisions are made and the slice is frozen at `188b3b1`; **no mortality policy is implemented and no mortality subsystem is registered**). The batch this record made a prerequisite of is [ADR-0045](0045-batched-canonical-death.md).
+Status: accepted (R&D by A5.1 — the architectural decisions are made and the slice is frozen at `188b3b1`; **no mortality policy is implemented and no mortality subsystem is registered**). The batch this record made a prerequisite of is [ADR-0045](0045-batched-canonical-death.md). **Amended 2026-09-28 by A5.3, which added the one constant §3 left unwritten — see [§11](#11-amendment-the-unknown-age-constant); no other decision here changed.** **This record governs the policy as built — see [§12](#12-a53-as-built).**
 
 ## Context
 
@@ -113,6 +113,12 @@ person.
 
 Age is never inferred from household role, spouse status, parenthood, occupation, creation order,
 name, or biological classification.
+
+> **Amended 2026-09-28 by A5.3.** This section decided the *direction* and the *bound* and left the
+> number unwritten, which A5.3 could not implement from. The constant is now **8,000 parts per million
+> per year**, chosen by a measured sensitivity characterization whose reasoning and figures are in
+> [§11 — Amendment: the unknown-age constant](#11-amendment-the-unknown-age-constant). The reasoning
+> above is unchanged and still the reason the number is as high as it is and no higher.
 
 ### 4. The hazard is six coarse bands, and one of them exists because the measurement demanded it
 
@@ -352,10 +358,144 @@ falsification pass is what confirms it.**
 - **A6 — coherent starting populations**, which is what retires the unknown-age fallback and is the
   only thing that can make a mortality policy observable in a live world.
 
-## See also
+## 11. Amendment: the unknown-age constant
 
+**Added 2026-09-28, by A5.3. Nothing above this line is edited by it.**
+
+§3 committed to a separate age-independent hazard for a person the model cannot date, rejected the
+alternative that would leave every operator-created identity immortal, and bounded the answer — "lower
+risk than a known-age infant" — **without writing the number.** A5.3 could not implement the policy from
+that, and the honest move was to report the gap rather than fill it with a plausible-looking constant:
+three candidates satisfy the stated bound, and picking one by taste would have put a number into
+production, and into every world's future, that nothing had ever measured.
+
+So the candidates were measured instead, on the question that can actually be answered. **The question
+is not "what is the right rate for an undated person"** — the model does not know how old any of them
+are, and no rate can be right about an unknown. The question is narrower: **does the fallback visibly
+do anything?**
+
+| candidate | measured deaths/1,000/yr | derived median life | alive at 30y | alive at 95y | deaths per 30-day window at a fully undated 1M | deaths/year in the 184-living development world |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,500 ppm | 1.38 | 503 y | 0.957 | 0.869 | 125 | 0.25 — one every 3.9 years |
+| 4,000 ppm | 3.31 | 209 y | 0.890 | 0.685 | 333 | 0.61 — one every 1.6 years |
+| **8,000 ppm** | **5.55** | **125 y** | **0.792** | **0.473** | **666** | **1.02 — one every year** |
+
+20,000 synthetic people, 95 years, the production addressed draw, the same 30-day boundary the policy
+will use, and the same whole-parts per-window division (`annual / 12`) the known-age curve was measured
+at — so every effective rate is slightly under its nominal figure, and production must divide the same
+way to reproduce the table. "Derived median life" is `0.693 / p` rather than a simulated median, because
+a 95-year run cannot measure a lifetime longer than the run itself and a simulated figure would be
+censored by the harness rather than reported. The development world is the long-lived
+`world-coverage` save, in which **every identity is undated** — so it is not an illustration of this
+number, it is the population the number is really about.
+
+**The decision: 8,000 parts per million per year**, on two grounds and not on taste.
+
+- **The lower two candidates reject Direction A in everything but its name.** ADR-0044 §3 refused to
+  make the operator-created world immortal, and a 1,500 ppm fallback gives every undated person a
+  median life of **503 years** against a frozen known-age mean age at death of **58.4** — undated
+  people outliving dated people by a factor of nine, and 87% of an undated cohort still alive at 95.
+  The population still has a death in it; the world would not show a reader one for four years at a
+  time. 4,000 ppm is better (209 years, one every 1.6 years) and fails for the same reason.
+- **8,000 is the highest value the record's own constraint permits**, and "highest permitted" is a
+  selection rule that makes no claim about the person at all. §3 bounded the answer by the known-age
+  infant band of 12,000 ppm; the fallback exists to be a visible background risk rather than immunity,
+  so within that bound the correct end of the range is the one nearest the bound. This is deliberately
+  *not* justified by calling an undated person an average adult — **the model does not know that, and
+  nothing here infers it.** The reasoning is entirely about the rule's behaviour on a population whose
+  ages it lacks.
+
+**Cost does not discriminate, and was checked rather than assumed.** At the capacity target, a fully
+undated population of a million loses 666 people per 30-day window at 8,000 ppm, against 125 at
+1,500. A5.2 measured a batched commit of 368 ms for 500 deaths and 213 ms for 1,000, so the spread
+between the three candidates is one people rebuild either way and none of them is a reason to pick a
+lower rate. The choice is made on visibility, which is the property §3 actually argued for.
+
+**What this amendment does not do.** It adds one constant. It does not reopen the six bands, the
+cadence, the draw address, the fertility-before-mortality order, the absence of a cause, sex
+neutrality, or the decision to keep age out of the history — all of which stand as written above, and
+all of which A5.3 implements as they are. It also does not make an undated person's risk *correct*:
+a 125-year median life is not a claim that an undated person lives to 125, because the model does not
+know how old they are, and the figure is a property of the rule rather than a prediction about anybody.
+
+## 12. A5.3 as built
+
+Every decision above is implemented as written. This section is what the implementation turned out to
+be, and the four places where the code and the research are worth reading side by side.
+
+**The policy surface is one constants-only class.** `MortalityV1Policy` holds the cadence, the six
+bands, the fallback, the stream and the denominator, and exposes exactly three decisions:
+`bandFor(Optional<Long>)`, `annualHazardPpm(Band)` and `perWindowHazardPpm(Person, Optional<Long>)`.
+Nothing is persisted, nothing is configurable, and a private constructor throws — the class is a
+surface, not a thing. A test reflects over its fields and asserts every one is `static`, because a
+policy that could hold state is a policy that could be half-initialised by a crash.
+
+**The production table is measured, not transcribed.** The survival harness reads the band table out
+of the policy through two package-private accessors that hand back copies, and then asserts that the
+production policy selects **exactly the same people in exactly the same windows** as the researched
+candidate C — same death list, same ages, same order, with no tolerance anywhere in the comparison. A
+harness holding its own copy of six numbers would have looked identical and proved nothing: it would
+keep reporting a beautiful curve for a policy that had moved. The reproduced figures are the frozen
+ones: survival 0.988 / 0.983 / 0.968 / 0.861 / 0.633 / 0.155 / 0.004 at ages 1 / 5 / 15 / 45 / 60 /
+75 / 90, mean age at death 58.4, median 62.0, and 244 deaths under one.
+
+**One band-edge off-by-one, caught by the test that walks the edges.** `bandFor` walks the edges
+*downward* from the last, so the open-ended band is reached before the one below it can claim the age.
+Walking upward hands every old person to the band under the last edge and makes 75+ unreachable. The
+implementation was written the other way first and the boundary test found it. It is a two-character
+bug with a whole mortality band inside it.
+
+**The rule reads three fields of a person.** `alive()`, `id()` and `birthAt()` — nothing else. Not the
+name, not the biological classification, not the household, spouse, children or occupation, not the
+settlement's food, resources or capacity, and not `LifeStage`. That is checkable by reading the two
+classes rather than by trusting a comment, and it is the strongest available statement of what
+"background mortality" means here: the residual, not the explanation.
+
+### What the measurements decided
+
+| | |
+| --- | --- |
+| **A zero-death window is not a thing that happens at scale** | at 10,000 identities a window commits **17** deaths and at a million **1,451**. A quiet window there is not rare, it is arithmetically unreachable, so the honest answer to "what does a zero-death window cost" is that the question only has a referent at a size where a window is quiet — measured at 200 identities, where evaluate is 0.0 ms with and without a commit and the commit is the entire difference |
+| **The commit is the boundary, not the draws** | at a million identities: scan 7.7 ms, classification 32.1 ms, addressed draws 87.0 ms, the production evaluate 133.5 ms, the A5.2 commit **341.4 ms**, whole tick **434.5 ms**. Per-identity cost is flat at ~0.4 µs across 10k / 100k / 1M, so the rule is linear and there is nothing in the traversal to fix |
+| **One observed redundancy, deliberately left** | the subsystem looks up the band for its census and then asks the policy for the hazard of the same person, which looks the band up again. It is a second branch and an array index against a 32 ms classification phase, and the repository's law is that nothing is restructured for performance without a measurement that says so. It is recorded here rather than fixed |
+| **A shared boundary now does two whole-people rebuilds, and the birth one is the larger** | at a million identities a boundary carrying both rules commits 1,453 births and 1,451 deaths, and costs **957 ms** against 372 ms for mortality alone. The 585 ms difference is the birth batch, not the death batch. This is the finding that changes the A4.6 snapshot-debt decision, and it is [§12.1](#121-the-snapshot-debt-decision) |
+
+Every figure is a City States baseline model parameter measured on a synthetic world. None is an
+observed human mortality rate and none is evidence about any real population.
+
+### 12.1 The snapshot-debt decision
+
+A4.6 declared the per-window whole-people rebuild **acceptable debt with a named trigger**, on the
+grounds that one rebuild every 30 days was a fair price for a simple, auditable commit. A5.3 measured
+the boundary that debt now pays for, and the answer is **B: it is a named trigger for a future
+unified `Person` mutation batch, and not a blocker.**
+
+- **Not A.** Two rebuilds per 30 days was the cheap case. It is not: at a million identities the
+  shared boundary is 957 ms on the server thread, against a 50 ms tick budget at 20 TPS. Amortised
+  over the 36,000 real seconds between windows that is nothing at all — twelve hundredths of a
+  microsecond per second — and the amortised figure is exactly the one that must not be quoted, because
+  it hides a stall of nearly a second in a single tick.
+- **Not C.** It is not a blocker. No world in this repository is near a million identities; the stall
+  is bounded, happens once per ten real hours, and is recovered by the next tick. Nothing is
+  incorrect, nothing is unbounded, and no documented promise is broken.
+- **B, and what it costs to say precisely.** A shared boundary is now **two** contiguous
+  `Person`-mutating runs, and the seam keeps mixed ordering by design ([ADR-0038](0038-demographic-seam.md)),
+  so merging them is a real change to A3, A4.5 and A5.2 semantics and is **not** authorised here. The
+  trigger is a measured fact rather than a worry: the first world that reaches a size where the shared
+  boundary's stall matters should reopen this, and the measurement to take is already in
+  `MeasureMortalityWindowCostTest`.
+
+**What A5.3 does not claim.** It does not claim births and deaths balance, and nothing in the model
+makes them: the two rules are independently parameterised, the fixture that measures them at a
+million identities is a synthetic identity population rather than a demography, and the 1,453 births
+against 1,451 deaths in the table above is a coincidence of two hazards that were never tuned to each
+other. Equilibrium is a question for a later campaign, if it is ever a question at all.
+
+## See also
 - [ADR-0018](0018-logical-death.md) — the logical death contract this record reads.
 - [ADR-0035](0035-demographic-authority.md) — the population invariant a batched death must preserve.
 - [ADR-0038](0038-demographic-seam.md) — propose-and-commit, and the proposal-order semantics §9 relies on.
 - [ADR-0042](0042-batched-canonical-birth.md) — the batched commit A5.2 will mirror.
 - [ADR-0043](0043-fertility-v1-policy.md) — fertility V1, the sibling rule on the same boundary.
+- [ADR-0045](0045-batched-canonical-death.md) — the batched canonical death commit this record made a
+  prerequisite of, and the one A5.3's policy proposes into.

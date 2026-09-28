@@ -10,6 +10,7 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.demography.FertilitySubsystem;
+import com.citystates.simulation.demography.MortalitySubsystem;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
@@ -304,7 +305,8 @@ class WorldCompositionTest {
     private static List<Subsystem> productionSubsystems() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem());
+                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new MortalitySubsystem());
     }
 
     /** What a save would capture, in the shape the codec writes. */

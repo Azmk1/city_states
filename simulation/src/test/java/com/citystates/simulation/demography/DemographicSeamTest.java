@@ -84,7 +84,7 @@ class DemographicSeamTest {
 
     @Test
     void aWorldWithNoDemographicRuleChangesNobodyOnItsOwn() {
-        Fixture fixture = fixture(productionSubsystems());
+        Fixture fixture = fixture(noDemographicRules());
         List<Person> peopleBefore = fixture.world().persons().all();
         List<HistoricalFact> historyBefore = fixture.world().history().all();
         long populationBefore = fixture.populationOf(AQUILEIA);
@@ -470,7 +470,19 @@ class DemographicSeamTest {
         }
     }
 
-    private static List<Subsystem> productionSubsystems() {
+    /**
+     * Every subsystem that existed before the demographic seam — and, deliberately, none of the two
+     * that go through it.
+     *
+     * <p><b>Named for what it is rather than for what production is.</b> This method used to be called
+     * {@code productionSubsystems}, which was true when the seam was written and stopped being true
+     * the moment fertility and mortality were registered; the name outlived the fact, which is the
+     * A4.6 composition-drift bug in its purest form. Production composition is claimed by exactly one
+     * place per module — {@code ServerSimulation} in the glue, {@code WorldCompositionTest} in the
+     * core — so that adding a subsystem has one obvious home to update rather than several copies
+     * that each have to be remembered.
+     */
+    private static List<Subsystem> noDemographicRules() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
                 new HouseholdConsumptionSubsystem());

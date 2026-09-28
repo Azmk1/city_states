@@ -51,8 +51,9 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Six exist — the ones below, the daily `work-routine` described with the person it moves, and
-`fertility`, described last because it is the only one that changes who is in the world.
+Seven exist — the ones below, the daily `work-routine` described with the person it moves, and the two
+demographic rules `fertility` and `mortality`, described last because they are the only two that change
+who is in the world.
 Each is a deterministic function of state, seed and tick, and each declares its own cadence.
 
 ### The seam, and what is registered on it
@@ -87,11 +88,11 @@ Randomness is
 `draw(bound, stream, subjectId)` at the current tick — `SimulationRandom`'s existing address, so no
 cursor exists to restart and the order a rule visits people in cannot reach a number.
 
-**One rule is registered, and there is no framework around it.** There is no `DemographicSubsystem`, no
-coordinator, no rule registry, no policy DSL and no index: `fertility` is an ordinary subsystem with
-its own id, its own `intervalTicks()` and its own place in the boundary, and it reaches the world
-through the seam like any other rule would. A world with no candidate pair still does a full population
-pass every thirty days and decides nothing.
+**Two rules are registered, and there is no framework around them.** There is no `DemographicSubsystem`, no
+coordinator, no rule registry, no policy DSL and no index: `fertility` and `mortality` are ordinary
+subsystems with their own ids, their own `intervalTicks()` and their own places in the boundary, and
+they reach the world through the seam like any other rules would. A world with no candidate pair still
+does a full population pass every thirty days and decides nothing.
 
 ### `subsistence-drift` — every ten in-game days
 
@@ -388,6 +389,75 @@ FertilityV1Policy.BASE_HAZARD_NUMERATOR       50      in BASE_HAZARD_DENOMINATOR
   196 ms of commit — and it runs **once every ten real hours**. See
   [PERFORMANCE.md](PERFORMANCE.md#measured-one-complete-fertility-window-end-to-end).
 
+### `mortality` — every thirty days
+
+The one registered rule that can end a person without being told to. On each 30-day boundary it walks
+the people in creation order, skips the dead, reads each living person's **whole completed years**,
+takes the band that age falls in, draws once, and **proposes** a `Death` for each draw that succeeds.
+The proposal is committed by the canonical death transaction at the end of the same tick, batched
+exactly as births are.
+
+```java
+MortalityV1Policy.EVALUATION_WINDOW_DAYS       30      a cadence window, not a calendar month
+MortalityV1Policy.WINDOWS_PER_YEAR            12      the divisor for every annual hazard
+MortalityV1Policy.HAZARD_DENOMINATOR      1,000,000    the draw is in parts per million
+MortalityV1Policy.MORTALITY_STREAM  0x6d6f7274616c6974  the stream for "does this person die"
+MortalityV1Policy.UNKNOWN_AGE_HAZARD_PPM     8,000      a person the model cannot date
+```
+
+The six known-age bands, as **annual** parts per million — a City States baseline model parameter, not
+a historical life table and not a claim about any human population:
+
+| completed years | annual hazard (ppm) | read as |
+| --- | ---: | --- |
+| 0 | 12,000 | the early-life region the A5.1 sweep forced into existence: bands without one produce **zero** deaths under one |
+| 1–14 | 1,500 | childhood is the safest band in the curve |
+| 15–44 | 4,000 | the reproductive and working ages A4 needs alive |
+| 45–59 | 20,000 | risk begins to climb |
+| 60–74 | 90,000 | old age |
+| 75+ | 250,000 | advanced age, rising steeply |
+| *unknown* | 8,000 | **not a seventh age** — the absence of one, with its own explicit rate |
+
+The per-window hazard is the annual figure **divided by twelve in whole parts**, which is the exact
+resolution A5.1's survival curve was measured at, so production reproduces the researched figures
+rather than approximating them.
+
+- **Age is an input to risk and never a cause.** The bands exist so risk can rise with age; the rise is
+  the rule's own arithmetic. A person selected by the 75+ band has **not** been established to have
+  died of old age, of frailty or of anything else. `PersonDied` carries no cause and this rule offers
+  nothing that could become one.
+- **The band enum contains a constant called `OLD_AGE`, and it reaches no record.** The vocabulary is
+  close to a cause on purpose: `OLD_AGE`, `DISEASE`, `NATURAL_CAUSES` and `STARVATION` are names a
+  future disease or scarcity system will need for itself, and a background rule must not spend them.
+- **An unknown age stays unknown.** It is not read as 0, not rounded to a band, and not inferred from
+  a spouse link, a parenthood, an occupation, a household, a name or a biological classification. The
+  fallback is a **policy compromise**, stated as one: an undated person is neither immortal nor
+  accurately modelled, and the limitation is a property of missing data rather than of the person. It
+  disappears on its own, because every person born through the canonical birth transaction is dated.
+- **Sex-neutral.** The rule does not branch on `MALE`, `FEMALE`, `INTERSEX` or an unknown
+  classification, and a person with no name at all can die.
+- **`LifeStage` is not read.** A2's `CHILD`/`ADULTHOOD`/`ELDER` are descriptive readings with boundaries
+  at 16 and 60, and `ELDER` is not a mortality authority: mortality reads an age and owns its own edges.
+- **It reads three fields of a person** — `alive()`, `id()` and `birthAt()` — and nothing else. Not the
+  name, the classification, the household, the spouse, the children, the occupation, and not the
+  settlement's food, resources or capacity. Background mortality is the residual, not the explanation.
+- **It runs after fertility, and that order is a decision.** Both rules are due on the same 30-day
+  boundary and the seam drains only after every subsystem has run, so the order decides one thing, by
+  refusal: `birthPerson` refuses a dead parent. Fertility first means a birth commits while the parent
+  is alive and the death follows. **This is a V1 deterministic tie-break, not a claim about exact
+  chronology** — the window is a bucket, and the honest reading of it is "this happened sometime in
+  these thirty days". The world refuses to construct the two rules in the other order at all.
+- **The rule stores and persists nothing.** No cooldown, no last-attempt, no candidate list, no
+  counter, no band, no refusal reason, no schema change. A window in which nobody dies writes nothing;
+  a committed death earns exactly the one canonical `PersonDied` fact; and re-running a window cannot
+  kill anybody twice, because the dead person is the evidence that blocks the next draw.
+- **It asks the physical world nothing.** No chunk, no entity, no player, no distance: the seam offers
+  no way to express any of them, and a world loses the same people whether or not anyone is watching.
+- **One window costs 434 ms at a million identities** — 1,451 deaths, 134 ms of traversal, decision and
+  draws, 341 ms of commit — and it runs **once every ten real hours**, the same boundary as fertility.
+  At that size a shared boundary commits both a birth batch and a death batch and costs 957 ms. See
+  [PERFORMANCE.md](PERFORMANCE.md#measured-a-mortality-window-and-what-it-costs).
+
 That leaves the question the view was built to raise: whether every human should have an identity, and
 what one costs. It was measured before it was answered: one identity costs about 420 bytes of heap,
 contributes nothing to a tick on which no subsystem is due, and the first thing that breaks at a
@@ -507,9 +577,9 @@ refusal carrying the transaction's own reason. Inside a batch both of those beco
 carrying that same reason, so a window of a hundred proposals answers a hundred outcomes and commits
 only the deaths that were valid.
 
-**A mortality rule will propose and will not decide, exactly as fertility proposes and does not
-decide.** The policy that A5.3 has yet to write will name somebody and hand a `DemographicTransition.Death`
-to the seam; `recordLogicalDeath` remains the only writer. That law matters more for a removal than for an
+**A mortality rule proposes and does not decide, exactly as fertility proposes and does not
+decide.** `mortality` names somebody and hands a `DemographicTransition.Death` to the seam;
+`recordLogicalDeath` remains the only writer. That law matters more for a removal than for an
 addition — a rule that mis-adds leaves a child nobody claimed, and a rule that mis-removes destroys a
 record this model exists to keep.
 

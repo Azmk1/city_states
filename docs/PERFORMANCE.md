@@ -1111,6 +1111,92 @@ per-window rebuild still copies the whole people index, which is why even a sing
 here. The batch removed the *k*, not the copy, and
 [ADR-0043](adr/0043-fertility-v1-policy.md)'s trigger for reopening that representation is unchanged.
 
+## Measured: a mortality window and what it costs
+
+2026-09-28, a new harness: `MeasureMortalityWindowCostTest` runs the **production**
+`MortalitySubsystem` over the production collections at 10k / 100k / 1M identities, and attributes a
+window to its parts rather than reporting one number for it. The band mixture is 20% undated and 80%
+dated spread across all six bands; **it is a fixture parameter, and the death counts below are a
+consequence of the frozen hazards rather than a prediction about any population.**
+
+**A window, phase by phase** (milliseconds, fastest of three runs; every figure is timed over a world
+that already exists, because building a million identities costs more than running a window over them
+and a figure that included construction would be a figure about the fixture).
+
+| identities | scan | classify | draws | evaluate | A5.2 commit | whole tick | per identity | deaths |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1.2 | 2.1 | 4.2 | 1.4 | 3.6 | 5.9 | 0.59 µs | 17 |
+| 100,000 | 4.1 | 13.6 | 15.3 | 15.2 | 28.8 | 35.0 | 0.35 µs | 158 |
+| 1,000,000 | 7.7 | 32.1 | 87.0 | 133.5 | 341.4 | 434.5 | 0.43 µs | 1,451 |
+
+Columns are cumulative except `evaluate` and `commit`, which are measured directly: `classify` is the
+scan plus the band lookup, `draw` adds one addressed draw per living person, and `evaluate` is the
+production rule, whose extra 46 ms over `draw` is the window's own bookkeeping — the two censuses and
+the proposal list. The phases are attributed by subtraction and that is stated rather than hidden,
+because the alternative is a single number that could have been anything.
+
+**Per-identity cost is flat at roughly 0.4 µs across a hundredfold range of world sizes.** The rule is
+linear in the population and one pass in creation order is the right shape, which is what A5.1's
+discovery measurement predicted and what no index has to improve. Nothing in the traversal is a
+bottleneck, so the persistent age index, living set and candidate cache this era has repeatedly
+declined to build stay declined — **on measurement, not on principle.**
+
+**The commit is the boundary and the draws are not.** At a million identities the addressed draws are
+87 ms against a 341 ms commit. The randomness this slice exists to get exactly right is a fifth of the
+cost of the window that uses it; the cost is the whole-people rebuild A5.2 already identified.
+
+**Allocations**, same harness, per-thread counter, each column measured over a pre-built world:
+
+| identities | deaths | evaluate | commit | whole tick |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 17 | 1.1 MiB | 1.2 MiB | 2.2 MiB |
+| 100,000 | 158 | 10.8 MiB | 12.4 MiB | 23.3 MiB |
+| 1,000,000 | 1,451 | 108.0 MiB | 120.1 MiB | 228.5 MiB |
+
+**A zero-death window is arithmetically unreachable at any size worth running.** At 10,000 identities
+a window commits 17 deaths and at a million 1,451, so a quiet window there is not rare, it cannot
+happen. The zero-death and nonempty cases are therefore measured at **200 identities**, where both
+occur, and the difference between them is the entire commit:
+
+| boundary | deaths | evaluate | commit | whole tick |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,440,000,000 | 0 | 0.0 ms | 0.0 ms | 0.1 ms |
+| 1,442,160,000 | 1 | 0.0 ms | 0.1 ms | 0.1 ms |
+
+**A shared boundary is two rebuilds, and the birth one is the larger.** This is the measurement that
+changed the A4.6 snapshot-debt decision, and it is measured through the real dispatcher with both rules
+registered exactly as `ServerSimulation` registers them, not by adding two numbers together.
+
+| identities | births | deaths | mortality only | combined | difference |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 15 | 17 | 6.1 ms | 24.0 ms | 18.0 ms |
+| 100,000 | 152 | 158 | 47.6 ms | 100.0 ms | 52.4 ms |
+| 1,000,000 | 1,453 | 1,451 | 372.2 ms | 957.1 ms | 584.9 ms |
+
+**The decision is B — a named trigger for a future unified `Person` mutation batch, and not a
+blocker.** It is not A, because 957 ms on the server thread against a 50 ms tick budget at 20 TPS is
+not a fair price for how rarely it happens. It is not C, because no world in this repository is near a
+million identities, and the stall is bounded, periodic and recovered by the next tick. The full argument
+is ADR-0044 [§12.1](adr/0044-mortality-v1-research.md#121-the-snapshot-debt-decision); **merging birth
+and death into one transaction would reopen A3, A4.5 and A5.2 semantics and is not authorized here.**
+
+**Both figures that would mislead are recorded rather than dropped.** The cadence is
+`30 * SimulationTime.TICKS_PER_DAY` = 720,000 ticks, which at 20 TPS is 36,000 real seconds: **once
+every ten real hours**. Amortised over those 36,000 seconds the 957 ms shared boundary is twelve
+hundredths of a microsecond per second, and **that number is quoted only to be dismissed** — it is
+precisely the figure that would hide a near-second stall in a single tick if it were the only one
+reported. The worst-boundary stall is the one that matters and it is 957 ms.
+
+**One redundancy was found and deliberately not fixed.** The subsystem looks the band up once for its
+census and then asks the policy for the same person's hazard, which looks the band up again — a second
+branch and an array index against a 32 ms classification phase. The era's law is that nothing is
+restructured for performance without a measurement that says so, and this one does not, so it is
+recorded here instead.
+
+**What this measurement is not.** It says nothing about whether the hazards are right. It says what one
+pass over one synthetic population costs, and the two are independent questions: a rule that is
+demographically wrong and cheap is still wrong, and this table would not notice.
+
 ## Measured: one persistent reproductive attribute on `Person`
 
 2026-09-28, same environment and the same committed-harness rule as the figures above:

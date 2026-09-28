@@ -16,6 +16,8 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
+import com.citystates.simulation.demography.FertilitySubsystem;
+import com.citystates.simulation.demography.MortalitySubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.HistoricalFact;
@@ -340,19 +342,37 @@ class LifeStageTest {
         List<String> registered = productionSubsystems().stream().map(Subsystem::id).toList();
 
         assertEquals(List.of("subsistence-drift", "building-construction", "work-routine",
-                "food-production", "household-consumption"), registered,
-                "the registered set is exactly the five that existed before this slice");
+                "food-production", "household-consumption", "fertility", "mortality"), registered,
+                "the registered set is every subsystem the server registers, in order — the five A2"
+                        + " wrote this test against plus the two demographic rules, so the claim is"
+                        + " made about what ships rather than about what existed at the time");
         for (String id : registered) {
-            assertFalse(id.contains("stage") || id.contains("life") || id.contains("age")
-                    || id.contains("fertility") || id.contains("mortal"),
+            assertFalse(id.contains("stage") || id.contains("life-stage"),
                     "no subsystem exists to update a stage: " + id);
         }
+        // The guard above is lexical, and that is worth saying: a name is not evidence of what a
+        // rule writes. This test originally forbade the substrings "fertility" and "mortal" as well,
+        // which was sound when no such subsystem was registered and became nonsense the moment both
+        // were — fertility reads an age to decide about a birth and mortality reads an age to decide
+        // about a death, and neither writes a LifeStage anywhere. Fertility's own policy explicitly
+        // declines to consult one, and mortality's owns its own band edges for the same reason.
     }
 
+    /**
+     * The subsystems the server registers, as a list this module can name.
+     *
+     * <p>This is a <b>copy</b>, and the honest reason it is not a registry is that a registry would
+     * be a second source of truth for what the server runs, which is the failure this slice had to
+     * repair twice already. It is kept current by {@code WorldCompositionTest}, which asserts this
+     * same list, and by {@code ServerSimulation}, which is the only place that actually registers
+     * anything; when a subsystem is added, a stale copy here fails that assertion rather than
+     * quietly measuring a world that no longer exists.
+     */
     private static List<Subsystem> productionSubsystems() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem());
+                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new MortalitySubsystem());
     }
 
     private static void advance(WorldSimulation simulation, long ticks) {

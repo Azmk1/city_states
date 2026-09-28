@@ -7,11 +7,13 @@ import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.demography.FertilitySubsystem;
+import com.citystates.simulation.demography.MortalitySubsystem;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
+import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
@@ -141,29 +143,33 @@ public final class ServerSimulation {
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
         // coarse cadence: subsistence drift once every ten days, building construction once per
         // in-game hour, the work routine once per daily phase boundary, food production and household
-        // consumption once per simulated day, and fertility once every thirty days. No player action,
-        // no per-tick cost, and settlements, buildings and people themselves remain state that
-        // nothing ticks. Order is the order listed: food production reads the capacity as of the last
-        // drift on the same boundary that consumption spends on, which is a fixed, documented rule
-        // rather than an accident.
+        // consumption once per simulated day, and fertility and mortality once every thirty days. No
+        // player action, no per-tick cost, and settlements, buildings and people themselves remain
+        // state that nothing ticks. Order is the order listed: food production reads the capacity as of
+        // the last drift on the same boundary that consumption spends on, and **mortality is listed
+        // after fertility because the tie-break is a refusal** — a birth proposed in the same window
+        // commits while the parent is alive, rather than being silently refused because a sibling
+        // subsystem ran first. Both are fixed, documented rules rather than accidents
+        // (docs/adr/0044-mortality-v1-research.md §9).
         //
-        // Fertility is the first registered system that can change who exists, and two things about
-        // it are worth saying where it is registered rather than only in its own file. First, it
-        // cannot manufacture or erase a human on its own: it proposes a birth through the
-        // demographic seam and the canonical birth transaction commits it, so a settlement's
+        // Fertility and mortality are the first registered systems that can change who exists, and
+        // three things about them are worth saying where they are registered rather than only in their
+        // own files. First, neither can manufacture or erase a human on its own: each proposes
+        // through the demographic seam and a canonical transaction commits it, so a settlement's
         // population still moves only when an identity operation moves it
         // (docs/adr/0035-demographic-authority.md). Second, **a world loaded from an older save will
-        // usually have no candidates at all** — every identity an operator command creates has no
-        // stored birth time, so it has no age and can never be a fertility candidate, and A4
+        // usually have no fertility candidates at all** — every identity an operator command creates
+        // has no stored birth time, so it has no age and can never be a fertility candidate, and A4
         // deliberately does not backfill one. That is the documented consequence of how a world
         // begins being a separate slice's subject, not a defect; see docs/adr/0043-fertility-v1-policy.md.
+        // Third, **the same gap gives mortality its whole population**: every such identity is
+        // undated, so it faces the fallback hazard rather than the age curve, which is why an older
+        // save starts losing people shortly after this subsystem is registered. The fallback's rate
+        // was measured for exactly that population (docs/adr/0044-mortality-v1-research.md §11).
         // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md,
         // docs/adr/0012-logical-construction.md, docs/adr/0021-work-routine.md,
         // docs/adr/0023-food-production.md and docs/adr/0039-fertility-v1.md.
-        WorldSimulation simulation = new WorldSimulation(context, List.of(
-                new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
-                new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem()));
+        WorldSimulation simulation = new WorldSimulation(context, productionSubsystems());
         // The load-time authority transition, reported rather than silent. A settlement's stored
         // population is a projection of the living identities that belong to it, so a file whose two
         // statements about who is present disagree is corrected as it loads
@@ -407,6 +413,30 @@ public final class ServerSimulation {
      */
     static ServerSimulation of(MinecraftServer server) {
         return server == null ? null : ACTIVE.get(server);
+    }
+
+    /**
+     * The subsystems a real server registers, in dispatch order.
+     *
+     * <p><b>This exists so the list has one owner.</b> A4.6's falsification pass found that three
+     * harnesses and a test each wrote down what they believed the production set was, and that the
+     * one assertion guarding them compared a list with itself — so registering a sixth subsystem
+     * left every measurement describing a world the server does not run, and nothing failed. The fix
+     * recorded there was to correct the copies; the hole was left open.
+     *
+     * <p>It is not closed with a registry, because a registry is generalized infrastructure and this
+     * is one list. What it is closed with is a method a test can read, so the ids a server actually
+     * registers are asserted in one place rather than copied into four.
+     *
+     * @return a fresh list of fresh subsystems; a caller may mutate it without affecting the next
+     *     call, because these hold no state between ticks
+     */
+    static List<Subsystem> productionSubsystems() {
+        return List.of(
+                new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
+                new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
+                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new MortalitySubsystem());
     }
 
     /** The live simulation. The only way to reach simulation state from outside this class. */

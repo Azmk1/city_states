@@ -419,6 +419,88 @@ class SimulationCommandsTest {
                 "the drift subsystem must be a first-class subsystem with a stable id");
     }
 
+    /**
+     * The production subsystem set, in dispatch order, read from the registration itself.
+     *
+     * <p><b>This test exists because of a measurement that lied.</b> Registering fertility in A4.6
+     * silently falsified three harnesses and a composition test, each of which had written down what
+     * it believed the production set was, and the one assertion guarding them compared that list with
+     * itself — so every measurement went on describing a world the server does not run and nothing
+     * failed. The copies were corrected there; this is the check that would have caught the next one,
+     * because it reads {@code ServerSimulation.productionSubsystems()} rather than repeating it.
+     *
+     * <p>It still cannot compare the core harnesses against the server — they live in another module
+     * and a shared registry was considered and rejected as generalized infrastructure for one list.
+     * What it does is pin the side that is reachable, so a future subsystem cannot be added to a
+     * server without someone meeting this assertion.
+     */
+    @Test
+    void theServerRegistersTheProductionSubsystemSetInOrder() {
+        List<com.citystates.simulation.Subsystem> registered =
+                ServerSimulation.productionSubsystems();
+
+        assertEquals(List.of("subsistence-drift", "building-construction", "work-routine",
+                "food-production", "household-consumption", "fertility", "mortality"),
+                registered.stream().map(com.citystates.simulation.Subsystem::id).toList(),
+                "the set a server runs, in dispatch order");
+
+        int previous = Integer.MIN_VALUE;
+        for (com.citystates.simulation.Subsystem subsystem : registered) {
+            assertTrue(subsystem.order() >= previous,
+                    subsystem.id() + " has order " + subsystem.order()
+                            + ", which is below the one before it; WorldSimulation refuses to start"
+                            + " on a decreasing list, so this would be a server that cannot boot");
+            previous = subsystem.order();
+        }
+    }
+
+    /**
+     * Mortality runs after fertility, and the reason is a refusal rather than a chronology.
+     *
+     * <p>Both rules are due on the same thirty-day boundary, both evaluate against the same
+     * pre-commit state, and the seam drains proposals only after every subsystem has run, so the
+     * order decides one thing and decides it by refusal: {@code birthPerson} refuses a dead parent.
+     * Mortality first would silently lose a birth to a tie-break; mortality second lets the child be
+     * born to a parent who dies in the same window, which is a true statement about a coarse
+     * interval. This is a V1 deterministic tie-break, not a claim about exact chronology.
+     */
+    @Test
+    void mortalityIsRegisteredAfterFertilityBecauseTheTieBreakIsARefusal() {
+        List<com.citystates.simulation.Subsystem> registered =
+                ServerSimulation.productionSubsystems();
+
+        int fertility = -1;
+        int mortality = -1;
+        for (int index = 0; index < registered.size(); index++) {
+            String id = registered.get(index).id();
+            if ("fertility".equals(id)) {
+                fertility = index;
+            } else if ("mortality".equals(id)) {
+                mortality = index;
+            }
+        }
+        assertTrue(fertility >= 0 && mortality > fertility,
+                "fertility is at " + fertility + " and mortality at " + mortality
+                        + "; a birth in the same window must be judged before the parent's death");
+        assertEquals(com.citystates.simulation.demography.FertilitySubsystem.ORDER + 1,
+                com.citystates.simulation.demography.MortalitySubsystem.ORDER,
+                "mortality's order is stated as the one after fertility rather than as a literal, so"
+                        + " moving fertility moves mortality with it");
+    }
+
+    /** The two demographic rules share one cadence, and it is a derived relationship. */
+    @Test
+    void bothDemographicRulesRunEveryThirtyLogicalDays() {
+        long expected = 30L * com.citystates.simulation.SimulationTime.TICKS_PER_DAY;
+
+        assertEquals(expected, new com.citystates.simulation.demography.FertilitySubsystem()
+                .intervalTicks(), "fertility's window");
+        assertEquals(expected, new com.citystates.simulation.demography.MortalitySubsystem()
+                .intervalTicks(), "mortality's window, deliberately the same boundary");
+        assertEquals(720_000L, expected,
+                "the literal both derive to, so a reader can check the arithmetic without running it");
+    }
+
     @Test
     void listReportsEverySettlementWithItsIdentityStateAndPlace() {
         List<String> lines = SimulationCommands.listLines(grownWorld());

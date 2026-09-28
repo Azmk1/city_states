@@ -11,6 +11,7 @@ import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.demography.FertilitySubsystem;
+import com.citystates.simulation.demography.MortalitySubsystem;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.resource.ResourceKind;
@@ -236,7 +237,7 @@ class MeasureDirtyStateCostTest {
         WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(), new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem(),
-                new FertilitySubsystem()));
+                new FertilitySubsystem(), new MortalitySubsystem()));
         simulation.restoreTick(tick);
         return simulation;
     }
