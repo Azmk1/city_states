@@ -34,6 +34,7 @@ import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementFoodStress;
 import com.citystates.simulation.settlement.SettlementId;
+import com.citystates.simulation.settlement.Settlements;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.LongArgumentType;
@@ -473,11 +474,11 @@ public final class SimulationCommands {
                             + ", ids " + first + "-" + last + ".",
                     "They are persistent identities with an unknown birth time: no birth, parent, "
                             + "household, occupation, home or history fact was recorded for them.",
-                    "Population remains " + settlement.population() + " while "
-                            + coverage.livingPersonRecords() + " people are now recorded, so the "
-                            + "representation gap is " + coverage.representationGap() + ".",
-                    "Identities and the aggregate population are not reconciled, and this command does "
-                            + "not start doing that."));
+                    "Population is now " + settlement.population() + " with "
+                            + coverage.livingPersonRecords() + " living identities recorded here "
+                            + "(representation gap " + signed(coverage.representationGap()) + ").",
+                    "The population count is a projection of the living identities: it moves when "
+                            + "they do, and it is recomputed from them whenever the world loads."));
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
@@ -1133,6 +1134,20 @@ public final class SimulationCommands {
         lines.add("  households: " + simulation.households().size() + " ("
                 + HouseholdSummary.describe(simulation.households().all()) + ")");
         lines.add("  historical facts: " + simulation.history().size());
+        // A load corrects any settlement whose stored population disagreed with its living identities
+        // (docs/adr/0035-demographic-authority.md). The correction leaves no other trace — the gap it
+        // closed reads zero afterwards — so without this line an operator could not tell that a save
+        // arrived with a count that was not the number of people in it.
+        List<Settlements.PopulationCorrection> corrections = simulation.populationCorrections();
+        if (!corrections.isEmpty()) {
+            lines.add("  population corrections at load: " + corrections.size()
+                    + " settlement(s) stored a population that disagreed with their living identities");
+            for (Settlements.PopulationCorrection correction : corrections) {
+                lines.add("    settlement " + correction.settlementId().value() + " (\""
+                        + correction.settlementName() + "\"): " + correction.storedPopulation()
+                        + " stored -> " + correction.livingIdentities() + " living identities");
+            }
+        }
         // The seed is here so an operator reproducing a surprising world can read it off the status
         // line and reproduce it. Read-only: there is no command that changes it.
         lines.add("  random seed: " + simulation.randomSeed());
@@ -1892,7 +1907,8 @@ public final class SimulationCommands {
                         + " householded living identities / aggregate population "
                         + counts.aggregatePopulation() + " (representation gap "
                         + signed(counts.representationGap())
-                        + "; the two representations are not reconciled yet)",
+                        + "; the count is a projection of the living identities, so a nonzero gap is a"
+                        + " stale count)",
                 "    the food numbers above reach only those " + counts.householdedLiving()
                         + " living householded identities. Beyond them, the " + unhouseholded
                         + " and any aggregate population the living identities do not represent are"
@@ -1901,11 +1917,13 @@ public final class SimulationCommands {
 
     /**
      * The demographic coverage block for {@code /citystates info}: aggregate population beside the
-     * persistent identities that represent it, and the signed gap between the two.
+     * persistent identities it projects, and the signed gap between the two.
      *
-     * <p>A settlement, its people and its households each keep their own statement about who is
-     * present, and nothing has ever reconciled them, so the block states the direction of the gap
-     * and refuses both readings the numbers do not support: the difference is never called a defect,
+     * <p>The identities are the population ({@code docs/adr/0035-demographic-authority.md}), so the
+     * block is a diagnostic of staleness rather than a comparison of two rival counts: the gap is
+     * zero in a world whose own operations ran, and it is nonzero only after the reserved legacy daily
+     * step has moved the count with nobody behind it — which the next load recomputes away. The block
+     * still refuses both readings the numbers do not support: the difference is never called a defect,
      * and neither side is called a measured census. A missing settlement answers no lines, matching
      * {@code demographicCoverageOf}'s empty answer for one.
      */
@@ -1922,16 +1940,19 @@ public final class SimulationCommands {
                 "    unhouseholded living: " + counts.unhouseholdedLiving(),
                 "    dead identities retained: " + counts.deadPersonRecords(),
                 "    representation gap: " + signed(counts.representationGap())
-                        + " (aggregate population minus living identities; positive means the"
-                        + " aggregate claims people no living identity represents, negative means"
-                        + " more living identities than it claims, and it is never clamped)",
+                        + " (aggregate population minus living identities; positive means the count"
+                        + " claims people no living identity represents, negative means more living"
+                        + " identities than it claims, and it is never clamped)",
                 "    household FOOD-demand coverage: " + counts.householdFoodConsumers()
                         + " represented consumers (the living householded identities the food rule"
                         + " counts; unhouseholded identities and unrepresented aggregate population"
                         + " demand nothing yet)",
-                "    these are two independently kept representations that are deliberately not"
-                        + " reconciled yet, so the gap is unfinished model coverage rather than a"
-                        + " defect; no rule reads either number, and neither is a measured census.");
+                "    the count is a projection of the living identities: every operation that creates"
+                        + " or kills a person keeps the two equal, and the load recomputes it, so a"
+                        + " nonzero gap is a stale count — the one rule that can still move it without an"
+                        + " identity is the legacy daily population step, which is a known contradiction"
+                        + " with its own slice; no rule decides anything from either number, and neither"
+                        + " is a measured census.");
     }
 
     /** A signed count as {@code +3}, {@code 0} or {@code -3}, because the gap's sign is the answer. */

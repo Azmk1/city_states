@@ -153,6 +153,21 @@ public final class ServerSimulation {
                 new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
                 new HouseholdConsumptionSubsystem()));
+        // The load-time authority transition, reported rather than silent. A settlement's stored
+        // population is a projection of the living identities that belong to it, so a file whose two
+        // statements about who is present disagree is corrected as it loads
+        // (docs/adr/0035-demographic-authority.md). One line per settlement, naming both numbers,
+        // because a count moving from 198 to 34 is something an operator has to be able to see; a
+        // world that arrives already agreeing says nothing at all, which is the common case.
+        for (Settlements.PopulationCorrection correction : simulation.populationCorrections()) {
+            CityStatesMod.LOGGER.info(
+                    "Settlement {} (\"{}\") stored population {} disagrees with the {} living "
+                            + "identities recorded there; the identities are authoritative, so the "
+                            + "count is now {}, and no person was created or removed.",
+                    correction.settlementId().value(), correction.settlementName(),
+                    correction.storedPopulation(), correction.livingIdentities(),
+                    correction.livingIdentities());
+        }
         simulation.restoreTick(restored.tick());
         int invalidatedProjections = simulation.recoverPersonProjections();
 
@@ -183,11 +198,13 @@ public final class ServerSimulation {
                 "City States simulation started at tick {} (data schema v{}, {} settlement(s), "
                         + "{} person(s), {} building(s), {} household(s), {} historical fact(s), "
                         + "{} subsystem(s), seed={}, "
-                        + "persistent={}, invalidated projection(s)={}, building construction: {}, "
+                        + "persistent={}, invalidated projection(s)={}, population correction(s)={}, "
+                        + "building construction: {}, "
                         + "building projections: {}, households: {})",
                 simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(),
                 buildings.size(), households.size(), history.size(),
                 simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections,
+                simulation.populationCorrections().size(),
                 // Both halves are reported because they can legitimately disagree: a half-built
                 // projection is resumed by the poll from exactly this state, and a building whose
                 // construction is still running is resumed by the hourly pass. So the line is how an

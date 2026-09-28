@@ -12,9 +12,8 @@ import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
+import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
-import com.citystates.simulation.data.SimulationData;
-import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
@@ -31,24 +30,23 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 /**
- * What {@code Settlement.population} is authoritative <i>for</i>, characterized rather than assumed.
+ * What a settlement's population <i>is</i>: a projection of the living identities that belong to it,
+ * and nothing else.
  *
- * <p>The model carries two statements about who is present: the settlement's aggregate count and the
- * persistent identities that belong to it. ADR-0029 made their disagreement visible and refused to
- * reconcile it; this file is the evidence base for the decision about which one is the authority. It
- * changes no production behaviour and asserts only what the code does today, so that a later authority
- * transition has a specification to be measured against and a failure it would have to explain.
- *
- * <p>Three claims are pinned here, and each of them is false-able by a single line of production code:
+ * <p>This file is the execution of the authority decision in
+ * {@code docs/adr/0035-demographic-authority.md}. It used to characterize a world with two
+ * independently built statements about who is present, because that is what the model had; the
+ * statements are now one, and what is worth pinning is the ownership map that makes them one and the
+ * proof that no outcome-deciding rule reads the number the way an input would be read.
  *
  * <ul>
- *   <li>the aggregate is initialized by founding and moved <b>only</b> by the daily population step —
- *       no identity event and no resource movement touches it;
- *   <li>every identity and demographic event moves exactly one of the two counts, so the gap records
- *       which events have happened and by how much;
- *   <li><b>no gameplay outcome reads the aggregate</b>: two worlds with identical identities and
- *       different aggregates produce identical harvests, demand, allocation, food security, labor and
- *       coverage counts.
+ *   <li>the count moves with the <b>living identities</b> — a creation, a cohort, a birth, a death,
+ *       and the fenced physical-death handoff — and with nothing else at all;
+ *   <li>the count and the identities agree after every one of those operations, so the gap the
+ *       coverage view reports is zero on a world that has not been ticking;
+ *   <li><b>no gameplay outcome reads the count</b>: two worlds with identical identities whose counts
+ *       are 194 apart produce identical harvests, demand, allocation, food security, labor and
+ *       coverage buckets.
  * </ul>
  *
  * <p>The world fixture throws from both {@code WorldView} methods, so nothing here can be satisfied by
@@ -56,7 +54,7 @@ import org.junit.jupiter.api.Test;
  */
 class SettlementPopulationAuthorityTest {
 
-    private static final long SEED = 0xE4_0001L;
+    private static final long SEED = 0xE4_0002L;
     private static final SettlementId AQUILEIA = SettlementId.of(1L);
     private static final SettlementId RAVENNA = SettlementId.of(2L);
     private static final WorldPosition ANCHOR = WorldPosition.overworld(64, -32);
@@ -75,110 +73,190 @@ class SettlementPopulationAuthorityTest {
     };
 
     // ---------------------------------------------------------------------------------------------
-    // Who writes the aggregate
+    // Who moves the count
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Founding initializes it, the daily step moves it, and nothing else does — not an identity, not a
-     * household, not a birth, not a death, not a resource movement.
+     * The ownership map, executed: the count follows the living identities through creation, cohort,
+     * birth and death, and a settlement with no records has no people.
      *
-     * <p>This is the ownership map executed: if a later change makes any of these events move the
-     * aggregate, the test fails and the authority question has been answered by accident rather than
-     * by decision.
+     * <p>If a later change makes a household, a membership, an occupation or a resource movement move
+     * the count, this fails — and that would be a second population ontology arriving by accident
+     * rather than by decision.
      */
     @Test
-    void foundingInitializesTheAggregateAndOnlyTheDailyStepMovesIt() {
-        WorldSimulation world = world(100L, 200L, List.of());
-        assertEquals(Settlement.INITIAL_POPULATION,
-                population(world, AQUILEIA), "founding sets the founding population");
+    void foundingHoldsNobodyAndEveryIdentityOperationMovesTheCountByItsIdentities() {
+        WorldSimulation world = world(500L, AQUILEIA, RAVENNA);
 
-        List<Person> created = world.createPeople(List.of(
-                new PersonDraft("A", AQUILEIA), new PersonDraft("B", AQUILEIA)));
-        assertEquals(100L, population(world, AQUILEIA), "an identity cohort moves nothing");
+        assertEquals(0L, population(world, AQUILEIA), "a settlement with no records has no people");
+        assertEquals(0L, population(world, RAVENNA));
 
-        Person single = world.createPerson("C", AQUILEIA);
-        assertEquals(100L, population(world, AQUILEIA), "a single creation moves nothing");
+        List<Person> cohort = world.createPeople(List.of(
+                new PersonDraft("Aulus", AQUILEIA), new PersonDraft("Berta", AQUILEIA)));
+        assertEquals(2L, population(world, AQUILEIA), "two living identities are two people");
+        assertEquals(0L, population(world, RAVENNA), "and the other settlement heard nothing");
+
+        Person single = world.createPerson("Corvus", AQUILEIA);
+        assertEquals(3L, population(world, AQUILEIA));
 
         Household household = world.createHousehold(AQUILEIA);
-        world.addHouseholdMember(household.id(), created.get(0).id());
-        world.addHouseholdMember(household.id(), created.get(1).id());
-        assertEquals(100L, population(world, AQUILEIA), "a household and its membership move nothing");
+        world.addHouseholdMember(household.id(), cohort.get(0).id());
+        world.addHouseholdMember(household.id(), cohort.get(1).id());
+        assertEquals(3L, population(world, AQUILEIA),
+                "a household holds people; it is not one, and it did not change the count");
 
-        Person born = world.birthPerson("D", created.get(0).id(), created.get(1).id(), household.id());
-        assertEquals(100L, population(world, AQUILEIA), "a birth moves nothing");
-        assertTrue(world.recordLogicalDeath(single.id()), "the death was committed");
-        assertEquals(100L, population(world, AQUILEIA), "a logical death moves nothing");
+        Person born = world.birthPerson("Daria", cohort.get(0).id(), cohort.get(1).id(), household.id());
+        assertEquals(4L, population(world, AQUILEIA), "a birth is a living identity arriving");
 
-        world.creditResource(AQUILEIA, ResourceKind.FOOD, 500L);
-        assertEquals(100L, population(world, AQUILEIA), "a resource movement moves nothing");
+        assertTrue(world.recordLogicalDeath(single.id()));
+        assertEquals(3L, population(world, AQUILEIA),
+                "and a logical death is one leaving, with the identity retained");
 
-        tickOneDay(world);
-        assertEquals(101L, population(world, AQUILEIA),
-                "and the daily step is the one thing that moves it, by one towards capacity");
-
-        // The identities are all still there, in creation order, unaffected by the step.
-        assertEquals(4, world.persons().size());
-        assertEquals(List.of(created.get(0).id(), created.get(1).id(), single.id(), born.id()),
-                ids(world), "creation order survived the day");
+        assertEquals(3L, world.livingPopulationOf(AQUILEIA));
+        assertEquals(3L, coverage(world, AQUILEIA).livingPersonRecords());
+        assertEquals(0L, coverage(world, AQUILEIA).representationGap());
+        assertEquals(4, world.persons().size(), "four identities, three of them living");
         assertFalse(world.persons().find(single.id()).orElseThrow().alive());
+        assertTrue(world.persons().find(born.id()).orElseThrow().alive());
     }
 
     /**
-     * Every event moves exactly one count, and the signed gap records it: a creation narrows the gap,
-     * a death widens it, and the daily step widens it by growing the claim without growing the people.
+     * Everything that is not a living identity's arrival or departure moves the count by zero: a
+     * home, an occupation, a location, a projection generation, a kinship link, a resource movement.
+     *
+     * <p>These are the neighbours of a demographic change, and the whole point of naming them is that
+     * under the previous model some of them <i>could</i> have been argued to belong in the count. They
+     * do not.
      */
     @Test
-    void eachEventMovesExactlyOneCountAndTheGapRecordsWhichOne() {
-        WorldSimulation world = world(100L, 500L, List.of());
-        assertEquals(100L, gap(world, AQUILEIA));
-
-        world.createPeople(List.of(new PersonDraft("A", AQUILEIA), new PersonDraft("B", AQUILEIA)));
-        assertEquals(98L, gap(world, AQUILEIA), "two identities narrow the gap by two");
+    void nothingButALivingIdentityMovesTheCount() {
+        WorldSimulation world = world(500L, AQUILEIA);
+        List<Person> people = world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA),
+                new PersonDraft("Berta", AQUILEIA), new PersonDraft("Corvus", AQUILEIA)));
+        long settled = population(world, AQUILEIA);
+        assertEquals(3L, settled);
 
         Household household = world.createHousehold(AQUILEIA);
-        world.addHouseholdMember(household.id(), PersonId.of(1L));
-        world.birthPerson("C", PersonId.of(1L), PersonId.of(2L), household.id());
-        assertEquals(97L, gap(world, AQUILEIA), "a birth narrows it by one more identity");
+        world.addHouseholdMember(household.id(), people.get(0).id());
+        world.assignOccupation(people.get(0).id(), Occupation.laborer());
+        world.placePersonAtSettlement(people.get(0).id());
+        world.assignParent(people.get(2).id(), people.get(0).id());
+        world.establishSpouse(people.get(0).id(), people.get(1).id());
+        world.creditResource(AQUILEIA, ResourceKind.FOOD, 500L);
+        world.debitResource(AQUILEIA, ResourceKind.FOOD, 100L);
+        world.materializePerson(people.get(2).id());
+        world.dematerializePerson(people.get(2).id());
+        world.createBuilding(BuildingType.HALL, AQUILEIA, WorldPosition.overworld(100, 200), 64);
+        assertEquals(settled, population(world, AQUILEIA),
+                "none of these is a person arriving or leaving");
+        assertEquals(3L, world.livingPopulationOf(AQUILEIA));
 
-        world.recordLogicalDeath(PersonId.of(3L));
-        assertEquals(98L, gap(world, AQUILEIA), "a death widens it, because the aggregate does not fall");
+        // The fenced physical-death handoff is the one other living-identity event, and it lowers the
+        // count exactly once even when the notification is repeated or stale.
+        Person current = world.materializePerson(people.get(2).id());
+        assertTrue(world.recordPersonDeath(current.id(), current.projectionEpoch()));
+        assertEquals(settled - 1L, population(world, AQUILEIA),
+                "the physical authority reaches the same terminal state and the same count");
+        assertFalse(world.recordPersonDeath(current.id(), current.projectionEpoch()),
+                "a repeated notification is ignored");
+        assertEquals(settled - 1L, population(world, AQUILEIA), "so the count did not fall twice");
+    }
 
-        tickOneDay(world);
-        assertEquals(99L, gap(world, AQUILEIA),
-                "and the daily step widens it by growing the claim, not the people");
-        assertEquals(101L, population(world, AQUILEIA));
-        assertEquals(2, world.demographicCoverageOf(AQUILEIA).orElseThrow().livingPersonRecords(),
-                "the aggregate grew while the living identities did not");
+    /**
+     * The invariant, over a world that keeps changing: after every identity operation, the stored
+     * count, the grouped identity count and the coverage view's living count are the same number, and
+     * the signed gap is zero.
+     *
+     * <p>One assertion repeated is the point. The gap is not a tolerated difference any more; it is a
+     * measurement of staleness, and a world in which the model's own operations ran should read zero.
+     */
+    @Test
+    void theCountAndTheIdentitiesAgreeAfterEveryOperation() {
+        WorldSimulation world = world(500L, AQUILEIA, RAVENNA);
+        Household home = world.createHousehold(AQUILEIA);
+        assertAgrees(world, AQUILEIA);
+        assertAgrees(world, RAVENNA);
+
+        List<Person> cohort = world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA),
+                new PersonDraft("Berta", AQUILEIA)));
+        assertAgrees(world, AQUILEIA);
+        world.createPerson("Corvus", RAVENNA);
+        assertAgrees(world, RAVENNA);
+
+        world.addHouseholdMember(home.id(), cohort.get(0).id());
+        world.addHouseholdMember(home.id(), cohort.get(1).id());
+        assertAgrees(world, AQUILEIA);
+
+        world.birthPerson("Daria", cohort.get(0).id(), cohort.get(1).id(), home.id());
+        assertAgrees(world, AQUILEIA);
+
+        assertTrue(world.recordLogicalDeath(cohort.get(0).id()));
+        assertAgrees(world, AQUILEIA);
+
+        Person witness = world.materializePerson(cohort.get(1).id());
+        assertTrue(world.recordPersonDeath(witness.id(), witness.projectionEpoch()));
+        assertAgrees(world, AQUILEIA);
+
+        // One identity is left in each settlement, and neither count has borrowed from the other.
+        assertEquals(1L, population(world, AQUILEIA), "the newborn, after two deaths");
+        assertEquals(1L, population(world, RAVENNA), "the one person created there");
+    }
+
+    /**
+     * A death in one settlement is a statement about that settlement. The other settlement's count is
+     * the same record it was, not merely the same number.
+     */
+    @Test
+    void aDeathLowersOnlyItsOwnSettlementsCount() {
+        WorldSimulation world = world(500L, AQUILEIA, RAVENNA);
+        Person aquileian = world.createPerson("Aulus", AQUILEIA);
+        world.createPerson("Berta", RAVENNA);
+        Settlement ravennaBefore = world.settlements().find(RAVENNA).orElseThrow();
+
+        assertTrue(world.recordLogicalDeath(aquileian.id()));
+
+        assertEquals(0L, population(world, AQUILEIA));
+        assertEquals(ravennaBefore, world.settlements().find(RAVENNA).orElseThrow(),
+                "the untouched settlement is the same record, not a copy of the same number");
+        assertEquals(1L, world.livingPopulationOf(RAVENNA));
     }
 
     // ---------------------------------------------------------------------------------------------
-    // What the aggregate does and does not affect
+    // What the count does not affect
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Two worlds with identical identities and different aggregates produce identical outcomes.
+     * Two worlds with identical identities and counts 194 apart produce identical outcomes.
      *
-     * <p>The aggregates differ by nearly two orders of magnitude — the live development world's shape,
-     * an aggregate of 198 against a handful of identities, beside a world whose aggregate happens to
-     * agree with them. Everything the model can compute is compared: the harvest, what the households
-     * were given, what they remember, the food-stress view, labor, the coverage counts, and the
-     * aggregate after a day. Only {@code aggregatePopulation} differs.
+     * <p>The 194 is produced by the only writer left that can move the count without an identity: the
+     * reserved legacy daily step, which is the known contradiction
+     * ({@code docs/adr/0035-demographic-authority.md} §Falsification pass, item 7). So this is both the
+     * proof that no outcome reads the number and the demonstration that the one remaining way to
+     * disagree with the identities cannot change what the world does.
+     *
+     * <p>Every outcome the model can compute is compared: the harvest, the meal, what the households
+     * remember, the food-stress view, labor, and every identity-side coverage number. Only
+     * {@code aggregatePopulation} and the gap it produces differ.
      */
     @Test
-    void aPositiveGapChangesNoGameplayOutcome() {
-        WorldSimulation overclaimed = mismatched(198L, 500L);
-        WorldSimulation agreeing = mismatched(4L, 500L);
+    void twoWorldsWhoseCountsAre194ApartProduceIdenticalOutcomes() {
+        WorldSimulation drifted = mismatched(198L);
+        WorldSimulation agreeing = mismatched(4L);
 
-        tickOneDay(overclaimed);
+        tickOneDay(drifted);
         tickOneDay(agreeing);
 
-        DemographicCoverage left = overclaimed.demographicCoverageOf(AQUILEIA).orElseThrow();
-        DemographicCoverage right = agreeing.demographicCoverageOf(AQUILEIA).orElseThrow();
+        DemographicCoverage left = coverage(drifted, AQUILEIA);
+        DemographicCoverage right = coverage(agreeing, AQUILEIA);
         assertNotEquals(left.aggregatePopulation(), right.aggregatePopulation(),
-                "the two worlds really do disagree about the aggregate");
-        assertEquals(195L, left.representationGap(),
-                "the aggregate stepped from 198 to 199 against four identities");
-        assertEquals(1L, right.representationGap(), "and the one that nearly agreed stepped too");
+                "the two worlds really do disagree about the count");
+        assertEquals(199L, left.aggregatePopulation(),
+                "198 from the step, and one more for the day both worlds just lived");
+        assertEquals(5L, right.aggregatePopulation(), "four identities and that same day");
+        assertEquals(196L, left.representationGap(),
+                "the gap is the drift, measured against the three living identities");
+        assertEquals(2L, right.representationGap(),
+                "and the other world disagrees in the small way its own drift explains");
 
         assertEquals(right.livingPersonRecords(), left.livingPersonRecords());
         assertEquals(right.deadPersonRecords(), left.deadPersonRecords());
@@ -186,104 +264,89 @@ class SettlementPopulationAuthorityTest {
         assertEquals(right.unhouseholdedLiving(), left.unhouseholdedLiving());
         assertEquals(right.householdFoodConsumers(), left.householdFoodConsumers());
 
-        assertEquals(ledger(agreeing), ledger(overclaimed), "the harvest and the meal are identical");
-        assertEquals(2L, ledger(overclaimed).quantity(ResourceKind.FOOD),
+        assertEquals(ledger(agreeing), ledger(drifted), "the harvest and the meal are identical");
+        assertEquals(2L, ledger(drifted).quantity(ResourceKind.FOOD),
                 "two living laborers harvest four units and two household members eat two");
-        assertEquals(foodSecurity(overclaimed), foodSecurity(agreeing));
-        assertEquals(overclaimed.foodStressOf(AQUILEIA).affectedPeople(),
+        assertEquals(foodSecurity(drifted), foodSecurity(agreeing));
+        assertEquals(drifted.foodStressOf(AQUILEIA).affectedPeople(),
                 agreeing.foodStressOf(AQUILEIA).affectedPeople());
-        assertEquals(workerIds(agreeing), workerIds(overclaimed));
-
-        // And the aggregate's own dynamic ignores the identities entirely.
-        assertEquals(199L, population(overclaimed, AQUILEIA));
-        assertEquals(5L, population(agreeing, AQUILEIA));
-        assertEquals(195L, gap(overclaimed, AQUILEIA), "the gap simply travels with the step");
+        assertEquals(workerIds(agreeing), workerIds(drifted));
+        assertEquals(agreeing.livingPopulationOf(AQUILEIA), drifted.livingPopulationOf(AQUILEIA),
+                "the identities that decide the outcomes are the same people in both worlds");
     }
 
     /**
-     * A negative gap is a reported inconsistency, never a deletion: more living identities than the
-     * aggregate claims leaves every identity exactly where it was.
-     */
-    @Test
-    void aNegativeGapIsReportedAndRemovesNobody() {
-        WorldSimulation world = mismatched(2L, 500L);
-        List<Person> before = world.persons().all();
-
-        DemographicCoverage coverage = world.demographicCoverageOf(AQUILEIA).orElseThrow();
-        assertEquals(4L, coverage.livingPersonRecords());
-        assertEquals(2L, coverage.aggregatePopulation());
-        assertEquals(-2L, coverage.representationGap(), "negative is a finding, and is never clamped");
-        assertEquals(before, world.persons().all(), "and it removes nobody");
-        assertEquals(4, world.persons().size());
-    }
-
-    /**
-     * Dead identities are retained and are never living population, on either side of the gap.
+     * The reserved legacy step is the one writer that still moves the count with nobody behind the
+     * movement, and the next load takes the movement away.
      *
-     * <p>The aggregate is not asked about them at all — it is a claim about living people — and the
-     * coverage view counts them separately, so a settlement's living count can only fall by a death
-     * that the aggregate never hears about.
+     * <p>Recorded as the contradiction rather than hidden: it is what makes Campaign E's exit
+     * criterion incomplete, and a reader of this test should be able to see the exact behaviour that
+     * the next slice has to decide about. The step resumes from the reconciled value, one person a
+     * day, exactly as it always did.
      */
     @Test
-    void deadIdentitiesAreNeverLivingPopulation() {
-        WorldSimulation world = world(10L, 500L, List.of());
-        world.createPeople(List.of(new PersonDraft("A", AQUILEIA), new PersonDraft("B", AQUILEIA),
-                new PersonDraft("C", AQUILEIA)));
-        world.recordLogicalDeath(PersonId.of(2L));
+    void theLegacyDailyStepIsTheOneWriterWithNobodyBehindIt() {
+        WorldSimulation world = world(500L, AQUILEIA);
+        for (int index = 1; index <= 4; index++) {
+            world.createPerson("P" + index, AQUILEIA);
+        }
+        assertEquals(4L, population(world, AQUILEIA));
 
-        DemographicCoverage coverage = world.demographicCoverageOf(AQUILEIA).orElseThrow();
-        assertEquals(10L, coverage.aggregatePopulation());
+        tickOneDay(world);
+
+        assertEquals(5L, population(world, AQUILEIA),
+                "the step added a person the model has no record of");
+        assertEquals(4L, world.livingPopulationOf(AQUILEIA), "and the identities did not move");
+        assertEquals(1L, coverage(world, AQUILEIA).representationGap());
+
+        WorldSimulation reloaded = reload(world);
+        assertEquals(4L, population(reloaded, AQUILEIA),
+                "which a load does not keep: the identities are the population");
+        assertEquals(1, reloaded.populationCorrections().size());
+        assertEquals(5L, reloaded.populationCorrections().get(0).storedPopulation());
+        assertEquals(4L, reloaded.populationCorrections().get(0).livingIdentities());
+
+        tickOneDay(reloaded);
+        assertEquals(5L, population(reloaded, AQUILEIA), "and the step resumes from there");
+    }
+
+    /**
+     * Dead identities are never living population, and the count cannot be carried below zero once
+     * the two statements have been driven apart in the wrong direction.
+     *
+     * <p>The floor is reachable now, and being exact about why matters: the legacy step can walk a
+     * count down to a capacity below the number of people who live there, and a death in such a
+     * settlement then has nothing to subtract from. The count stops at zero — the field cannot hold
+     * less — while the identities are untouched, which is the honest failure mode: a count that is
+     * too low is stale and gets recomputed, and no person is lost to keep arithmetic tidy.
+     */
+    @Test
+    void deadIdentitiesAreNeverLivingPopulationAndTheCountNeverFallsBelowZero() {
+        WorldSimulation world = world(0L, AQUILEIA);
+        List<Person> people = world.createPeople(List.of(new PersonDraft("A", AQUILEIA),
+                new PersonDraft("B", AQUILEIA), new PersonDraft("C", AQUILEIA)));
+        assertTrue(world.recordLogicalDeath(people.get(0).id()));
+
+        DemographicCoverage coverage = coverage(world, AQUILEIA);
+        assertEquals(3L, coverage.personRecords(), "the dead record is retained, not deleted");
         assertEquals(2L, coverage.livingPersonRecords());
-        assertEquals(1L, coverage.deadPersonRecords(), "the corpse is a retained identity");
-        assertEquals(8L, coverage.representationGap());
-        assertEquals(3, world.persons().size(), "and it was not deleted");
-        assertFalse(world.persons().find(PersonId.of(2L)).orElseThrow().alive());
-    }
+        assertEquals(1L, coverage.deadPersonRecords());
+        assertEquals(2L, coverage.aggregatePopulation(), "two living identities, two people");
+        assertEquals(0L, coverage.representationGap());
 
-    /**
-     * The daily step keeps moving the aggregate through a mismatch and stops at capacity, so a gap is
-     * neither self-correcting nor self-limiting — it is simply carried.
-     */
-    @Test
-    void theDailyStepMovesTheAggregateThroughAMismatchAndStopsAtCapacity() {
-        WorldSimulation world = mismatched(198L, 200L);
+        // A month of the legacy step walks the count from two down to this settlement's capacity of
+        // nothing, and then it simply stays there: a step of one cannot cross the floor.
+        for (int day = 0; day < 30; day++) {
+            world.settlements().applyDailyPopulationStep();
+        }
+        assertEquals(0L, population(world, AQUILEIA));
+        assertEquals(2L, world.livingPopulationOf(AQUILEIA), "and the two living identities remain");
 
-        tickOneDay(world);
-        tickOneDay(world);
-        assertEquals(200L, population(world, AQUILEIA), "it reached capacity in two steps");
-        assertEquals(196L, gap(world, AQUILEIA));
-
-        tickOneDay(world);
-        assertEquals(200L, population(world, AQUILEIA), "and holds there, whatever the identities do");
-        assertEquals(4, world.persons().size());
-    }
-
-    // ---------------------------------------------------------------------------------------------
-    // A mismatch is loadable, not corruption
-    // ---------------------------------------------------------------------------------------------
-
-    /**
-     * A world whose counts disagree loads, round-trips and reloads with the disagreement intact.
-     *
-     * <p>This is the premise of any authority transition: the existing save format has never validated
-     * the aggregate against the identities, so a mismatched file is a legal world rather than a
-     * corrupt one — and a transition has to be able to tell those two apart.
-     */
-    @Test
-    void aMismatchIsLoadableAndSurvivesARoundTripUnchanged() {
-        WorldSimulation world = mismatched(198L, 500L);
-        List<Person> identities = world.persons().all();
-        List<HistoricalFact> history = world.history().all();
-
-        SimulationData document = new SimulationData(SimulationData.CURRENT_VERSION, world.tickCount(),
-                world.randomSeed(), world.settlements().all(), identities, world.buildings().all(),
-                world.households().all(), history);
-        WorldSimulation reloaded = load(document);
-
-        assertEquals(198L, population(reloaded, AQUILEIA), "the aggregate came back as stored");
-        assertEquals(identities, reloaded.persons().all(), "and so did every identity");
-        assertEquals(194L, gap(reloaded, AQUILEIA), "the gap survived the round trip");
-        assertEquals(history, reloaded.history().all(), "and nothing was invented to explain it");
+        assertTrue(world.recordLogicalDeath(people.get(1).id()));
+        assertEquals(0L, population(world, AQUILEIA), "a count is never negative");
+        assertEquals(1L, world.livingPopulationOf(AQUILEIA), "and the survivor is still a person");
+        assertEquals(-1L, coverage(world, AQUILEIA).representationGap(),
+                "the staleness is reported with its sign rather than clamped away");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -291,11 +354,29 @@ class SettlementPopulationAuthorityTest {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * A settlement whose aggregate is given, and four identities that disagree with it: two laborers
-     * in one household, so the harvest, the meal and labor all have something to say.
+     * A world with the given settlements at the given capacity, and no people at all: the shape a
+     * legacy file has when nobody was ever recorded in it. The identities each test needs are created
+     * through the domain operations, which is what makes the count observable.
      */
-    private static WorldSimulation mismatched(long population, long capacity) {
-        WorldSimulation world = world(population, capacity, List.of());
+    private static WorldSimulation world(long capacity, SettlementId... settlementIds) {
+        List<Settlement> settlements = new ArrayList<>();
+        for (SettlementId id : settlementIds) {
+            settlements.add(new Settlement(id, "S" + id.value(), SimulationTime.ZERO,
+                    WorldPosition.overworld((int) (id.value() % 128L), 0), 0L, capacity,
+                    ResourceLedger.EMPTY));
+        }
+        return new WorldSimulation(new SimulationContext(SimulationTime.ZERO, UNREADABLE_WORLD,
+                Settlements.restore(settlements), WorldHistory.empty(), new SimulationRandom(SEED),
+                Persons.empty(), Buildings.empty(), Households.empty()), subsystems());
+    }
+
+    /**
+     * The live development world's shape, reduced: four identities in one settlement, two of them
+     * laborers in one household, and the count walked to the given number by the legacy step alone.
+     * The four identities are the same people in every instance; only the count differs.
+     */
+    private static WorldSimulation mismatched(long count) {
+        WorldSimulation world = world(500L, AQUILEIA);
         List<Person> created = world.createPeople(List.of(
                 new PersonDraft("A", AQUILEIA), new PersonDraft("B", AQUILEIA),
                 new PersonDraft("C", AQUILEIA), new PersonDraft("D", AQUILEIA)));
@@ -304,33 +385,41 @@ class SettlementPopulationAuthorityTest {
         world.addHouseholdMember(household.id(), created.get(1).id());
         world.assignOccupation(created.get(1).id(), Occupation.laborer());
         world.assignOccupation(created.get(2).id(), Occupation.laborer());
+        assertTrue(world.recordLogicalDeath(created.get(3).id()));
+        while (population(world, AQUILEIA) < count) {
+            world.settlements().applyDailyPopulationStep();
+        }
+        while (population(world, AQUILEIA) > count) {
+            world.settlements().applyDailyPopulationStep();
+        }
         return world;
     }
 
-    private static WorldSimulation world(long population, long capacity, List<Person> people) {
+    private static List<Subsystem> subsystems() {
         List<Subsystem> subsystems = new ArrayList<>();
         subsystems.add(new PopulationSubsystem());
-        subsystems.add(new SubsistenceDriftSubsystem());
         subsystems.add(new FoodProductionSubsystem());
         subsystems.add(new HouseholdConsumptionSubsystem());
-        Settlements settlements = Settlements.restore(List.of(
-                new Settlement(AQUILEIA, "Aquileia", SimulationTime.ZERO, ANCHOR, population, capacity,
-                        ResourceLedger.EMPTY),
-                new Settlement(RAVENNA, "Ravenna", SimulationTime.ZERO,
-                        WorldPosition.overworld(200, 200), population, capacity, ResourceLedger.EMPTY)));
-        return new WorldSimulation(new SimulationContext(SimulationTime.ZERO, UNREADABLE_WORLD,
-                settlements, WorldHistory.empty(), new SimulationRandom(SEED), Persons.restore(people),
-                Buildings.empty(), Households.empty()), subsystems);
+        return subsystems;
     }
 
-    private static WorldSimulation load(SimulationData document) {
-        return new WorldSimulation(new SimulationContext(SimulationTime.of(document.tick()),
-                UNREADABLE_WORLD, Settlements.restore(document.settlements()),
-                WorldHistory.restore(document.history()), new SimulationRandom(document.seed()),
-                Persons.restore(document.people()), Buildings.restore(document.buildings()),
-                Households.restore(document.households())),
-                List.of(new PopulationSubsystem(), new FoodProductionSubsystem(),
-                        new HouseholdConsumptionSubsystem()));
+    private static WorldSimulation reload(WorldSimulation world) {
+        return new WorldSimulation(new SimulationContext(SimulationTime.of(world.tickCount()),
+                UNREADABLE_WORLD, Settlements.restore(world.settlements().all()),
+                WorldHistory.restore(world.history().all()), new SimulationRandom(world.randomSeed()),
+                Persons.restore(world.persons().all()), Buildings.restore(world.buildings().all()),
+                Households.restore(world.households().all())), subsystems());
+    }
+
+    private static void assertAgrees(WorldSimulation world, SettlementId id) {
+        long stored = population(world, id);
+        assertEquals(world.livingPopulationOf(id), stored,
+                "the count must be the living identities of " + id.value());
+        assertEquals(world.livingPopulationsBySettlement().getOrDefault(id, 0L), stored,
+                "the grouped reading and the per-settlement reading must be the same number");
+        assertEquals(stored, coverage(world, id).livingPersonRecords());
+        assertEquals(0L, coverage(world, id).representationGap(),
+                "a world whose own operations ran has nothing stale to report");
     }
 
     private static void tickOneDay(WorldSimulation world) {
@@ -343,8 +432,8 @@ class SettlementPopulationAuthorityTest {
         return world.settlements().find(id).orElseThrow().population();
     }
 
-    private static long gap(WorldSimulation world, SettlementId id) {
-        return world.demographicCoverageOf(id).orElseThrow().representationGap();
+    private static DemographicCoverage coverage(WorldSimulation world, SettlementId id) {
+        return world.demographicCoverageOf(id).orElseThrow();
     }
 
     private static ResourceLedger ledger(WorldSimulation world) {
@@ -357,14 +446,6 @@ class SettlementPopulationAuthorityTest {
             recorded.add(household.foodSecurity());
         }
         return recorded;
-    }
-
-    private static List<PersonId> ids(WorldSimulation world) {
-        List<PersonId> ids = new ArrayList<>();
-        for (Person person : world.persons().all()) {
-            ids.add(person.id());
-        }
-        return ids;
     }
 
     private static List<PersonId> workerIds(WorldSimulation world) {

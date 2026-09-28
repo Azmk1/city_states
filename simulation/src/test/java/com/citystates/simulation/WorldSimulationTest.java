@@ -159,10 +159,10 @@ class WorldSimulationTest {
             advanceDays(withoutPopulation, 1L);
         }
 
-        assertEquals(Settlement.INITIAL_POPULATION + 100L,
-                withPopulation.settlements().all().get(0).population());
-        assertEquals(Settlement.INITIAL_POPULATION,
-                withoutPopulation.settlements().all().get(0).population());
+        // A founded settlement holds nobody, so a hundred days of the autonomous rule takes it to a
+        // hundred people, and the same world with no subsystems registered leaves it at none.
+        assertEquals(100L, withPopulation.settlements().all().get(0).population());
+        assertEquals(0L, withoutPopulation.settlements().all().get(0).population());
     }
 
     @Test

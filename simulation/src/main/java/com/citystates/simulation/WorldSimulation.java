@@ -34,7 +34,9 @@ import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
@@ -55,19 +57,92 @@ import java.util.Set;
  * <p>This is also where operations that must keep more than one part of the world consistent live.
  * Founding a settlement and recording a person's death each create a state change and its
  * historical fact together, so no caller has to remember to do both.
+ *
+ * <p><b>And it is where the two statements about who is present are made to agree.</b> A settlement's
+ * stored population is a compatibility projection of the living identities that belong to it, so this
+ * class reconciles the two at construction — a world that exists is a reconciled world — and keeps
+ * them equal inside every operation that creates or kills a person. The one rule that can still move
+ * the count with nobody behind the movement is the legacy {@code PopulationSubsystem} step, which is a
+ * known contradiction with its own slice; see {@code docs/adr/0035-demographic-authority.md}.
  */
 public final class WorldSimulation {
 
     private final SimulationContext context;
     private final List<Subsystem> subsystems;
+    private final List<Settlements.PopulationCorrection> populationCorrections;
 
     /**
+     * Builds the simulation over a restored world, and reconciles the settlements' population counts
+     * to the living identities that belong to them.
+     *
+     * <p><b>The reconciliation is here rather than at a call site, and that is the design.</b> The
+     * counts a file holds are a projection of the identities beside them
+     * ({@code docs/adr/0035-demographic-authority.md}), so a world in which the two disagree is a
+     * world that has not finished loading. Doing it in this constructor is what makes that
+     * unskippable: a {@code WorldSimulation} that exists is already reconciled, so persistence cannot
+     * capture a stale count, a subsystem cannot observe one, and a test cannot accidentally measure a
+     * world the model does not consider valid. Nothing is created, deleted or recorded by it — see
+     * {@link Settlements#reconcileLivingPopulations} for exactly what it refuses to do.
+     *
+     * <p>It runs before the clock is restored and before any progress is recovered, so the first
+     * thing anything can observe is a world whose two statements agree. Where they disagreed, the
+     * corrections are kept as {@link #populationCorrections()} for the caller that reports them.
+     *
      * @param context the clock, world view, settlements and history handed to subsystems
      * @param subsystems subsystems in a fixed, deterministic order; ids must be unique
+     * @throws IllegalArgumentException if a person names a settlement that does not exist, which is a
+     *     referential defect rather than a demographic one and is never repaired by guessing
      */
     public WorldSimulation(SimulationContext context, List<Subsystem> subsystems) {
         this.context = Objects.requireNonNull(context, "context");
         this.subsystems = validate(subsystems);
+        this.populationCorrections = context.settlements()
+                .reconcileLivingPopulations(context.persons().livingCountsBySettlement());
+    }
+
+    /**
+     * The settlements whose stored population disagreed with their living identities when this world
+     * was built, with both numbers, in creation order; empty when the world already agreed.
+     *
+     * <p>Exposed so the transition is reportable rather than silent: the caller that loads a world is
+     * the only place that can say "this settlement's count was 198 and the identities say 34". It is
+     * a record of what the load did, not state — nothing in the model reads it, and a corrected world
+     * reports nothing on its next load.
+     */
+    public List<Settlements.PopulationCorrection> populationCorrections() {
+        return populationCorrections;
+    }
+
+    /**
+     * How many living people belong to one settlement, read from the identities themselves.
+     *
+     * <p><b>This is the authoritative answer to the question</b> — the people are the population
+     * ({@code docs/adr/0035-demographic-authority.md}) — and it costs one pass over the people, O(people),
+     * allocating nothing. {@link Settlement#population()} is a compatibility projection of it and
+     * reads the same number for free, by construction, except across the one day after the reserved
+     * legacy step has moved it and before the next load reconciles it again.
+     *
+     * <p>Asking this about many settlements in turn is the shape to avoid: it costs the world once per
+     * settlement. A caller that needs every settlement's count uses
+     * {@link #livingPopulationsBySettlement()}, which is one pass for all of them.
+     */
+    public long livingPopulationOf(SettlementId settlementId) {
+        Objects.requireNonNull(settlementId, "settlementId");
+        long living = 0L;
+        for (Person person : context.persons().all()) {
+            if (person.alive() && person.settlementId().equals(settlementId)) {
+                living++;
+            }
+        }
+        return living;
+    }
+
+    /**
+     * Every settlement's living population, in one pass over the identities: the whole-world form of
+     * {@link #livingPopulationOf}. A settlement with no living person is absent, which reads as zero.
+     */
+    public java.util.Map<SettlementId, Long> livingPopulationsBySettlement() {
+        return context.persons().livingCountsBySettlement();
     }
 
     /**
@@ -362,6 +437,13 @@ public final class WorldSimulation {
      * directly is how tests build worlds, and it deliberately bypasses history so that the two paths
      * can be told apart.
      *
+     * <p><b>Founding creates no people.</b> The settlement's population is a projection of the
+     * identities that belong to it, so a freshly founded settlement holds none and reads zero; the
+     * hundred people the old founding path asserted are exactly the second ontology
+     * {@code docs/adr/0035-demographic-authority.md} removes. Nothing here manufactures identities,
+     * records a birth or fills a demographic gap: a settlement's people arrive through the identity
+     * operations that actually create people.
+     *
      * @param name the settlement's display name
      * @param location where it is; the dimension is part of the location
      * @return the settlement that was founded
@@ -385,7 +467,9 @@ public final class WorldSimulation {
         if (!context.settlements().find(settlementId).isPresent()) {
             throw new IllegalArgumentException("no settlement with id " + settlementId.value());
         }
-        return context.persons().create(name, settlementId);
+        Person person = context.persons().create(name, settlementId);
+        context.settlements().applyLivingPopulationChanges(Map.of(settlementId, 1L));
+        return person;
     }
 
     /**
@@ -410,11 +494,12 @@ public final class WorldSimulation {
      * names, and refuses the batch the same way. In both cases nothing is created, no identity is
      * consumed and no collection has been touched — there is no partial cohort and no silent skip.
      *
-     * <p><b>What it does not do.</b> The settlement's aggregate {@link Settlement#population()} is not
-     * moved, and no representation gap is closed: the identities are recorded honestly beside the
-     * aggregate the model already carried, and the disagreement between the two is exactly what
-     * {@link #demographicCoverageOf} exists to show. Reconciling them is a separate decision this
-     * operation deliberately does not make.
+     * <p><b>What the cohort does move is the settlement's population count</b>, by exactly the number
+     * of identities it created, in one commit over the settlements it touched: the count is a
+     * projection of the living identities, and these are living identities
+     * ({@code docs/adr/0035-demographic-authority.md}). That is the whole of the demographic effect —
+     * no representation gap is "closed" by it, because there is no longer a gap to close: the count
+     * was reconciled to the identities at load and follows them from then on.
      *
      * @return the created people, in request order
      * @throws IllegalArgumentException if a settlement named by any draft does not exist, or if any
@@ -429,7 +514,9 @@ public final class WorldSimulation {
                         "no settlement with id " + draft.settlementId().value());
             }
         }
-        return context.persons().createCohort(drafts);
+        List<Person> created = context.persons().createCohort(drafts);
+        context.settlements().applyLivingPopulationChanges(livingIdentitiesBySettlement(created));
+        return created;
     }
 
     /**
@@ -490,6 +577,12 @@ public final class WorldSimulation {
 
         Person born = context.persons().createBorn(name, household.settlementId(), now,
                 List.of(firstParentId, secondParentId));
+        // The demographic half of the birth is the identity and the settlement's count, committed
+        // together before anything else: one more living person exists, so the projection of living
+        // people says one more. Household membership and the historical fact are not demographic and
+        // follow, so a world that failed between them would hold a birth whose count is right and
+        // whose record is incomplete — never a count that claims a person who does not exist.
+        context.settlements().applyLivingPopulationChanges(Map.of(household.settlementId(), 1L));
         addHouseholdMember(householdId, born.id());
         context.history().record(new PersonBorn(now, born));
         return born;
@@ -906,7 +999,9 @@ public final class WorldSimulation {
         if (dead.isEmpty()) {
             return false;
         }
-        context.history().record(new PersonDied(context.time(), dead.orElseThrow()));
+        Person died = dead.orElseThrow();
+        context.settlements().applyLivingPopulationChanges(Map.of(died.settlementId(), -1L));
+        context.history().record(new PersonDied(context.time(), died));
         return true;
     }
 
@@ -935,8 +1030,23 @@ public final class WorldSimulation {
         if (dead.isEmpty()) {
             return false;
         }
-        context.history().record(new PersonDied(context.time(), dead.orElseThrow()));
+        Person died = dead.orElseThrow();
+        context.settlements().applyLivingPopulationChanges(Map.of(died.settlementId(), -1L));
+        context.history().record(new PersonDied(context.time(), died));
         return true;
+    }
+
+    /**
+     * The settlements one commit of living identities belongs in, as the signed change each one's
+     * projection takes: +1 per identity that started existing here, counted from the records the
+     * caller is already holding rather than recomputed by scanning the world.
+     */
+    private static Map<SettlementId, Long> livingIdentitiesBySettlement(List<Person> living) {
+        Map<SettlementId, Long> changes = new LinkedHashMap<>();
+        for (Person person : living) {
+            changes.merge(person.settlementId(), 1L, Long::sum);
+        }
+        return changes;
     }
 
     /**

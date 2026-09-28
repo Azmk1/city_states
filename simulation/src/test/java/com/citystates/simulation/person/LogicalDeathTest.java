@@ -329,23 +329,42 @@ class LogicalDeathTest {
     // Neighbours
     // ------------------------------------------------------------------------------------------
 
-    /** A logical death changes one person and appends one fact; nothing else in the world moves. */
+    /**
+     * A logical death changes one person, lowers its settlement's count by one, and appends one fact;
+     * nothing else in the world moves.
+     *
+     * <p>The count falls because it is a projection of the living identities, and one of them stopped
+     * being living: a death is a demographic change in exactly the way a birth is, and the identity is
+     * retained rather than removed. The <i>other</i> settlement is untouched, which is what makes this
+     * a statement about the settlement the person belonged to rather than about settlements in general.
+     */
     @Test
-    void aLogicalDeathLeavesTheRestOfTheWorldAlone() {
+    void aLogicalDeathLowersItsOwnSettlementsCountAndLeavesTheRestAlone() {
         WorldSimulation simulation = world();
         Person lucia = simulation.createPerson("Lucia", AQUILEIA);
         Person marco = simulation.createPerson("Marco", RAVENNA);
         Household household = simulation.createHousehold(RAVENNA);
         simulation.addHouseholdMember(household.id(), marco.id());
-        Settlement settlementBefore = simulation.settlements().find(AQUILEIA).orElseThrow();
+        Settlement aquileiaBefore = simulation.settlements().find(AQUILEIA).orElseThrow();
+        Settlement ravennaBefore = simulation.settlements().find(RAVENNA).orElseThrow();
         List<Household> householdsBefore = simulation.households().all();
         List<HistoricalFact> historyBefore = simulation.history().all();
         simulation.restoreTick(300L);
 
         assertTrue(simulation.recordLogicalDeath(lucia.id()));
 
-        assertEquals(settlementBefore, simulation.settlements().find(AQUILEIA).orElseThrow(),
-                "death is not a population change and no subsystem runs for it");
+        Settlement aquileiaAfter = simulation.settlements().find(AQUILEIA).orElseThrow();
+        assertEquals(aquileiaBefore.population() - 1L, aquileiaAfter.population(),
+                "the dead person stops being living population");
+        assertEquals(0L, aquileiaAfter.population());
+        assertEquals(0L, simulation.livingPopulationOf(AQUILEIA),
+                "and the identities themselves agree, with the corpse still retained");
+        assertEquals(2, simulation.persons().size(), "the dead identity is retained, not deleted");
+        assertEquals(ravennaBefore, simulation.settlements().find(RAVENNA).orElseThrow(),
+                "a death in one settlement does not touch another");
+        assertEquals(1L, simulation.settlements().find(RAVENNA).orElseThrow().population());
+        assertEquals(aquileiaBefore.subsistenceCapacity(), aquileiaAfter.subsistenceCapacity());
+        assertEquals(aquileiaBefore.resources(), aquileiaAfter.resources());
         assertEquals(marco, simulation.persons().find(marco.id()).orElseThrow(),
                 "an unrelated person is not rewritten");
         assertEquals(householdsBefore, simulation.households().all());

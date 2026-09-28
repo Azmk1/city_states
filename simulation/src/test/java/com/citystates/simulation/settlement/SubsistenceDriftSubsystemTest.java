@@ -276,7 +276,10 @@ class SubsistenceDriftSubsystemTest {
 
     /**
      * Drift does not move people. Population changes only through {@link PopulationSubsystem}, so a
-     * world running drift alone must leave every population untouched.
+     * world running drift alone must leave every population untouched — and since a settlement's
+     * count is a projection of the living identities that belong to it
+     * ({@code docs/adr/0035-demographic-authority.md}), a settlement founded with nobody in it has no
+     * people to move and reads zero however long drift runs.
      */
     @Test
     void driftAloneDoesNotChangePopulation() {
@@ -292,8 +295,8 @@ class SubsistenceDriftSubsystemTest {
             advanceToDriftBoundary(simulation, run);
         }
 
-        assertEquals(Settlement.INITIAL_POPULATION, populationOf(simulation, 1L),
-                "only PopulationSubsystem may move population");
+        assertEquals(0L, populationOf(simulation, 1L),
+                "only PopulationSubsystem may move population, and founding created none");
     }
 
     /** An ordinary fluctuation is not a historical fact, or history becomes a drift log. */
@@ -400,10 +403,14 @@ class SubsistenceDriftSubsystemTest {
     // Fixtures and helpers
     // ------------------------------------------------------------------------------------------
 
+    /**
+     * A settlement at a given capacity with nobody in it: these worlds carry no identities, so under
+     * the identity-authoritative model their population is zero and the load-time reconciliation
+     * agrees. Capacity is what drift moves, and it is what these tests assert.
+     */
     private static Settlement settlementWith(long id, long capacity) {
         return new Settlement(SettlementId.of(id), "Settlement " + id, SimulationTime.ZERO,
-                WorldPosition.of(WorldDimension.of("minecraft:overworld"), (int) id, 0),
-                Settlement.INITIAL_POPULATION, capacity);
+                WorldPosition.of(WorldDimension.of("minecraft:overworld"), (int) id, 0), 0L, capacity);
     }
 
     /** One settlement, population and drift subsystems both registered. */

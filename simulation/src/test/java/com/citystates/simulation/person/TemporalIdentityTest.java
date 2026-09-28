@@ -16,6 +16,7 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.PersonDied;
+import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.Households;
@@ -250,14 +251,26 @@ class TemporalIdentityTest {
         return worldWith(people, tick, List.of());
     }
 
+    /**
+     * A world holding the given people in Aquileia, founded at the given tick.
+     *
+     * <p>The settlement — and its founding fact — are made before the world is constructed rather than
+     * through {@code foundSettlement}, because the population reconciliation at construction reads every
+     * identity's settlement and refuses an identity that names one which does not exist. This is the same
+     * founding {@code foundSettlement} performs, in the same order, just early enough to be the world's
+     * initial state rather than its first change.
+     */
     private static WorldSimulation worldWith(List<Person> people, long tick, List<Subsystem> subsystems) {
-        WorldSimulation simulation = new WorldSimulation(
-                new SimulationContext(SimulationTime.of(tick), NO_WORLD, Settlements.empty(),
-                        WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
-                        Persons.restore(people), Buildings.empty(), Households.empty()),
+        Settlements settlements = Settlements.empty();
+        WorldHistory history = WorldHistory.empty();
+        Settlement founded = settlements.create("Aquileia", SimulationTime.of(tick),
+                WorldPosition.overworld(0, 0));
+        history.record(new SettlementFounded(founded.foundedAt(), founded));
+        return new WorldSimulation(
+                new SimulationContext(SimulationTime.of(tick), NO_WORLD, settlements, history,
+                        new SimulationRandom(SimulationData.DEFAULT_SEED), Persons.restore(people),
+                        Buildings.empty(), Households.empty()),
                 subsystems);
-        simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        return simulation;
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {

@@ -108,7 +108,7 @@ command is:
 They are in their own source set, `simulation/src/performanceTest/java`, and have their own task:
 
 ```bash
-./gradlew performanceTest                          # all twenty-one harnesses, ~5 min
+./gradlew performanceTest                          # all twenty-two harnesses, ~5 min
 ./gradlew performanceTest --tests "*KinshipCost"  # one of them
 ./gradlew performanceTest --info                   # and read the printed figures
 ```
@@ -574,6 +574,15 @@ be the only thing in the measurement.
 | 1,000 | 10.692 ms | 14.238 ms | 359.8 ns | 1.143 ms | 285.8 ns |
 | 10,000 | 36.160 ms | 31.794 ms | 38.8 ns | 0.471 ms | 117.6 ns |
 | 100,000 | 184.455 ms | 336.008 ms | 81.7 ns | 0.167 ms | 41.7 ns |
+
+A second run, 2026-09-27, on a differently loaded machine and after one deliberate fixture change:
+the settlement the fixture's people name is now **restored with the world** rather than founded after
+it, because the load reconciles a settlement against the identities that name it and refuses an
+identity whose settlement is not there. It printed `restore` 5.830 / 17.392 / 74.986 ms, document
+validation 3.558 / 16.213 / 172.130 ms, `lifetimeAt` 158.2 / 24.6 / 13.1 ns and per tick 224.9 /
+28.5 / 35.8 ns. Every figure is faster than the run above and the conclusion is unchanged — the
+per-tick cost still does not follow the population — so the earlier run is left as it was measured
+rather than replaced by a faster machine.
 
 **The number that matters is the last one, and it is the wrong way round on purpose.** Advancing
 100,000 people through 4,000 ticks costs **0.167 ms in total** — about 42 ns per tick — and the
@@ -1331,6 +1340,17 @@ query, above the range above; that is the reason these figures are stated as ran
 than as a single number, and it is why an added run is reported beside the old ones instead of
 replacing them.
 
+**A third run of the same harness, 2026-09-27, and one recorded change to what it asserts.** The
+identity-authority transition ([ADR-0035](adr/0035-demographic-authority.md)) means a world reconciles
+its settlements' counts against the living identities as it loads, so the fixture's stale
+`population: 100` is now replaced at construction by the four living identities it holds and the view
+reads a gap of **0** where it used to read 96. The timings of the query are unchanged in shape —
+149.0 us / 3.57 ms / 61.0 ms shipped, 106.1 us / 2.71 ms / 45.1 ms person filter, 40.4 us /
+1.01 ms / 15.6 ms household walk, 3.4 us / 8.3 us / 11.4 us settlement-local, and the same 1,352 B
+per view — and the assertion that moved is the aggregate, which is now the identity count rather than
+the number the file carried. The run is recorded here rather than folded into the ranges above because
+the fixture changed, and the row above it is left as it was measured under the old shape.
+
 ### Why the filters were not indexed, and who would earn the index
 
 Same conclusion as the settlement food-stress view, and for the same reason. The only caller is an
@@ -1342,6 +1362,59 @@ subsystem that has not been written. **If a future whole-world reconciliation or
 subsystem needs every settlement's coverage per day**, that caller and its batched shape are what
 would earn the architecture. No whole-world figure is printed here, because no whole-world caller
 exists to measure.
+
+## The load-time population reconciliation
+
+Recorded 2026-09-27, `MeasurePopulationReconciliationCostTest`, best of three rounds on the
+performance task's 4 GB heap. This is the cost the identity-authority transition added to a load: the
+counts a file holds are a projection of the identities beside them, so every load recomputes them
+([ADR-0035](adr/0035-demographic-authority.md)). The fixture is the realistic identity mixture with
+**every settlement's stored count stale** — each claims `MAX_CAPACITY` while its identities account for
+about two hundred people — which is the worst case for the settlement side, because every settlement
+disagrees and the reconciliation has to rebuild and report all of them.
+
+Each column is taken with everything else outside the timer: `restore` is the collections built from
+the file, `grouping` is `Persons.livingCountsBySettlement()`, `settlementsReconcile` is
+`Settlements.reconcileLivingPopulations` over a fresh restore, `transition` is those two, `totalLoad`
+is `new WorldSimulation(...)` with the transition inside it beside the *same* load of the same world
+with nothing to correct, and `capture` is the persisted document a flush would build.
+
+| identities | settlements | restore | grouping | per identity | settlements reconcile | transition | total load | agreeing load | delta | capture |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 42 | 2.2–2.4 ms | 0.15–0.17 ms | 14.9–16.7 ns | 0.05 ms | 0.20–0.22 ms | 2.6–2.9 ms | 2.5–2.7 ms | +0.1…+0.2 ms | 3.1–3.2 ms |
+| 100,000 | 417 | 38.8–42.5 ms | 2.13–2.20 ms | 21.3–22.0 ns | 0.44–0.46 ms | 2.58–2.63 ms | 35.7–40.2 ms | 34.9–41.3 ms | −2.7…+0.8 ms | 37.0–40.6 ms |
+| 1,000,000 | 4,167 | 520.8–669.9 ms | 21.0–23.2 ms | 21.0–23.2 ns | 1.65–3.12 ms | 22.7–26.2 ms | 423.4–670.9 ms | 486.5–616.1 ms | −143.5…+67.3 ms | 394.6–608.0 ms |
+
+**The shape is the point, and allocation states it exactly where the clock cannot.** The grouped pass
+is linear in identities at a flat ~21 ns each, and the settlement side is linear in *settlements*:
+
+| identities | settlements | allocated by the grouping pass | allocated by the settlement rebuild |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 42 | 0.06 MiB (**+1,578 B/settlement**) | 0.02 MiB (**+506 B/settlement**) |
+| 100,000 | 417 | 0.64 MiB (**+1,616 B/settlement**) | 0.20 MiB (**+500 B/settlement**) |
+| 1,000,000 | 4,167 | 6.42 MiB (**+1,615 B/settlement**) | 1.77 MiB (**+446 B/settlement**) |
+
+The per-settlement figures are flat across a hundredfold identity range, which is the acceptance
+property: **a cohort of any size costs one settlement record and one map entry per settlement touched,
+not one per identity.** The whole transition is 22.7–26.2 ms at the era's declared million-identity
+target, against a 617–671 ms load and a 50 ms *flush* budget it does not enter — it is load-time work.
+
+Three things about the columns are worth being explicit about rather than rounding away.
+
+- **The `delta` column is noise, and at two of three scales it is the wrong sign.** It compares two
+  nearly identical loads of the same world and is dominated by collection timing: at a million
+  identities it reports a *negative* 143 ms, which cannot be a cost. The direct `transition` figure
+  above is the measurement; the delta is recorded because leaving it out would have made the table read
+  as a clean before-and-after that the run did not produce.
+- **The retained-heap comparison is a noise floor, not a number.** A corrected load retains exactly the
+  records an agreeing one does — one settlement record *replaced* rather than added — so the difference
+  came back −37 KB, +38 KB and +383 KB across the three scales, its sign changing between runs. Printed
+  as "0 B" it would be an assertion wearing a measurement's clothes; the exact structural statement
+  (same settlement, person, household and history counts, one correction reported per settlement) is
+  asserted instead.
+- **The capture column is 394.6–608.0 ms at a million identities and contains no part of this work.**
+  It is the same order as the load beside it because it is the same amount of document; it is here to
+  show the transition is not in it.
 
 ## Identity scale: what one identity costs
 
@@ -1617,7 +1690,8 @@ which is a memory-latency figure rather than an arithmetic one: at the largest s
 **What the numbers force.** The per-settlement shape costs the world once per settlement, and at the era's
 declared capacity target that is tens of seconds against the grouped shape's few tens of milliseconds — so
 it stays where it already is, an operator command that asks about one settlement, and a whole-world
-derivation must be one traversal. The grouped shape's ~20–32 ms is a *load-time* cost and belongs there:
+derivation must be one traversal. The grouped shape's ~20–32 ms is a *load-time* cost, which is where the
+transition put it — [`new WorldSimulation(...)` recomputes every count as it loads](#the-load-time-population-reconciliation) — and it belongs there:
 added to the save path's capture it would be four to six times the 4.47 ms capture and would eat 40–64% of
 the declared 50 ms flush budget for a number the flush does not need, since the flush already captures the
 identities themselves.

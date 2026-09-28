@@ -43,8 +43,11 @@ class MeasureTemporalCostTest {
 
     @Test
     void measureTemporalIdentityAtRepresentativeWorldSizes() {
+        // A settlement whose capacity can hold the largest fixture, at the population the identities
+        // give it: the count is a projection of them, so a fixture that stored one of its own would be
+        // corrected as the world loaded and would measure the correction instead of the query.
         Settlement settlement = new Settlement(AQUILEIA, "A", SimulationTime.ZERO,
-                WorldPosition.overworld(0, 0));
+                WorldPosition.overworld(0, 0), 0L, Settlement.MAX_CAPACITY);
         for (int size : List.of(1_000, 10_000, 100_000)) {
             List<Person> people = population(size);
 
@@ -70,12 +73,15 @@ class MeasureTemporalCostTest {
             // Advancing a real clock with a very large population and no subsystem at all: if aging
             // were a sweep, this is where it would show, and the identity check below is the claim
             // that it is not.
+            // The settlement the fixture's people name is restored with the world rather than founded
+            // after it, because a load reconciles each settlement against the identities that name it
+            // and refuses an identity whose settlement is not there (docs/adr/0035-demographic-authority.md).
             WorldSimulation simulation = new WorldSimulation(
-                    new SimulationContext(SimulationTime.of(START_TICK), NO_WORLD, Settlements.empty(),
-                            WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
-                            restored, Buildings.empty(), Households.empty()),
+                    new SimulationContext(SimulationTime.of(START_TICK), NO_WORLD,
+                            Settlements.restore(List.of(settlement)), WorldHistory.empty(),
+                            new SimulationRandom(SimulationData.DEFAULT_SEED), restored,
+                            Buildings.empty(), Households.empty()),
                     List.of());
-            simulation.foundSettlement("A", WorldPosition.overworld(0, 0));
             List<Person> before = simulation.persons().all();
             long advanceStart = System.nanoTime();
             for (long i = 0L; i < ADVANCE_TICKS; i++) {

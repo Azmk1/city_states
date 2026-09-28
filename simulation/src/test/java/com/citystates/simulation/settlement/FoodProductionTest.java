@@ -326,7 +326,8 @@ class FoodProductionTest {
         long emptyPopulation = empty.settlements().find(id).orElseThrow().population();
         assertEquals(stockedPopulation, emptyPopulation,
                 "a million stored food does not yet feed anybody, so both settlements grow alike");
-        assertEquals(Settlement.INITIAL_POPULATION + 5L, stockedPopulation,
+        // Ten identities, and five days of the legacy step with nobody behind the movement.
+        assertEquals(10L + 5L, stockedPopulation,
                 "and the only thing moving population is still the daily population step");
         assertTrue(stocked.resourceQuantity(id, ResourceKind.FOOD) > 1_000_000L,
                 "while the stocked settlement quietly filled its store");

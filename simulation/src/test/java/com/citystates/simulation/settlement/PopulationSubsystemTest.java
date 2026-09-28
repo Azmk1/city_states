@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.WorldDimension;
@@ -13,6 +14,7 @@ import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.Persons;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -22,8 +24,19 @@ import org.junit.jupiter.api.Test;
  *
  * <p>These tests advance millions of simulated ticks in milliseconds, because none of them involves
  * Minecraft. That is the entire reason the core is a separate module.
+ *
+ * <p><b>What the fixture has to hold now.</b> A settlement's population is a projection of the
+ * living identities that belong to it, and a world is reconciled to them as it loads
+ * ({@code docs/adr/0035-demographic-authority.md}). So a world built at a given population has to
+ * <i>hold</i> that many identities — {@link #worldWith} creates them — or the reconciliation would
+ * silently start the world at zero and these tests would be measuring the transition instead of the
+ * step. The step itself is the one rule that can still move the count with nobody behind the
+ * movement; that contradiction is characterized rather than hidden in
+ * {@code DemographicTransactionTest}.
  */
 class PopulationSubsystemTest {
+
+    private static final long SEED = 0x0E4_2001L;
 
     private static final WorldView NO_WORLD = new WorldView() {
         @Override
@@ -46,13 +59,17 @@ class PopulationSubsystemTest {
     }
 
     @Test
-    void aNewSettlementStartsAtTheFoundingBaseline() {
+    void aNewSettlementStartsWithNobodyInIt() {
         WorldSimulation simulation = simulationWithPopulation();
 
         Settlement founded = simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
 
-        assertEquals(Settlement.INITIAL_POPULATION, founded.population());
-        assertEquals(Settlement.INITIAL_CAPACITY, founded.subsistenceCapacity());
+        // Founding is not a demographic act: the count is a projection of the identities that belong
+        // to a settlement, and a settlement founded a moment ago has none. The hundred people the old
+        // founding path asserted were the second population ontology ADR-0035 removes.
+        assertEquals(0L, founded.population(), "founding manufactures nobody");
+        assertEquals(Settlement.INITIAL_CAPACITY, founded.subsistenceCapacity(),
+                "and the room for people to arrive is the founding capacity");
     }
 
     // ------------------------------------------------------------------------------------------
@@ -180,8 +197,9 @@ class PopulationSubsystemTest {
         simulation.foundSettlement("Ravenna", WorldPosition.overworld(-40, 200));
         advanceDays(simulation, 1L);
 
-        assertEquals(Settlement.INITIAL_POPULATION + 100L, populationOf(simulation, "Aquileia"));
-        assertEquals(Settlement.INITIAL_POPULATION + 1L, populationOf(simulation, "Ravenna"));
+        assertEquals(100L, populationOf(simulation, "Aquileia"),
+                "a hundred days of the step from the nobody it was founded with");
+        assertEquals(1L, populationOf(simulation, "Ravenna"));
     }
 
     /**
@@ -198,14 +216,14 @@ class PopulationSubsystemTest {
         advanceTicks(simulation, SimulationTime.TICKS_PER_DAY - 1L);
 
         assertEquals(SimulationTime.TICKS_PER_DAY - 1L, simulation.tickCount());
-        assertEquals(Settlement.INITIAL_POPULATION, population(simulation));
+        assertEquals(0L, population(simulation), "a settlement with nobody in it and no step yet");
         assertSame(before.get(0), simulation.settlements().all().get(0),
                 "a settlement must not be rewritten on a tick that is not a day boundary");
 
         simulation.tick();
 
         assertEquals(SimulationTime.TICKS_PER_DAY, simulation.tickCount());
-        assertEquals(Settlement.INITIAL_POPULATION + 1L, population(simulation));
+        assertEquals(1L, population(simulation));
         assertNotSame(before.get(0), simulation.settlements().all().get(0));
     }
 
@@ -226,7 +244,7 @@ class PopulationSubsystemTest {
         advanceDays(simulation, 30L);
 
         assertEquals(1, history.size(), "only the founding is a historical fact");
-        assertEquals(Settlement.INITIAL_POPULATION + 30L, population(simulation));
+        assertEquals(30L, population(simulation), "thirty steps from nobody");
     }
 
     /** A snapshot handed out before a day boundary must not change underneath its holder. */
@@ -243,13 +261,12 @@ class PopulationSubsystemTest {
 
         advanceDays(simulation, 10L);
 
-        assertEquals(Settlement.INITIAL_POPULATION, beforeFirst.population());
+        assertEquals(0L, beforeFirst.population());
         assertNotSame(before, settlements.all());
-        assertEquals(Settlement.INITIAL_POPULATION + 10L, settlements.all().get(0).population());
+        assertEquals(10L, settlements.all().get(0).population());
         // The index and the ordered list were replaced together, so lookups see the new value too.
         assertNotSame(beforeFirst, settlements.find(beforeFirst.id()).orElseThrow());
-        assertEquals(Settlement.INITIAL_POPULATION + 10L,
-                settlements.find(beforeFirst.id()).orElseThrow().population());
+        assertEquals(10L, settlements.find(beforeFirst.id()).orElseThrow().population());
     }
 
     /** A world with no settlements pays nothing and has nothing to move. */
@@ -277,14 +294,25 @@ class PopulationSubsystemTest {
 
     /**
      * A world with one settlement at a given population and capacity, restored rather than founded —
-     * the only way to build one above its capacity without waiting for a save file.
+     * the only way to build one above its capacity without waiting for a save file — together with the
+     * living identities that population is a projection of.
+     *
+     * <p>The identities are the fixture, not the subject: they exist so that the world is one the
+     * authority model calls valid, and the step under test is the only thing that then moves the
+     * count. Creating them through {@link Persons#create} is the collection's own identity path, so
+     * the ids are allocated exactly as the model allocates them.
      */
     private static WorldSimulation worldWith(long population, long capacity) {
-        Settlement settlement = new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(0L),
+        SettlementId id = SettlementId.of(1L);
+        Settlement settlement = new Settlement(id, "Aquileia", SimulationTime.of(0L),
                 WorldPosition.overworld(0, 0), population, capacity);
+        Persons people = Persons.empty();
+        for (long index = 0; index < population; index++) {
+            people.create("Citizen " + (index + 1L), id);
+        }
         return new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, Settlements.restore(List.of(settlement)),
-                        WorldHistory.empty()),
+                        WorldHistory.empty(), new SimulationRandom(SEED), people),
                 List.of(new PopulationSubsystem()));
     }
 

@@ -270,10 +270,21 @@ class PersonLifecycleTest {
         assertTrue(thrown.getMessage().contains("missing settlement"));
     }
 
+    /**
+     * A world holding the given people, in the settlement they name.
+     *
+     * <p>The settlement has to exist before the world is built, because a person who belongs to a
+     * settlement that is not there is a referential defect the load path refuses — the reconciliation
+     * of population counts reads every identity's settlement, so it is also the place a hand-built
+     * world stops being able to hold one (see {@code docs/adr/0035-demographic-authority.md}).
+     */
     private static WorldSimulation simulation(Persons people) {
         return new WorldSimulation(
                 new SimulationContext(
-                        SimulationTime.ZERO, NO_WORLD, Settlements.empty(), WorldHistory.empty(),
+                        SimulationTime.ZERO, NO_WORLD,
+                        Settlements.restore(List.of(new Settlement(SettlementId.of(1L), "Aquileia",
+                                SimulationTime.ZERO, WorldPosition.overworld(0, 0)))),
+                        WorldHistory.empty(),
                         new SimulationRandom(SimulationData.DEFAULT_SEED), people),
                 List.of(new PopulationSubsystem()));
     }

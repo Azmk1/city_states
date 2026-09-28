@@ -26,6 +26,7 @@ import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import org.junit.jupiter.api.Test;
@@ -324,6 +325,11 @@ class BirthTest {
         stepwise = composed.persons().assignParent(stepwise.id(), PersonId.of(2L));
         composed.households().addMember(HouseholdId.of(1L), stepwise.id());
         composed.history().record(new PersonBorn(SimulationTime.of(900L), stepwise));
+        // The demographic half of the birth, through the same raw primitive the composition reaches
+        // for everywhere else. It is not on WorldSimulation because the model exposes no way to move a
+        // settlement's count without an identity moving with it — only the collection does, which is
+        // exactly what a composition that bypasses the domain operation has to reach for.
+        composed.settlements().applyLivingPopulationChanges(Map.of(AQUILEIA, 1L));
 
         assertEquals(stepwise, born, "the focused commit must produce the same final person");
         assertEquals(composed.persons().all(), focused.persons().all());
@@ -508,9 +514,17 @@ class BirthTest {
     // Neighbours are untouched
     // ------------------------------------------------------------------------------------------
 
-    /** A birth writes five things and changes nothing else in the world. */
+    /**
+     * A birth writes five things and changes nothing else in the world.
+     *
+     * <p>The fifth is the settlement's population count, which is a projection of the living
+     * identities that belong to it: one more living person exists, so the count says one more and
+     * nothing else about the settlement moves. Everything else — capacity, ledger, name, location —
+     * is the same value it was, and no parent's record is rewritten. See
+     * {@code docs/adr/0035-demographic-authority.md}.
+     */
     @Test
-    void aBirthLeavesSettlementsBuildingsAndOtherPeopleAlone() {
+    void aBirthRaisesTheSettlementsCountByOneAndLeavesEverythingElseAlone() {
         WorldSimulation simulation = world();
         Person lucia = simulation.createPerson("Lucia", AQUILEIA);
         Person marco = simulation.createPerson("Marco", AQUILEIA);
@@ -522,8 +536,16 @@ class BirthTest {
 
         simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
 
-        assertEquals(before, simulation.settlements().find(AQUILEIA).orElseThrow(),
-                "a birth is not a population change: settlements are not advanced by it");
+        Settlement after = simulation.settlements().find(AQUILEIA).orElseThrow();
+        assertEquals(before.population() + 1L, after.population(),
+                "the newborn is a living identity, so the projection of living identities rose by one");
+        assertEquals(3L, after.population(), "two created identities and the born one");
+        assertEquals(3L, simulation.livingPopulationOf(AQUILEIA),
+                "and the identities themselves say the same number");
+        assertEquals(before.subsistenceCapacity(), after.subsistenceCapacity());
+        assertEquals(before.resources(), after.resources());
+        assertEquals(before.name(), after.name());
+        assertEquals(before.location(), after.location());
         assertEquals(luciaBefore, simulation.persons().find(lucia.id()).orElseThrow(),
                 "a parent's record is not rewritten by their child's birth");
         assertEquals(marcoBefore, simulation.persons().find(marco.id()).orElseThrow());

@@ -53,7 +53,7 @@ puts the requirement where it is visible — on the task that needs it — and m
 structural, so it cannot rot one class at a time the way a filter, a tag or a per-class `exclude`
 can.
 
-The 4 GB is *measured*, not assumed: with the line removed, all twenty-one harnesses die with
+The 4 GB is *measured*, not assumed: with the line removed, every harness dies with
 `OutOfMemoryError: Java heap space` at 512 MB. That is a real requirement of the committed
 fixtures, not a guess, and it is stated on the task that has it.
 
@@ -91,11 +91,12 @@ was nonzero.
 | `MeasureHouseholdFoodAllocationCostTest` | an abundant store fulfils every household with no shortfall; a scarce one divides proportionally; the allocations sum to what was consumed | `HouseholdFoodAllocationTest.aStoreThatCoversTheDemandGivesEveryHouseholdAllOfIt` and the invariant cases beside it |
 | `MeasureFoodSecurityCostTest` | the batch and the single-record loop leave identical households; every household is written a result; a first short day starts a streak at one and a known one-day episode, a fed day at zero and no episode; and a second day accumulates both totals rather than restarting them | `HouseholdFoodSecurityTest.theBatchEqualsTheSameResultsAppliedOneAtATime` and the first-day cases beside it |
 | `MeasureSettlementFoodStressCostTest` | both derivation shapes produce the same view; the fixture's one short household of two has two affected living members, an exact known episode, and a three-day streak | `SettlementFoodStressTest` and the world-level cases beside it |
-| `MeasureDemographicCoverageCostTest` | both derivation shapes produce the same view; the fixture's per-settlement mixture reads four living identities (three householded, one not), two retained dead identities, and a gap of 96 against an aggregate population of 100 | `DemographicCoverageTest` |
+| `MeasureDemographicCoverageCostTest` | both derivation shapes produce the same view; the fixture's per-settlement mixture reads four living identities (three householded, one not) and two retained dead identities, and its aggregate is the identity count rather than the stale hundred the file holds, so the gap is zero | `DemographicCoverageTest` — the fixture used to assert a gap of 96 against an aggregate of 100, which is what an unreconciled file reads; after E4.2 the world reconciles as it loads, so the harness asserts the reconciled shape and [PERFORMANCE.md](PERFORMANCE.md#measured-the-demographic-coverage-view-and-the-two-indexes-it-did-not-earn) records the run that changed under the old one |
 | `MeasureIdentityFootprintCostTest` | every scale really built the identities, households, buildings and facts it reports, and the realistic mixture really is more than the bare one it is compared against | `SimulationDataRoundTripTest`, `HouseholdsTest` — the fixture is restored through the same constructors, so an inconsistent mixture throws at construction |
 | `MeasureIdentityPersistenceCostTest` | the document shares the live model's immutable people list rather than copying it, and it holds every identity it was given | `SimulationDataRoundTripTest.theSameDocumentReloadsIntoTheSameWorld` |
 | `MeasureCohortCreationCostTest` | every identity of every measured cohort exists, in request order, with contiguous ids above the population that was already there, in the settlement it was drafted for and with no birth time | `PersonCohortTest` — order, uniqueness, refusal and non-fabrication are asserted in the correctness suite, and the harness asserts the same shape on the larger fixture it times |
-| `MeasurePopulationDerivationCostTest` | the two derivation shapes agree settlement by settlement, their counts equal the settlements' own stored populations, and the living identities are all accounted for with none of the dead counted | **none yet, and it is named rather than assumed**: the derivation does not exist in production, so there is nothing on `build` for it to mirror until E4.2 implements it ([ADR-0035](adr/0035-demographic-authority.md)). The claim it pins today is a property of the *fixture* — its stored populations are the living counts it holds — which `SettlementPopulationAuthorityTest` covers in small form on the mismatch side |
+| `MeasurePopulationDerivationCostTest` | the two derivation shapes agree settlement by settlement, their counts equal the settlements' own stored populations, and the living identities are all accounted for with none of the dead counted | `PopulationReconciliationTest`, `SettlementPopulationAuthorityTest` — the production pass is the grouped shape this harness prices, and both suites assert the count it produces equals the living identities |
+| `MeasurePopulationReconciliationCostTest` | the loaded world's stored population equals its living identities settlement by settlement, exactly one correction is reported per settlement that disagreed with both numbers, no identity is created or removed and every record comes back in order with its own id, and the corrected world retains the same number of settlement, person, household and history records as the one that needed no correction | `PopulationReconciliationTest`, `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` — the harness runs the production constructor, so it cannot drift from what it claims to measure |
 | `MeasureIdentityDailyCostTest` | the six production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 | `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same six production subsystems by id |
@@ -227,8 +228,16 @@ Each of these has at least one test that fails if the property is broken.
 | A living person raises the represented count; a dead person leaves it; a dead record remains a retained identity whether or not it is householded; householded plus unhouseholded equals the living identities, and a dead household member is never living coverage or a food consumer | `DemographicCoverageTest` |
 | Household membership is the households' own member lists: a living identity is householded exactly when one of the settlement's households lists them, and never because of a home, a location or kinship | `DemographicCoverageTest` |
 | The modelled household FOOD consumers equal the living householded identities and exactly the V0 demand population, and food stress's `affectedPeople` keeps its living-members-of-short-households meaning — strictly below the aggregate population when the two differ, and unchanged by deriving the coverage | `DemographicCoverageTest` |
-| The two representations are observed, never reconciled: an aggregate of 100 with seven living identities reads a gap of `+93`, and both canonical values remain exactly 100 and 7, with no household fabricated and no fact recorded | `DemographicCoverageTest` |
-| A cohort of identities widens that gap by exactly its own size and nothing closes it: 100 aggregate with seven living identities, twenty created, reads 27 living, an unchanged 100 and a gap of `+73` | `PersonCohortTest.aCohortDoesNotCloseTheRepresentationGap` |
+| A count that has drifted away from the identities is **observed and not reconciled by the query**: a legacy step walked to 100 against seven living identities reads a gap of `+93` with both canonical values untouched, and neither is clamped | `DemographicCoverageTest` |
+| **The identities are the population**: after every operation that creates or kills a person — a single creation, a cohort into one or two settlements, a birth, a logical death, the fenced physical-death handoff — the settlement's count, `livingPopulationOf` and the coverage view's living count are the same number and the gap is zero; a repeated death subtracts nothing a second time | `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` |
+| **Nothing else moves the count**: a household, a membership, a home, an occupation, a location, a projection generation, a kinship link, a building and a resource movement each leave it exactly as it was, and a death touches only its own settlement | `SettlementPopulationAuthorityTest` |
+| **The load reconciles**: a stored count larger than the identities is recomputed downward and creates nobody, a smaller one upward and deletes nobody, the dead are never living population, an agreeing world is not even rebuilt (the snapshot instance is the one that was restored), and each settlement is corrected on its own in creation order while the others keep their records | `PopulationReconciliationTest` |
+| **The transition is idempotent, deterministic, order-independent and consumes no logical time or identity**: the same file gives the same corrections twice, a shuffled persisted order gives the same result, a corrected world's next load reports nothing, the tick and the next allocated id are exactly what the file implies, and an identity naming a settlement that is not in the file refuses the load rather than guessing a count for it | `PopulationReconciliationTest` |
+| **A save cannot capture a stale count**: the count in the document built from a loaded world is the recomputed one, and the transition runs inside the construction of `WorldSimulation`, before anything can hold a reference to the world | `PopulationReconciliationTest.persistenceCannotCaptureTheStaleCount` |
+| **Gameplay is independent of count drift**: two worlds with identical identities and counts 194 apart — produced by the reserved legacy step — produce identical harvests, demand, allocation, food security, food-stress counts, labor and coverage buckets, and only the number and the gap differ | `SettlementPopulationAuthorityTest.twoWorldsWhoseCountsAre194ApartProduceIdenticalOutcomes` |
+| **Founding is not a demographic act**: a founded settlement holds nobody and reads a population of zero, and the founding fact records the same; `INITIAL_POPULATION` survives only as what a file with no population field decodes to, and the load replaces it | `SettlementTest`, `PopulationSubsystemTest`, `SimulationDataRoundTripTest` |
+| **The legacy growth step is the one writer left, and it is asserted rather than hidden**: five days of it moves the count with no identity behind the movement, the coverage view reports the drift with its sign, a death in a settlement whose count the step has walked below its people clamps at zero instead of underflowing, and the next load recomputes both away | `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` |
+| A cohort raises its settlement's count by exactly its own size — and that is the whole of its demographic effect: the name, capacity and ledger are untouched, nobody is quietly householded, no home is invented, no fact is recorded, and a refused cohort moves no count and consumes no identity | `PersonCohortTest`, `DemographicTransactionTest` |
 | Creating a cohort is one bounded commit that allocates ids in request order and refuses the whole batch on an unknown settlement or an invalid name without consuming an identity or creating a member — and it creates identity and nothing else: no birth time, parent, spouse, household, home, occupation, projection or historical fact | `PersonCohortTest`, `MeasureCohortCreationCostTest` |
 | Settlements never mix identities or membership; insertion order and shuffled restore order produce equal coverage; a save and reload produce an identical view; deriving the view five times rewrites no settlement, person or household and records no fact | `DemographicCoverageTest` |
 | An unknown settlement answers an empty result rather than a zero-filled view, so a missing settlement cannot be reported as a real one containing nobody | `DemographicCoverageTest` |
@@ -1545,6 +1554,41 @@ caller of the new operation and the seam between a bounded domain operation and 
   aggregate 198 against 34 living identities.
 - **Nothing physical appeared for any of them.** No entity and no projection exists for the cohort,
   which is the same answer the identities' own records give.
+
+### The population reconciliation, on a real server (2026-09-27)
+
+Two server runs on the `world-coverage` development world copy, headless with nobody connected and
+driven over RCON. The file was backed up first (`e42-simulation.dat.before`) so the mismatch could be
+hand-built rather than hoped for: four settlements, `Aquileia` at the legacy daily step's 198 against
+its 34 living identities, `FarAnchor` at 104 against 20, `GapPositive` at 102 against **nobody**, and
+`GapEqual` at 102 against **108**. Both directions and both edges are in one file, and the whole
+run is the load path rather than a fixture.
+
+- **The load corrected every count and said so per settlement.** Four lines at startup, each naming
+the settlement, both numbers and the rule: `Settlement 1 ("Aquileia") stored population 198 disagrees
+with the 34 living identities recorded there; the identities are authoritative, so the count is now
+34, and no person was created or removed.` The other three read `104 → 20`, `102 → 0` and `102 → 108`,
+the last one an *upward* correction, which is the case a reader is most likely to assume is a bug.
+- **The startup line carried the count.** `... population correction(s)=4 ...`, so a run that silently
+did nothing would be visible as a zero.
+- **Nothing was created, deleted or recorded.** `4 settlement(s), 168 person(s), 0 building(s),
+2 household(s), 12 historical fact(s)` before and after, with the same id range: the transition moved
+four numbers and touched no record.
+- **No schema change and no migration.** `data schema v20` on load and v20 written back, with no
+`Upgraded simulation data` line anywhere in either run.
+- **Both routes committed it.** `/save-all` logged `Simulation file committed at tick 593626 by a
+synchronous preparation, because nothing fresh was prepared (generation 1)`, and the corrected file
+came back through the real codec.
+- **The restart needed no correction.** The second run logged
+`... population correction(s)=0 ...` with the same `4 settlement(s), 168 person(s), ... 12 historical
+fact(s)` and committed at tick 593716. **A second load of a corrected world is a no-op**, which is the
+idempotence the contract asks for, observed rather than asserted.
+- **The transition ran before anything could be prepared from a stale world.** Both commits happened
+*after* the startup line above, so the file the first run wrote carried the recomputed counts; there
+is no window in which a preparation could have captured the 198.
+
+The `server.properties` selection was restored to `world` afterwards, which is the original state; the
+world copy, its corrected `simulation.dat` and both logs were left in place.
 
 ## What these layers have already caught
 

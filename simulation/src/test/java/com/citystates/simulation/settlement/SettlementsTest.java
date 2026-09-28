@@ -218,12 +218,19 @@ class SettlementsTest {
     void theDailyStepMovesEverySettlementAndPreservesOrder() {
         Settlements settlements = world();
 
+        // A founded settlement holds nobody: its population is a projection of the living identities
+        // and founding creates none. So the first daily step takes every one of them from zero to
+        // one, towards the capacity it was founded with.
+        for (Settlement settlement : settlements.all()) {
+            assertEquals(0L, settlement.population());
+        }
+
         settlements.applyDailyPopulationStep();
 
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
                 settlements.all().stream().map(Settlement::name).toList());
         for (Settlement settlement : settlements.all()) {
-            assertEquals(Settlement.INITIAL_POPULATION + 1L, settlement.population());
+            assertEquals(1L, settlement.population());
         }
     }
 

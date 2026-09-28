@@ -67,6 +67,17 @@ Ownership: `Settlements.applyDailyPopulationStep()` and `Settlement.withPopulati
 package-private. No public setter exists. [ADR-0007](adr/0007-population.md),
 [ADR-0009](adr/0009-subsistence-capacity.md).
 
+**It is now the model's one remaining contradiction, and it is named rather than hidden.** Since
+[ADR-0035](adr/0035-demographic-authority.md) a settlement's `population` is a projection of the
+living identities that belong to it, kept equal by every operation that creates or kills a person and
+recomputed from them at every load. This step is the only writer left that moves the count with nobody
+behind the movement: a settlement that ticks for five days claims five people it has no record of, and
+the next load takes those five away again. Nothing decides an outcome from the count, so the effect is
+an honest measurement rather than a wrong world — `DemographicCoverage` reports the drift with its sign
+and the coverage block prints it — but the era's exit criterion "one authoritative human-population
+model exists" cannot be met while this rule exists. Retiring it, or replacing it with an explicit
+operation that *creates* identities and records what it knows, is the next slice.
+
 ### `subsistence-drift` — every ten in-game days
 
 Each settlement's capacity moves by at most one, in a direction chosen by the seeded draw, clamped
@@ -310,15 +321,70 @@ contributes nothing to a tick on which no subsystem is due, and the first thing 
 million of them is the save rather than the memory. The figures are in [PERFORMANCE.md](PERFORMANCE.md#identity-scale-what-one-identity-costs) and
 the comparison in [ADR-0030](adr/0030-identity-scale-and-demographic-authority.md).
 
-**The authority is now decided and still not implemented.** [ADR-0035](adr/0035-demographic-authority.md)
-concluded that the living persistent identities *are* the population: `Settlement.population` becomes a
-derived count of them and stops being an input, a live world's stale counts are recomputed once at load
-by a transition that is deliberately **not** a migration and that creates, deletes and records nothing,
-and the positive gap resolves to "the count was stale" rather than to 164 manufactured humans — because no
-type, id, name or fact in the model can refer to one of them, so an identity created for it would be an
-invention rather than a reconciliation. The daily step that can still move the aggregate with no identity
-behind it is the next slice's problem, not this one's. Today's code is unchanged: this paragraph records a
-decision, and `DemographicCoverage` remains the only place the two counts meet.
+**The authority is decided and implemented.** [ADR-0035](adr/0035-demographic-authority.md)
+concluded that the living persistent identities *are* the population, and
+[`WorldSimulation`](#the-authoritative-population) now keeps the two statements equal: every operation
+that creates or kills a person moves the settlement's count with it, and the load recomputes each count
+from the identities beside it. The positive gap therefore resolves to "the count was stale" rather than
+to 164 manufactured humans — no type, id, name or fact in the model can refer to one of them, so an
+identity created for it would be an invention rather than a reconciliation — and the view is now a
+diagnostic of staleness rather than a comparison of two rival counts.
+
+## The authoritative population
+
+The living persistent identities **are** the population. `Settlement.population` is a
+compatibility projection of them: a number kept equal to the count of living identities that belong to
+the settlement, written so older readers and the operator surface keep working, and never an input to
+anything ([ADR-0035](adr/0035-demographic-authority.md)).
+
+**The query.** `WorldSimulation.livingPopulationOf(SettlementId)` answers "how many living people
+belong here" from the identities themselves, and it is what future simulation code should ask.
+`WorldSimulation.livingPopulationsBySettlement()` returns every settlement's count from one pass over
+the people, and `Persons.livingCountsBySettlement()` is that pass: O(people), allocating one entry per
+settlement that has any living person at all, absent meaning zero. Asking `livingPopulationOf` once per
+settlement is the shape to avoid — it costs the world per settlement, measured at 232–272× the grouped
+pass at 100,000 identities — and no index between settlements and people is maintained, because nothing
+needs one yet.
+
+**The invariant, and who keeps it.** After every operation that creates or kills a person, the count
+and the identities agree: `createPerson`, `createPeople`, `birthPerson`, `recordLogicalDeath`,
+`recordPersonDeath`. Each of those commits the settlement's count as a byproduct of the records it is
+already holding — there is no separate increment that could succeed while the record failed — and each
+is measured to move the count by exactly its own identities and nothing else. Nothing else moves it: a
+household, a membership, a home, an occupation, a location, a projection generation, a kinship link and
+a resource movement all leave it alone.
+
+**The load.** `new WorldSimulation(context, …)` reconciles every settlement against its identities
+before the clock is restored and before anything can hold a reference to it — which is what makes the
+transition unskippable, so no subsystem can observe a stale count and no save can be prepared from one.
+It groups the living identities once, recomputes each count, and reports each settlement whose number
+changed, with both numbers, through `populationCorrections()`: logged by the server at startup and
+printed by `citystates status`. It creates nobody, deletes nobody, records no fact, consumes no
+identity, reads no clock or chunk, draws no random number, and is idempotent — a world that arrives
+agreeing is not even rebuilt, and a corrected world's next load reports nothing. It is not a migration
+and changes no schema: a migration stamps a version and carries a payload forward, while this recomputes
+a *derived* value from the canonical records beside it.
+
+A stale count is corrected in either direction. Larger than the identities means recomputed downward
+and **nobody created** — the people it claimed cannot be named by any id, name or fact, so an identity
+made for one would be an invention rather than a reconciliation. Smaller means recomputed upward and
+**nobody deleted**. A dead identity is retained and never living population, on either side. An identity
+naming a settlement that is not in the file is a referential defect, and the load refuses it rather than
+guessing at a count for a settlement the world does not have.
+
+**Founding is not a demographic act.** `foundSettlement` creates a settlement with nobody in it, and
+its count reads zero: it is a projection of the identities that belong to it, and there are none yet.
+The hundred people the old founding path asserted were the second population ontology this removes, so
+`INITIAL_POPULATION` survives only as what a file with no population field decodes to — and the load
+replaces that with the identity count like any other stored value.
+
+**What it deliberately does not do.** It invents no biography and closes no representation gap by
+creating people: a cohort is bounded identity creation by an operator who asserts that people exist, it
+is not a reconciliation. It adds no second stored count: `population` travels with the settlement record
+exactly as it did before, so the file's shape, name and meaning are unchanged. It does not reconcile
+anything except at load, and it does not touch the one rule that
+can still move a count with nobody behind it — the legacy daily
+[`population` step](#population--every-in-game-day), which is the next slice.
 
 ## Settlement
 
@@ -336,9 +402,13 @@ record Settlement(
 - **Validation is in the constructor**, so an instance that exists is valid: non-blank,
   non-overlong, control-character-free names; non-negative population; capacity in
   `[MIN_CAPACITY, MAX_CAPACITY]`.
+- **`population` is a projection of the living identities**, not an independent claim about who is
+  here: the identity operations keep it equal to them, a load recomputes it, and nothing decides an
+  outcome from it. See [the authoritative population](#the-authoritative-population).
 - **Replacement is immutable and package-private.** `withPopulation`, `withSubsistenceCapacity` and
   `withResourceLedger` all return a new record, or `this` when nothing changed. A test asserts all
-  three are non-public.
+  three are non-public, which is what keeps the count reachable only through operations that move
+  identities with it.
 - **A settlement does not tick.** It is state, not a system. The test for that is object identity
   between boundaries, not merely an unchanged value.
 
@@ -463,10 +533,11 @@ No physical coordinates or loaded-state are part of the person.
   the operation exists ([ADR-0034](adr/0034-cohort-identity-creation.md)).
 - A cohort creates identity and nothing else: an unknown birth time, no parents, no spouse, no
   household membership, no home, no occupation, no projection and no history fact. It is deliberately
-  *not* a birth, it does not move `Settlement.population`, and it closes no part of the demographic
-  representation gap — a cohort of *n* widens it by exactly *n* and leaves the aggregate alone. It is
-  engine infrastructure for a future demographic growth pass, not a demographic rule, and nothing
-  calls it on a cadence.
+  *not* a birth, and it is not a demographic rule: nothing calls it on a cadence, no policy produces
+  one, and it exists as engine infrastructure for a future demographic growth pass. What it *does* do
+  is demographic in the smallest sense — its people are living people, so the settlement's
+  population count rises by exactly the cohort's size in the same commit
+  ([the authoritative population](#the-authoritative-population)).
 - `birthPerson(...)` is the only operation that creates a person with a known birth time: it checks
   every condition first, then creates the identity at the current tick, assigns both parents, joins
   the household and appends one `PersonBorn` fact — or changes nothing. `createPerson` still produces

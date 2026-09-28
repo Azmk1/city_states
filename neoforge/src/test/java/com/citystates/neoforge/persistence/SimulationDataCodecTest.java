@@ -1195,13 +1195,14 @@ class SimulationDataCodecTest {
                 .remove(PersistedFields.SETTLEMENT_RESOURCES);
         writtenByVersionSeventeen.putInt(PersistedFields.DATA_VERSION, 17);
 
+        SimulationData original = dataWithTwoSettlements();
         SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionSeventeen));
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         Settlement legacy = migrated.settlements().get(0);
         assertTrue(legacy.resources().isEmpty());
         assertEquals(0L, legacy.resources().quantity(ResourceKind.FOOD));
-        assertEquals(Settlement.INITIAL_POPULATION, legacy.population(),
+        assertEquals(original.settlements().get(0), legacy,
                 "and nothing else about the record is disturbed by the upgrade");
         assertEquals(Settlement.INITIAL_CAPACITY, legacy.subsistenceCapacity());
     }

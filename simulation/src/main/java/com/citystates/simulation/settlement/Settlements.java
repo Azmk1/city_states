@@ -202,6 +202,161 @@ public final class Settlements {
     }
 
     /**
+     * Makes every settlement's stored population the number of living identities that belong to it,
+     * and reports what changed.
+     *
+     * <p><b>This is the load-time authority transition, and it is not a migration.</b> A migration
+     * stamps a version and carries a payload forward; it may not derive a value from the file's
+     * contents. This derives nothing from the file either — it recomputes a <i>projection</i> from
+     * the canonical records beside it, which is what makes the count a projection rather than an
+     * input, and is why it belongs in the model's ordinary load path rather than in a migration step.
+     * See {@code docs/adr/0035-demographic-authority.md}.
+     *
+     * <p><b>What it refuses to do.</b> It creates nobody, deletes nobody, edits no identity, appends
+     * no fact, consumes no id, reads no clock and draws no random number. A settlement whose count was
+     * too high loses a number, not 164 people nobody can name; a settlement whose count was too low
+     * gains a number, and the identities it already had are left exactly where they were.
+     *
+     * <p><b>It is idempotent and it touches nothing when the world already agrees.</b> When every
+     * count matches, this returns an empty list and neither snapshot is replaced, so a second load of
+     * a corrected world is a no-op and {@link #all()} hands back the same instances it did before.
+     * When something changes, both snapshots are rebuilt exactly once, in creation order.
+     *
+     * <p><b>A count for a settlement that does not exist is corruption and is refused</b>, never
+     * guessed at: a stored count is meaningless without the settlement it counts, and a person naming
+     * a settlement that is not in the world is a referential defect the load path already refuses.
+     *
+     * @param livingIdentities one count per settlement id, as
+     *     {@code Persons.livingCountsBySettlement()} produces it; absent means zero
+     * @return one entry per settlement whose stored count changed, in creation order; empty when the
+     *     world already agreed
+     * @throws IllegalArgumentException if a count names a settlement that does not exist
+     */
+    public List<PopulationCorrection> reconcileLivingPopulations(Map<SettlementId, Long> livingIdentities) {
+        Objects.requireNonNull(livingIdentities, "livingIdentities");
+        for (Map.Entry<SettlementId, Long> entry : livingIdentities.entrySet()) {
+            Objects.requireNonNull(entry.getKey(), "settlementId");
+            Objects.requireNonNull(entry.getValue(), "livingIdentities");
+            if (!byId.containsKey(entry.getKey())) {
+                throw new IllegalArgumentException("references missing settlement "
+                        + entry.getKey().value() + ", so its population cannot be reconciled");
+            }
+        }
+
+        // Detected in one cheap pass over settlements — not people — so that a world which already
+        // agrees is not rebuilt at all and its snapshots keep their identity.
+        boolean disagrees = false;
+        for (Settlement settlement : ordered) {
+            if (livingIdentities.getOrDefault(settlement.id(), 0L) != settlement.population()) {
+                disagrees = true;
+                break;
+            }
+        }
+        if (!disagrees) {
+            return List.of();
+        }
+
+        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>(byId);
+        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
+        List<PopulationCorrection> corrections = new ArrayList<>();
+        for (Settlement settlement : ordered) {
+            long derived = livingIdentities.getOrDefault(settlement.id(), 0L);
+            Settlement updated = derived == settlement.population()
+                    ? settlement
+                    : settlement.withPopulation(derived);
+            updatedById.put(updated.id(), updated);
+            updatedInOrder.add(updated);
+            if (updated != settlement) {
+                corrections.add(new PopulationCorrection(settlement.id(), settlement.name(),
+                        settlement.population(), derived));
+            }
+        }
+        this.byId = Map.copyOf(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        return List.copyOf(corrections);
+    }
+
+    /**
+     * Applies signed changes to several settlements' stored populations at once, rebuilding both
+     * immutable snapshots exactly once.
+     *
+     * <p><b>Called only where a living identity was added or removed</b>, by the domain operation that
+     * committed it: a cohort, a single creation, a birth, a logical death, the fenced physical-death
+     * handoff. The change is a byproduct of records the caller is already holding, not a second
+     * mutation of its own, which is what keeps "the aggregate and the identities" from being two
+     * statements that can succeed independently.
+     *
+     * <p>A change cannot take a count below zero: the field cannot hold one, so a change that would is
+     * clamped at the floor. That clamp is deliberate and its only reachable cause is the reserved
+     * contradiction in {@link PopulationSubsystem}, which can already have moved a settlement's count
+     * below the identities that live there — a loss the model has recorded as a note rather than hidden
+     * (see {@code docs/adr/0035-demographic-authority.md} §Falsification pass, item 7). An earlier
+     * authority model could not reach it, and a world that reaches it is one where the count is already
+     * wrong on the other side.
+     *
+     * <p>An empty change set is a no-op that returns without rebuilding anything.
+     *
+     * @throws IllegalArgumentException if a change names a settlement that does not exist
+     */
+    public void applyLivingPopulationChanges(Map<SettlementId, Long> changes) {
+        Objects.requireNonNull(changes, "changes");
+        if (changes.isEmpty()) {
+            return;
+        }
+        for (SettlementId id : changes.keySet()) {
+            Objects.requireNonNull(id, "settlementId");
+            if (!byId.containsKey(id)) {
+                throw new IllegalArgumentException(
+                        "no settlement with id " + id.value() + " to move people in");
+            }
+        }
+
+        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>(byId);
+        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
+        boolean changed = false;
+        for (Settlement settlement : ordered) {
+            Long delta = changes.get(settlement.id());
+            if (delta == null || delta == 0L) {
+                updatedInOrder.add(settlement);
+                continue;
+            }
+            long moved = settlement.population() + delta;
+            Settlement updated = settlement.withPopulation(Math.max(0L, moved));
+            updatedById.put(updated.id(), updated);
+            updatedInOrder.add(updated);
+            changed |= updated != settlement;
+        }
+
+        if (changed) {
+            this.byId = Map.copyOf(updatedById);
+            this.ordered = List.copyOf(updatedInOrder);
+        }
+    }
+
+    /**
+     * One settlement whose stored population count disagreed with the living identities that belong
+     * to it, with both numbers.
+     *
+     * <p>Reported rather than swallowed: a count moving from 198 to 34 is a change an operator has to
+     * be able to see, and it is the whole of what the transition does to that settlement. The
+     * difference is signed in the direction of the identities — positive means the stored count was
+     * claiming people who do not exist as records, negative means it had failed to count people who do.
+     */
+    public record PopulationCorrection(SettlementId settlementId, String settlementName,
+            long storedPopulation, long livingIdentities) {
+
+        public PopulationCorrection {
+            Objects.requireNonNull(settlementId, "settlementId");
+            Objects.requireNonNull(settlementName, "settlementName");
+        }
+
+        /** How many people the stored count was out by, in the direction of the identities. */
+        public long difference() {
+            return livingIdentities - storedPopulation;
+        }
+    }
+
+    /**
      * One deterministic subsistence-drift step for every settlement: each may gain or lose a little
      * capacity, clamped to the model's bounds, because its conditions changed. Package-private for
      * the same reason as {@link #applyDailyPopulationStep()} — the simulation owns this mutation,

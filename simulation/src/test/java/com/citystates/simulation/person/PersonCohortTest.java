@@ -288,49 +288,44 @@ class PersonCohortTest {
         assertTrue(simulation.buildings().all().isEmpty(), "no building was created");
     }
 
-    /** The aggregate population is not a derived number, and a cohort does not move it. */
-    @Test
-    void aCohortDoesNotMoveTheAggregatePopulation() {
-        WorldSimulation simulation = world();
-        Settlement before = simulation.settlements().find(AQUILEIA).orElseThrow();
-
-        simulation.createPeople(drafts("Citizen", AQUILEIA, 50));
-
-        assertEquals(Settlement.INITIAL_POPULATION, before.population());
-        assertEquals(before, simulation.settlements().find(AQUILEIA).orElseThrow(),
-                "the settlement record is exactly as it was");
-        assertEquals(50, simulation.demographicCoverageOf(AQUILEIA).orElseThrow().livingPersonRecords());
-    }
-
     /**
-     * <b>The explicit non-reconciliation case.</b> A cohort widens the representation gap by exactly
-     * its own size and nothing closes it.
+     * A cohort raises the settlement's population count by exactly its own size, and that is the
+     * whole of its demographic effect.
      *
-     * <p>This is the assertion the whole task turns on: identities and the aggregate population are
-     * two independently built statements about who is here, and creating identities is not a reason
-     * to rewrite the other one. If a future change makes {@code representationGap()} land on zero
-     * here — by adjusting the population, by suppressing the identities, or by inventing a rule that
-     * ties them — this test fails, and it is meant to.
+     * <p>This is the assertion the authority transition turns on, and it is the deliberate reversal
+     * of what this file asserted one slice earlier: the identities <i>are</i> the settlement's
+     * population ({@code docs/adr/0035-demographic-authority.md}), so creating twenty living
+     * identities creates twenty people, and a count that did not move would be a count that was
+     * lying about records sitting beside it. What has not changed is everything else: the settlement's
+     * name, capacity and ledger are the same values, no household or home is invented to hold the
+     * newcomers, and no history fact is recorded — a cohort is not a birth.
      */
     @Test
-    void aCohortDoesNotCloseTheRepresentationGap() {
+    void aCohortRaisesThePopulationCountByExactlyItsSize() {
         WorldSimulation simulation = world();
         for (int index = 0; index < 7; index++) {
             simulation.createPerson("Represented " + index, AQUILEIA);
         }
-        DemographicCoverage before = simulation.demographicCoverageOf(AQUILEIA).orElseThrow();
-        assertEquals(100L, before.aggregatePopulation(), "a founded settlement claims a hundred people");
-        assertEquals(7L, before.livingPersonRecords());
-        assertEquals(93L, before.representationGap());
+        Settlement before = simulation.settlements().find(AQUILEIA).orElseThrow();
+        assertEquals(7L, before.population(), "seven identities are seven people");
 
         simulation.createPeople(drafts("Newcomer", AQUILEIA, 20));
 
-        DemographicCoverage after = simulation.demographicCoverageOf(AQUILEIA).orElseThrow();
-        assertEquals(27L, after.livingPersonRecords(), "the identities are recorded honestly");
-        assertEquals(100L, after.aggregatePopulation(), "the aggregate population has not been touched");
-        assertEquals(73L, after.representationGap(), "so the gap grew by exactly the cohort's size");
-        assertEquals(0L, after.householdedLiving(), "and nobody was quietly householded to hide it");
-        assertEquals(27L, after.unhouseholdedLiving());
+        Settlement after = simulation.settlements().find(AQUILEIA).orElseThrow();
+        assertEquals(27L, after.population(), "the cohort is a living identity count, and it moved");
+        assertEquals(27L, simulation.livingPopulationOf(AQUILEIA),
+                "to exactly what the identities themselves say");
+        assertEquals(before.subsistenceCapacity(), after.subsistenceCapacity());
+        assertEquals(before.resources(), after.resources());
+        assertEquals(before.name(), after.name());
+        assertEquals(before.location(), after.location());
+
+        DemographicCoverage coverage = simulation.demographicCoverageOf(AQUILEIA).orElseThrow();
+        assertEquals(27L, coverage.aggregatePopulation());
+        assertEquals(27L, coverage.livingPersonRecords());
+        assertEquals(0L, coverage.representationGap(), "the two statements about who is here agree");
+        assertEquals(0L, coverage.householdedLiving(), "and nobody was quietly householded");
+        assertEquals(27L, coverage.unhouseholdedLiving());
     }
 
     // ------------------------------------------------------------------------------------------

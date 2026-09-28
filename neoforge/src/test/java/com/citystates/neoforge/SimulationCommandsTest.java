@@ -340,6 +340,30 @@ class SimulationCommandsTest {
     }
 
     /**
+     * A load that corrected a population count says so, because the correction leaves no other trace:
+     * the gap it closed reads zero afterwards, so without this line an operator could not tell that a
+     * save arrived with a count that was not the number of people in it.
+     */
+    @Test
+    void statusReportsThePopulationCorrectionsALoadMade() {
+        SettlementId id = SettlementId.of(1L);
+        WorldSimulation mismatched = new WorldSimulation(
+                new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                        Settlements.restore(List.of(new Settlement(id, "Aquileia", SimulationTime.ZERO,
+                                WorldPosition.overworld(64, -32), 198L, Settlement.INITIAL_CAPACITY))),
+                        WorldHistory.empty(), new SimulationRandom(7L), Persons.empty(),
+                        Buildings.empty(), Households.empty()),
+                List.of(new PopulationSubsystem()));
+
+        String text = statusOf(mismatched);
+
+        assertTrue(text.contains("population corrections at load: 1 settlement(s)"), text);
+        assertTrue(text.contains("settlement 1 (\"Aquileia\"): 198 stored -> 0 living identities"), text);
+        assertFalse(statusOf(grownWorld()).contains("population corrections"),
+                "a load that found nothing to correct says nothing");
+    }
+
+    /**
      * The seed is on the status line so an operator reproducing a surprising world can read it off
      * and rebuild it. Read-only: there is deliberately no command that changes it, and the tree
      * still contains exactly the four subcommands it did before.
@@ -372,8 +396,8 @@ class SimulationCommandsTest {
         assertEquals(3, lines.size(), String.join("\n", lines));
         assertTrue(lines.get(0).contains("2 settlement(s)"), lines.get(0));
         assertTrue(lines.get(1).contains("[1] Aquileia"), lines.get(1));
-        assertTrue(lines.get(1).contains("population " + (Settlement.INITIAL_POPULATION + 5L)
-                + " of " + Settlement.INITIAL_CAPACITY), lines.get(1));
+        // Five days of the legacy daily step from the nobody a settlement is founded with.
+        assertTrue(lines.get(1).contains("population 5 of " + Settlement.INITIAL_CAPACITY), lines.get(1));
         assertTrue(lines.get(1).contains("minecraft:overworld (64, -32)"), lines.get(1));
         assertTrue(lines.get(2).contains("[2] Ravenna"), lines.get(2));
         assertTrue(lines.get(2).contains("minecraft:the_nether (-40, 200)"), lines.get(2));
@@ -405,13 +429,12 @@ class SimulationCommandsTest {
         assertTrue(text.contains("name: Aquileia"), text);
         assertTrue(text.contains("location: minecraft:overworld (64, -32)"), text);
         assertTrue(text.contains("founded at: tick 0 (day 0)"), text);
-        assertTrue(text.contains("population: " + (Settlement.INITIAL_POPULATION + 5L)
-                + " of " + Settlement.INITIAL_CAPACITY + " supported"), text);
+        assertTrue(text.contains("population: 5 of " + Settlement.INITIAL_CAPACITY + " supported"), text);
         assertTrue(text.contains("history: 1 fact(s)"), text);
         // The founding population, not the current one: the same number twice would hide the
-        // difference between what a settlement is and what it was.
-        assertTrue(text.contains("tick 0 - founded at tick 0 with population "
-                + Settlement.INITIAL_POPULATION), text);
+        // difference between what a settlement is and what it was. Founding is not a demographic
+        // act, so the fact records a settlement with nobody in it.
+        assertTrue(text.contains("tick 0 - founded at tick 0 with population 0"), text);
     }
 
     /** A settlement's history is its own, not the world's. */
@@ -453,7 +476,9 @@ class SimulationCommandsTest {
 
         String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
 
-        long population = Settlement.INITIAL_POPULATION + 5L;
+        // The five days the fixture ran, plus the three identities created here, less the one death:
+        // the count follows the identities, and this one is stale by exactly the days it ticked.
+        long population = 5L + 3L - 1L;
         assertTrue(text.contains("demographic coverage:"), text);
         assertTrue(text.contains("aggregate population: " + population), text);
         assertTrue(text.contains("living identities: 2"), text);
@@ -462,7 +487,8 @@ class SimulationCommandsTest {
         assertTrue(text.contains("dead identities retained: 1"), text);
         assertTrue(text.contains("representation gap: +" + (population - 2L)), text);
         assertTrue(text.contains("household FOOD-demand coverage: 1 represented consumers"), text);
-        assertTrue(text.contains("unfinished model coverage rather than a defect"), text);
+        assertTrue(text.contains("a nonzero gap is a stale count"), text);
+        assertTrue(text.contains("the load recomputes it"), text);
     }
 
     /**
@@ -476,13 +502,17 @@ class SimulationCommandsTest {
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                         Settlements.restore(List.of(new Settlement(id, "Small", SimulationTime.ZERO,
-                                WorldPosition.overworld(8, 8), 2L, Settlement.MAX_CAPACITY))),
+                                WorldPosition.overworld(8, 8), 0L, 2L))),
                         WorldHistory.empty(), new SimulationRandom(7L), Persons.empty(),
                         Buildings.empty(), Households.empty()),
-                List.of());
+                List.of(new PopulationSubsystem()));
         for (int index = 1; index <= 5; index++) {
             simulation.createPerson("P" + index, id);
         }
+        // A count below the identities cannot come from a load — that is what the reconciliation is
+        // for — so it comes from the one writer that can still produce it: the legacy daily step,
+        // walking the count towards a capacity smaller than the number of people who live here.
+        advanceDays(simulation, 3L);
 
         String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
 
@@ -510,11 +540,13 @@ class SimulationCommandsTest {
 
         String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
 
-        long population = Settlement.INITIAL_POPULATION + 5L;
+        // The five days the fixture ran plus the three identities created here.
+        long population = 5L + 3L;
         assertTrue(summary.contains("demographic representation: 2 householded living identities /"
                 + " aggregate population " + population), summary);
         assertTrue(summary.contains("(representation gap +" + (population - 3L)
-                + "; the two representations are not reconciled yet)"), summary);
+                + "; the count is a projection of the living identities, so a nonzero gap is a stale"
+                + " count)"), summary);
         assertTrue(summary.contains("the food numbers above reach only those 2 living householded"
                 + " identities. Beyond them, the 1 unhouseholded living identity and any aggregate"
                 + " population the living identities do not represent are outside the FOOD model,"
@@ -586,12 +618,16 @@ class SimulationCommandsTest {
         Person born = new Person(PersonId.of(1L), "Lucia", aquileia, true, 0L, false, List.of(),
                 Optional.empty(), Optional.of(SimulationTime.of(2_000L)));
         Person unknown = new Person(PersonId.of(2L), "Marco", aquileia, true, 0L, false);
+        // The settlement is founded before the world is built rather than through foundSettlement,
+        // because a load reconciles each settlement against the identities that name it: an identity
+        // whose settlement is not there is a referential defect the load refuses.
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(0L), WorldPosition.overworld(64, -32));
         WorldSimulation simulation = new WorldSimulation(
-                new SimulationContext(SimulationTime.of(5_000L), NO_WORLD, Settlements.empty(),
+                new SimulationContext(SimulationTime.of(5_000L), NO_WORLD, settlements,
                         WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
                         Persons.restore(List.of(born, unknown)), Buildings.empty(), Households.empty()),
                 List.of());
-        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
 
         String bornInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
         String unknownInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, unknown.id()));

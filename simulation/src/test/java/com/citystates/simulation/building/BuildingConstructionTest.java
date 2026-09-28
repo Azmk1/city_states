@@ -413,9 +413,10 @@ class BuildingConstructionTest {
 
         assertSame(peopleBefore, simulation.persons().all());
         assertTrue(simulation.persons().find(person.id()).orElseThrow().alive());
-        // The daily population rule ran exactly as it does in a world with no buildings at all.
-        assertEquals(Settlement.INITIAL_POPULATION + 3L,
-                simulation.settlements().find(SETTLEMENT).orElseThrow().population());
+        // The daily population rule ran exactly as it does in a world with no buildings at all: the
+        // settlement counts the one identity that was created in it, and then the three days it has
+        // been running since.
+        assertEquals(1L + 3L, simulation.settlements().find(SETTLEMENT).orElseThrow().population());
         assertEquals(Settlement.INITIAL_CAPACITY,
                 simulation.settlements().find(SETTLEMENT).orElseThrow().subsistenceCapacity());
         assertTrue(current(simulation).construction().isComplete());

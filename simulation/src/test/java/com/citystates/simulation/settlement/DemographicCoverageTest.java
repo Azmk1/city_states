@@ -41,8 +41,16 @@ import org.junit.jupiter.api.Test;
  * partition between householded and unhouseholded identities, the liveness rule and the sign of the
  * gap; the rest is the claim that deriving the view changes nothing — not the settlement's aggregate
  * population, not a person, not a household, and not one historical fact. The last test is the
- * point of the slice: a world whose two representations disagree keeps its disagreement, and the
- * query reports it rather than reconciling it.
+ * point of the slice: the query reports a disagreement between the count and the identities rather
+ * than reconciling it.
+ *
+ * <p><b>Where a disagreement can still come from.</b> Since the authority transition
+ * ({@code docs/adr/0035-demographic-authority.md}) a loaded world's count <i>is</i> its living
+ * identities, so the fixtures here start at zero gap and the signed-gap tests produce one the only
+ * way a running world still can: the reserved legacy daily step, which moves the count with nobody
+ * behind the movement. A reconciled world reads zero; one that has been ticking reads the step's
+ * drift, which is exactly the staleness this view exists to expose. What did not change is the
+ * view's own rule — it reports, and it reconciles nothing.
  */
 class DemographicCoverageTest {
 
@@ -65,18 +73,21 @@ class DemographicCoverageTest {
     // ----------------------------------------------------------------------------------------
 
     @Test
-    void anEmptySettlementReportsZeroIdentitiesAndItsWholeAggregateAsTheGap() {
+    void anEmptySettlementReportsZeroIdentitiesAndNoGap() {
         WorldSimulation world = world(settlement(1L, 100L));
 
         DemographicCoverage coverage = coverage(world, 1L);
 
-        assertEquals(100L, coverage.aggregatePopulation());
+        // The stored hundred is reconciled to the identities as the world loads: a settlement with no
+        // people has a population of nobody, and the view says so rather than reporting the staleness
+        // it was handed.
+        assertEquals(0L, coverage.aggregatePopulation());
         assertEquals(0L, coverage.personRecords());
         assertEquals(0L, coverage.livingPersonRecords());
         assertEquals(0L, coverage.deadPersonRecords());
         assertEquals(0L, coverage.householdedLiving());
         assertEquals(0L, coverage.unhouseholdedLiving());
-        assertEquals(100L, coverage.representationGap());
+        assertEquals(0L, coverage.representationGap());
         assertEquals(0L, coverage.householdFoodConsumers());
     }
 
@@ -103,7 +114,7 @@ class DemographicCoverageTest {
     // ----------------------------------------------------------------------------------------
 
     @Test
-    void aLivingPersonRaisesTheRepresentedCountAndNarrowsTheGap() {
+    void aLivingPersonRaisesTheRepresentedCountAndTheCountWithIt() {
         WorldSimulation world = world(settlement(1L, 100L));
         world.createPerson("Aulus", SettlementId.of(1L));
 
@@ -113,7 +124,9 @@ class DemographicCoverageTest {
         assertEquals(1L, coverage.livingPersonRecords());
         assertEquals(0L, coverage.deadPersonRecords());
         assertEquals(1L, coverage.unhouseholdedLiving());
-        assertEquals(99L, coverage.representationGap());
+        assertEquals(1L, coverage.aggregatePopulation(),
+                "one living identity is one person, and the count follows the records");
+        assertEquals(0L, coverage.representationGap());
     }
 
     @Test
@@ -129,7 +142,8 @@ class DemographicCoverageTest {
         assertEquals(1L, coverage.livingPersonRecords());
         assertEquals(1L, coverage.deadPersonRecords());
         assertEquals(1L, coverage.unhouseholdedLiving());
-        assertEquals(99L, coverage.representationGap());
+        assertEquals(1L, coverage.aggregatePopulation(), "a death is a demographic change, and it fell");
+        assertEquals(0L, coverage.representationGap(), "the corpse was never living population");
         assertTrue(world.persons().find(living.id()).orElseThrow().alive());
         assertFalse(world.persons().find(deadId).orElseThrow().alive());
         assertTrue(world.persons().find(deadId).isPresent(), "the identity still exists");
@@ -203,7 +217,7 @@ class DemographicCoverageTest {
 
         DemographicCoverage coverage = coverage(world, 1L);
 
-        assertEquals(137L, coverage.aggregatePopulation());
+        assertEquals(3L, coverage.aggregatePopulation(), "the three who are still alive");
         assertEquals(5L, coverage.personRecords());
         assertEquals(3L, coverage.livingPersonRecords());
         assertEquals(2L, coverage.deadPersonRecords());
@@ -213,7 +227,7 @@ class DemographicCoverageTest {
                 coverage.livingPersonRecords());
         assertEquals(2L, coverage.householdFoodConsumers());
         assertEquals(2L, world.dailyFoodDemandOf(settlementId));
-        assertEquals(134L, coverage.representationGap());
+        assertEquals(0L, coverage.representationGap());
         // Membership is read from the households' member lists, not from a home, a location or
         // kinship: these are the only two living people any household lists.
         assertTrue(world.households().householdOf(householdedLivingOne.id()).isPresent());
@@ -224,20 +238,35 @@ class DemographicCoverageTest {
     // The signed gap: never clamped, both directions honest
     // ----------------------------------------------------------------------------------------
 
+    /**
+     * A count below the identities is reported with its sign and removes nobody.
+     *
+     * <p>The count cannot be below the identities in a world that has just loaded — that is what the
+     * reconciliation is for — so the gap is produced the only way a running world can produce one:
+     * the reserved legacy step, moving the count towards a capacity that is now below the number of
+     * people who actually live there. The identities are untouched by it, which is the point: the
+     * count is the stale thing, and the next load recomputes it upward.
+     */
     @Test
-    void moreIdentitiesThanTheAggregateClaimsIsANegativeGap() {
-        WorldSimulation world = world(settlement(1L, 2L));
+    void moreIdentitiesThanTheCountIsANegativeGapAndRemovesNobody() {
+        WorldSimulation world = world(settlement(1L, 5L, 2L));
         for (int index = 1; index <= 5; index++) {
             world.createPerson("P" + index, SettlementId.of(1L));
+        }
+        while (world.settlements().find(SettlementId.of(1L)).orElseThrow().population() > 2L) {
+            world.settlements().applyDailyPopulationStep();
         }
 
         DemographicCoverage coverage = coverage(world, 1L);
 
-        assertEquals(2L, coverage.aggregatePopulation());
+        assertEquals(2L, coverage.aggregatePopulation(), "the step walked the count down to capacity");
         assertEquals(5L, coverage.livingPersonRecords());
         assertEquals(-3L, coverage.representationGap(),
                 "the gap keeps its sign and is never clamped at zero");
         assertEquals(-3L, coverage.aggregatePopulation() - coverage.livingPersonRecords());
+        assertEquals(5, world.persons().size(), "and not one identity was deleted to close it");
+        assertEquals(5L, world.livingPopulationOf(SettlementId.of(1L)),
+                "the identities still say five, whatever the count says");
     }
 
     @Test
@@ -255,16 +284,23 @@ class DemographicCoverageTest {
     }
 
     /**
-     * The explicit proof that this slice observes the overlap and does not attempt to reconcile it:
-     * the aggregate population and the represented identities disagree by 93, both canonical values
-     * stay exactly what they were, and nothing is created to close the difference.
+     * The explicit proof that this view observes a disagreement and does not attempt to reconcile it:
+     * a count that has drifted away from the identities by 93 is reported as a gap of 93, both
+     * canonical values stay exactly what they were, and nothing is created to close the difference.
+     *
+     * <p>The 93 is produced by the reserved legacy step rather than by a stored number, because a
+     * world reaching this view has already been reconciled. Reconciling it is the load's job, not the
+     * query's — the query is how an operator finds out that a running world's count has drifted.
      */
     @Test
-    void theQueryReportsTheGapWithoutReconcilingEitherRepresentation() {
-        WorldSimulation world = world(settlement(1L, 100L));
+    void theQueryReportsAStaleCountWithoutReconcilingIt() {
+        WorldSimulation world = world(settlement(1L, 7L, 100L));
         SettlementId settlementId = SettlementId.of(1L);
         for (int index = 1; index <= 7; index++) {
             world.createPerson("P" + index, settlementId);
+        }
+        while (world.settlements().find(settlementId).orElseThrow().population() < 100L) {
+            world.settlements().applyDailyPopulationStep();
         }
 
         DemographicCoverage coverage = coverage(world, 1L);
@@ -274,7 +310,7 @@ class DemographicCoverageTest {
         assertEquals(93L, coverage.representationGap());
 
         // Both canonical values remain exactly as they were afterward, and no household was
-        // fabricated to hold the identities nor any identity spawned to fill the aggregate.
+        // fabricated to hold the identities nor any identity spawned to fill the count.
         assertEquals(100L, world.settlements().find(settlementId).orElseThrow().population());
         assertEquals(7L, world.persons().all().size());
         assertEquals(0, world.households().size());
@@ -377,7 +413,7 @@ class DemographicCoverageTest {
         assertEquals(before, coverage(reloaded, 1L),
                 "reloading unchanged state must not change a derived value");
         assertEquals(2L, before.livingPersonRecords());
-        assertEquals(10L, before.representationGap());
+        assertEquals(0L, before.representationGap(), "two living identities and a count of two");
     }
 
     @Test
@@ -427,11 +463,11 @@ class DemographicCoverageTest {
         DemographicCoverage first = coverage(world, 1L);
         DemographicCoverage second = coverage(world, 2L);
 
-        assertEquals(10L, first.aggregatePopulation());
+        assertEquals(2L, first.aggregatePopulation(), "two identities, and only in the first settlement");
         assertEquals(2L, first.personRecords());
         assertEquals(1L, first.householdedLiving());
         assertEquals(1L, first.unhouseholdedLiving());
-        assertEquals(20L, second.aggregatePopulation());
+        assertEquals(2L, second.aggregatePopulation());
         assertEquals(2L, second.personRecords());
         assertEquals(1L, second.householdedLiving());
         assertEquals(1L, second.unhouseholdedLiving());
@@ -474,7 +510,7 @@ class DemographicCoverageTest {
                 "two living members of the short household and the fed one next door");
         assertEquals(1L, coverage.unhouseholdedLiving());
         assertEquals(1L, coverage.deadPersonRecords());
-        assertEquals(50L, coverage.aggregatePopulation());
+        assertEquals(4L, coverage.aggregatePopulation(), "the four who are alive");
         assertTrue(stress.affectedPeople() < coverage.aggregatePopulation(),
                 "affected people are not coverage of the settlement's aggregate population");
         assertEquals(coverage.householdFoodConsumers(), world.dailyFoodDemandOf(settlementId));
@@ -518,9 +554,18 @@ class DemographicCoverageTest {
                 Households.restore(households)), List.of());
     }
 
-    private static Settlement settlement(long id, long population) {
+    /**
+     * A settlement record as a file might hold it: a stored count the reconciliation will replace
+     * with the number of identities the world actually holds, and an explicit capacity for the cases
+     * that need one below or above the identity count.
+     */
+    private static Settlement settlement(long id, long population, long capacity) {
         return new Settlement(SettlementId.of(id), "S" + id, SimulationTime.ZERO,
-                WorldPosition.overworld((int) (id % 128L), 0), population, Settlement.MAX_CAPACITY);
+                WorldPosition.overworld((int) (id % 128L), 0), population, capacity);
+    }
+
+    private static Settlement settlement(long id, long population) {
+        return settlement(id, population, Settlement.MAX_CAPACITY);
     }
 
     private static Person person(long id, String name, SettlementId settlementId, boolean alive) {

@@ -1,6 +1,7 @@
 # 0035 — Demographic authority: the identities are the population
 
-Status: accepted (decision; nothing here is implemented)
+Status: accepted — **implemented** by E4.2 (2026-09-27); E4.3 open. The decision and its contract are
+unchanged below; what the implementation did with them is recorded in [E4.2 as built](#e42-as-built).
 
 This is Roadmap I / Campaign E, slice **E4.1**. It decides which of two statements about who is present
 is authoritative, and it writes the implementation contract for the transition that follows. It changes
@@ -393,6 +394,70 @@ rather than tidy.
 The first six are recorded above in the design; the seventh is recorded here so that no later reader can
 mistake "decided" for "done".
 
+## E4.2 as built
+
+What the transition actually is, contract point by contract point. Everything here is in the code and
+asserted; the decision above is not restated or revised by it.
+
+- **The transition is in the model's constructor, not at a call site.**
+  `new WorldSimulation(context, subsystems)` reconciles every settlement against its living identities
+  before anything can hold a reference to the world. That placement is the enforcement of point 4: a
+  `WorldSimulation` that exists is already reconciled, so no subsystem can observe a stale count and no
+  save can be prepared from one — there is no ordering for a caller to get wrong, because the window in
+  which a stale count is visible is not observable from outside the constructor.
+- **It reports what it did.** `WorldSimulation.populationCorrections()` holds one entry per settlement
+  whose count changed, in creation order, with both numbers (`PopulationCorrection`); `ServerSimulation`
+  logs a sentence per settlement at startup and `/citystates status` prints the count of them. A
+  correction an operator cannot see is the failure mode point 4 exists to prevent, so it is a record and
+  not a log line buried in a restart.
+- **The authoritative query is `WorldSimulation.livingPopulationOf`**, one grouped pass over the
+  identities with no allocation for a single settlement, beside
+  `livingPopulationsBySettlement()` for the whole-world form. Nothing was built for a caller that does
+  not exist: no index, no cache, no persisted count. The measurement below is why the per-settlement
+  scan is *not* the shape to reach for at scale.
+- **Point 2 holds by ownership rather than by discipline.** `Settlement.withPopulation` stays
+  package-private and the one ongoing writer was left where it was; every *other* way the count used to
+  move now moves it inside the commit that also moved the identities. Cohort creation, `createPerson`,
+  birth, logical death and the fenced physical-death handoff each apply their own delta in
+  `Settlements.applyLivingPopulationChanges`, which rebuilds both snapshots once. There is still exactly
+  one commit shape for all of them, and `PopulationSubsystem` is the single writer outside it.
+- **Wrong-way cases recompute rather than clamp** (point 6): a positive gap is lowered and creates
+  nobody, a negative one is raised and deletes nobody, and an identity naming an absent settlement
+  throws before any count is touched. On a real save this was observed in **both directions at once**:
+  198 → 34, 104 → 20, 102 → 0 and 102 → **108**.
+- **Founding creates nobody.** `new Settlement(id, name, foundedAt, location)` now starts at zero, so a
+  settlement holds exactly the identities that belong to it and a world with a thousand settlements and
+  no people has a population of zero. `INITIAL_POPULATION` survives only as what a file with no
+  population field decodes to, and the load immediately replaces it. Manufacture a hundred founding
+  identities was rejected as the alternative: it would have been a demographic policy chosen by a
+  constructor.
+- **Point 8 is *not* done, and this is the checkpoint saying so.** `PopulationSubsystem` is untouched:
+  its daily ±1 step still moves the count with no identity behind the movement. E4.2 did not need to
+  retire it to be coherent — everything else that could diverge is closed — so retiring it stays E4.3's
+  decision, and the falsification pass's item 7 stands exactly as written. The exit criterion it blocks
+  is recorded as blocked in [ROADMAP.md](../ROADMAP.md#9-the-roadmap-i-exit-gate).
+
+**What it costs at the era's declared target.** `MeasurePopulationReconciliationCostTest`, 4 GB heap,
+best of three rounds on the realistic mixture with **every** settlement's count stale:
+
+| identities | settlements | grouping | per identity | settlements reconcile | transition |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 42 | 0.15–0.17 ms | 14.9–16.7 ns | 0.05 ms | 0.20–0.22 ms |
+| 100,000 | 417 | 2.13–2.20 ms | 21.3–22.0 ns | 0.44–0.46 ms | 2.58–2.63 ms |
+| 1,000,000 | 4,167 | 21.0–23.2 ms | 21.0–23.2 ns | 1.65–3.12 ms | 22.7–26.2 ms |
+
+The shape is confirmed by allocation where the clock is too noisy to state it: the grouping pass
+allocates **+1,578 / +1,616 / +1,615 B per settlement** and the settlement rebuild **+506 / +500 /
++446 B per settlement** across the three scales — flat in the identity count, so the cost is one record
+per settlement touched rather than one per person, which is the acceptance property the slice was given.
+At the target the whole transition is 22.7–26.2 ms inside a 617–671 ms load, on the load path and not
+in the flush budget.
+
+**The load-time design point 9 predicted is now measured, and it is why no maintained index was
+built.** The transition is one grouped pass at load and not a per-day workload, so it does not fire the
+recorded trigger for a settlement-to-person index; the trigger stands unchanged in
+[ROADMAP.md](../ROADMAP.md#11-what-roadmap-i-does-not-authorize).
+
 ## What is explicitly deferred
 
 None of these is authorized by this decision: reconciling population beyond the one load-time transition ·
@@ -427,7 +492,15 @@ operator surface unable to show what the file holds.
   `WorldView` throws from both methods.
 - `MeasurePopulationDerivationCostTest` — the two derivation shapes, measured at 1,000 to 1,000,000
   identities, agreeing settlement by settlement and equal to the stored populations.
-- [PERFORMANCE.md](../PERFORMANCE.md#deriving-a-settlements-population-two-ways),
+- `MeasurePopulationReconciliationCostTest` — the transition as the production constructor runs it, at
+  10,000 to 1,000,000 identities with every settlement's count stale: the grouped pass, the settlement
+  rebuild, the whole load beside the same load with nothing to correct, and the allocation that proves
+  the per-settlement shape.
+- `PopulationReconciliationTest`, `DemographicTransactionTest` — the load's conservation cases,
+  idempotence, order-independence, refusal of a missing settlement, and the equality of count, query
+  and coverage view after every operation that creates or kills a person.
+- [PERFORMANCE.md](../PERFORMANCE.md#the-load-time-population-reconciliation),
+  [#deriving-a-settlements-population-two-ways](../PERFORMANCE.md#deriving-a-settlements-population-two-ways),
   [#identity-scale-what-one-identity-costs](../PERFORMANCE.md#identity-scale-what-one-identity-costs),
   [#the-demographic-coverage-view](../PERFORMANCE.md#measured-the-demographic-coverage-view-and-the-two-indexes-it-did-not-earn),
   [#what-the-production-path-costs-capture-included](../PERFORMANCE.md#what-the-production-path-costs-capture-included).

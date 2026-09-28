@@ -9,11 +9,16 @@ import java.util.Objects;
  * A persistent settlement identity and the state that belongs to it.
  *
  * <p>Subsistence capacity is an abstract limit on how many people the settlement's current conditions
- * can sustainably support. It is deliberately not a food inventory or an economic model. Population
- * moves one person towards it once per simulated day, which is the smallest causal relationship the
- * simulation can carry, and {@link SubsistenceDriftSubsystem} nudges it now and then as conditions
- * change. See {@code docs/adr/0009-subsistence-capacity.md} and
- * {@code docs/adr/0010-deterministic-randomness.md}.
+ * can sustainably support. It is deliberately not a food inventory or an economic model, and
+ * {@link SubsistenceDriftSubsystem} nudges it now and then as conditions change. See
+ * {@code docs/adr/0009-subsistence-capacity.md} and {@code docs/adr/0010-deterministic-randomness.md}.
+ *
+ * <p><b>Population is not capacity's partner any more.</b> It is a compatibility projection of the
+ * persistent identities that belong here — see {@link #population()} — and the only rule that still
+ * moves it without an identity behind the movement is the legacy daily step in
+ * {@link PopulationSubsystem}, which is a known contradiction with its own slice
+ * ({@code docs/adr/0035-demographic-authority.md} §Falsification pass, item 7). Nothing in the model
+ * decides an outcome from the count.
  *
  * <p>A settlement does not tick. It is state that other systems read and update at their own coarse
  * cadence; nothing iterates settlements per Minecraft tick merely because they exist. See
@@ -32,7 +37,10 @@ import java.util.Objects;
  * food is not a food supply, and food is not what capacity is made of. See
  * {@code docs/adr/0009-subsistence-capacity.md} and {@code docs/adr/0022-resource-ledger.md}.
  *
- * @param population current population; always non-negative
+ * @param population how many living people belong here, as a <b>compatibility projection</b> of the
+ *     persistent identities that actually do — moved only by the identity operations that create and
+ *     kill people, recomputed from those identities at every load, and never a second statement about
+ *     who is present; always non-negative. See {@code docs/adr/0035-demographic-authority.md}
  * @param subsistenceCapacity how many people the settlement's conditions currently sustain; never negative
  * @param resources what the settlement holds; empty for a new or legacy settlement, never null
  */
@@ -43,7 +51,18 @@ public record Settlement(
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
 
-    /** Population assigned to a new settlement and to a legacy save with no population field. */
+    /**
+     * The population a record with <b>no population field</b> is read as: a schema 3 file, or any
+     * build that predates the field.
+     *
+     * <p>It is not a founding value and no settlement is founded with it. Founding used to hand a new
+     * settlement a hundred people it had no records for, which is exactly the second population
+     * ontology {@code docs/adr/0035-demographic-authority.md} removes: a settlement's population is a
+     * projection of the identities that belong to it, and a settlement with no identities reads zero.
+     * The constant survives because a legacy file still has to decode to <i>some</i> number, and 100 is
+     * what that schema meant; the load-time reconciliation then replaces it with the identity count
+     * like any other stored value.
+     */
     public static final long INITIAL_POPULATION = 100L;
 
     /**
@@ -71,12 +90,18 @@ public record Settlement(
     public static final long MAX_CAPACITY = 500L;
 
     /**
-     * Convenience constructor for a newly founded settlement: the founding population and the
-     * founding capacity. Persisted settlements are decoded with the canonical constructor so their
-     * saved numbers are retained.
+     * Convenience constructor for a newly founded settlement: no people yet, and the founding
+     * capacity. Persisted settlements are decoded with the canonical constructor so their saved
+     * numbers are retained.
+     *
+     * <p>Population starts at zero because a settlement is founded before anybody lives in it, and
+     * under the identity-authoritative model the count is a projection of the identities rather than
+     * an independent claim. Founding therefore creates a settlement with an empty population and
+     * nothing else: no identities are manufactured for it, no birth is recorded, and a world with a
+     * thousand settlements and no people has a population of zero, not a hundred thousand.
      */
     public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location) {
-        this(id, name, foundedAt, location, INITIAL_POPULATION, INITIAL_CAPACITY, ResourceLedger.EMPTY);
+        this(id, name, foundedAt, location, 0L, INITIAL_CAPACITY, ResourceLedger.EMPTY);
     }
 
     /**
@@ -113,10 +138,15 @@ public record Settlement(
     }
 
     /**
-     * The internal immutable replacement used only by the settlement population simulation. There
-     * is deliberately no public setter and no general-purpose mutation API. Capacity has its own
-     * package-private replacement below, so neither field is writable by a command or any caller
-     * outside this package.
+     * The internal immutable replacement used only by the operations that own this field: the
+     * load-time reconciliation to the living identities, and the identity operations that add or
+     * kill a person.
+     *
+     * <p>There is deliberately no public setter and no general-purpose mutation API, so no command
+     * and no caller outside this package can move a settlement's count without an identity moving
+     * with it. That is the whole of the guarantee: the count is a projection of the people, and the
+     * only way to change it is to change them. Capacity has its own package-private replacement
+     * below, under the same rule.
      */
     Settlement withPopulation(long newPopulation) {
         return newPopulation == population

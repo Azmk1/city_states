@@ -240,6 +240,40 @@ public final class Persons {
     }
 
     /**
+     * How many <b>living</b> people belong to each settlement, counted from the records themselves.
+     *
+     * <p><b>This is the authoritative reading of who is present.</b> A settlement's stored
+     * {@code population} is a compatibility projection of this number — kept equal to it by
+     * construction and reconciled to it at every load — and the identities are the truth it is a
+     * projection of. See {@code docs/adr/0035-demographic-authority.md}.
+     *
+     * <p>One pass over the creation-ordered people, O(people), allocating one entry per settlement
+     * that has any living person at all. It is deliberately the whole-world shape rather than a
+     * per-settlement query: asking about every settlement one at a time would cost the world once per
+     * settlement, which at a million identities is tens of seconds against this method's tens of
+     * milliseconds. Callers needing one settlement pay one pass for it through
+     * {@link com.citystates.simulation.WorldSimulation#livingPopulationOf}.
+     *
+     * <p>A settlement with no living person is absent rather than present with a zero, because the
+     * map is built from the people and there is nobody to build an entry from. Every reader treats
+     * absence as zero, which is the same thing.
+     *
+     * <p>The returned map is unmodifiable and its iteration order is the order settlements are first
+     * seen in the creation-ordered people, so it is deterministic and reproducible across runs. It is
+     * still not the model's enumeration order — that is carried by the settlements themselves — and no
+     * result may depend on it.
+     */
+    public Map<SettlementId, Long> livingCountsBySettlement() {
+        Map<SettlementId, Long> counts = new LinkedHashMap<>();
+        for (Person person : ordered) {
+            if (person.alive()) {
+                counts.merge(person.settlementId(), 1L, Long::sum);
+            }
+        }
+        return Collections.unmodifiableMap(counts);
+    }
+
+    /**
      * The semantic location of one retained identity.
      *
      * <p>O(1), like {@link #find}: the location is part of the canonical person record, not a

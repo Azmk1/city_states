@@ -243,7 +243,7 @@ class SimulationDataRoundTripTest {
      * from the projection shows up as a different population, not just a different value.
      */
     @Test
-    void populationAndCapacitySurviveSavingAndReloadingUnchanged() {
+    void theStoredPopulationAndCapacityAreProjectedExactlyAndTheNextLoadReconcilesThem() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
@@ -259,14 +259,37 @@ class SimulationDataRoundTripTest {
         SimulationData loaded = SimulationDataMigrations.migrate(saved);
         Settlements reloaded = Settlements.restore(loaded.settlements());
 
+        // Whatever the document holds is carried across a save and a reload exactly: capacity is the
+        // founding capacity, and the population is the thirty-seven the legacy step reached from the
+        // zero a founded settlement now starts at.
         assertEquals(settlements.all(), reloaded.all());
-        assertEquals(137L, reloaded.all().get(0).population());
+        assertEquals(37L, reloaded.all().get(0).population());
         assertEquals(Settlement.INITIAL_CAPACITY, reloaded.all().get(0).subsistenceCapacity());
-        // The founding fact still holds the population and capacity the settlement was founded with:
-        // a growing settlement must not rewrite its own history.
+        // The founding fact still holds the values the settlement was founded with, and founding is
+        // not a demographic act: it is a settlement with nobody in it.
         SettlementFounded foundingFact = (SettlementFounded) history.all().get(0);
-        assertEquals(Settlement.INITIAL_POPULATION, foundingFact.settlement().population());
+        assertEquals(0L, foundingFact.settlement().population());
         assertEquals(Settlement.INITIAL_CAPACITY, foundingFact.settlement().subsistenceCapacity());
+
+        // And the world built from that document does not keep the number: the count is a projection
+        // of the living identities, and there are none. This is the reserved contradiction in
+        // PopulationSubsystem, made visible — the aggregate step is the one rule that can still move
+        // the count with nobody behind the movement, and its movement cannot survive a load. See
+        // docs/adr/0035-demographic-authority.md §Falsification pass, item 7.
+        WorldSimulation resumed = new WorldSimulation(
+                new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
+                        Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
+                List.of(new PopulationSubsystem()));
+
+        assertEquals(0L, resumed.settlements().all().get(0).population(),
+                "the identities are the population and there are none, so the step's 37 did not survive");
+        assertEquals(1, resumed.populationCorrections().size());
+        assertEquals(37L, resumed.populationCorrections().get(0).storedPopulation());
+        assertEquals(0L, resumed.populationCorrections().get(0).livingIdentities());
+
+        // The step resumes from the reconciled value, one person a day, as it always did.
+        advanceDays(resumed, 3L);
+        assertEquals(3L, resumed.settlements().all().get(0).population());
     }
 
     /**
@@ -275,7 +298,7 @@ class SimulationDataRoundTripTest {
      * population and capacity, not of a counter the projection forgot.
      */
     @Test
-    void anEquilibriumWorldReloadsAndStaysAtItsCapacity() {
+    void aWorldAtTheLegacyStepsCeilingReloadsAtItsIdentityCount() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
@@ -284,17 +307,25 @@ class SimulationDataRoundTripTest {
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         advanceDays(simulation, 365L);
+        // The legacy step takes a settlement with nobody in it up to its capacity and holds it there.
         assertEquals(Settlement.INITIAL_CAPACITY, settlements.all().get(0).population());
 
         SimulationData loaded = SimulationDataMigrations.migrate(new SimulationData(
                 SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all()));
+        assertEquals(Settlement.INITIAL_CAPACITY, loaded.settlements().get(0).population(),
+                "the document carries the number the step reached");
+
         WorldSimulation resumed = new WorldSimulation(
                 new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
                         Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
                 List.of(new PopulationSubsystem()));
-        advanceDays(resumed, 30L);
 
-        assertEquals(Settlement.INITIAL_CAPACITY, resumed.settlements().all().get(0).population());
+        // The world that comes back holds no identities, so that is its population — an equilibrium
+        // the aggregate reached by itself is not durable, which is the same contradiction as above.
+        assertEquals(0L, resumed.settlements().all().get(0).population());
+
+        advanceDays(resumed, 30L);
+        assertEquals(30L, resumed.settlements().all().get(0).population());
     }
 
     /**
@@ -468,13 +499,20 @@ class SimulationDataRoundTripTest {
 
     /**
      * The compatibility guarantee for the build that shipped history: a v3 world keeps its
-     * settlements, keeps its history, and takes the founding population and capacity baselines,
-     * which are the only readings a document with no population and no capacity field can have. No
-     * fact is invented and no time is credited: the settlement is a day old, not a day old and
-     * counting.
+     * settlements, keeps its history, and is stamped with the current schema. No fact is invented and
+     * no time is credited: the settlement is a day old, not a day old and counting.
+     *
+     * <p>The absent-field defaults — a document with no population reads as
+     * {@link Settlement#INITIAL_POPULATION}, one with no capacity as
+     * {@link Settlement#INITIAL_CAPACITY} — are a property of the <i>encoding</i>, and are covered
+     * where the encoding lives: {@code SimulationDataCodecTest} decodes a file written that way. A
+     * {@code SimulationData} always holds a settlement with both fields present, so a core test can
+     * only ever assert the value it put there; this one asserted the baseline and passed because a
+     * founded settlement used to be handed exactly that number. Since founding now means nobody, the
+     * value is the fixture's own, and the encodings' defaults are asserted in the adapter.
      */
     @Test
-    void aVersionThreeWorldKeepsItsSettlementsAndTakesTheFoundingBaselines() {
+    void aVersionThreeWorldKeepsItsSettlementsAndHistory() {
         Settlements fromOlderBuild = Settlements.empty();
         fromOlderBuild.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
         SettlementFounded fact = new SettlementFounded(SimulationTime.of(1200L), fromOlderBuild.all().get(0));
@@ -485,11 +523,12 @@ class SimulationDataRoundTripTest {
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
         assertEquals(4800L, migrated.tick());
         assertEquals(1, migrated.settlements().size());
-        assertEquals(Settlement.INITIAL_POPULATION, migrated.settlements().get(0).population());
         assertEquals(Settlement.INITIAL_CAPACITY, migrated.settlements().get(0).subsistenceCapacity());
         assertEquals(1, migrated.history().size());
-        assertEquals(Settlement.INITIAL_POPULATION,
-                ((SettlementFounded) migrated.history().get(0)).settlement().population());
+        // The history is carried, not rewritten, and it still describes the settlement as it was: an
+        // older file recorded whatever founding meant to the build that wrote it.
+        assertEquals(fromOlderBuild.all().get(0),
+                ((SettlementFounded) migrated.history().get(0)).settlement());
     }
 
     /**

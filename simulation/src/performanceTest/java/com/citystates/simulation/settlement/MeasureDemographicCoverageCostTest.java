@@ -73,7 +73,16 @@ class MeasureDemographicCoverageCostTest {
     /** Six identities per settlement: four living (three householded, one not) and two dead. */
     private static final int PEOPLE_PER_SETTLEMENT = 6;
 
-    private static final long AGGREGATE_POPULATION = 100L;
+    /**
+     * What each settlement record in the fixture claims, which is deliberately **not** the four living
+     * identities it holds: it is the stale-count shape a file has before it is loaded, and the load
+     * recomputes it. The harness reads the count from the world everywhere, which is what keeps the two
+     * derivation shapes comparable after the transition ({@code docs/adr/0035-demographic-authority.md}).
+     */
+    private static final long STALE_STORED_POPULATION = 100L;
+
+    /** The four living identities the fixture gives every settlement, and so what its count becomes. */
+    private static final long LIVING_PER_SETTLEMENT = 4L;
 
     private static final int ROUNDS = 9;
 
@@ -102,7 +111,7 @@ class MeasureDemographicCoverageCostTest {
                 bestHouseholdWalk = Math.min(bestHouseholdWalk, timeOf(() ->
                         memberSetOf(fixture, probe)));
                 bestLocal = Math.min(bestLocal, timeOf(() ->
-                        DemographicCoverage.of(probe, AGGREGATE_POPULATION, localPeople,
+                        DemographicCoverage.of(probe, storedPopulation(fixture, probe), localPeople,
                                 localHouseholds)));
                 bestAllocated = Math.min(bestAllocated, allocatedBy(() ->
                         fixture.world().demographicCoverageOf(probe)));
@@ -111,7 +120,7 @@ class MeasureDemographicCoverageCostTest {
             // Sanity, not a threshold: every shape must produce the same view, or the comparison is
             // of different amounts of work.
             DemographicCoverage shipped = fixture.world().demographicCoverageOf(probe).orElseThrow();
-            DemographicCoverage local = DemographicCoverage.of(probe, AGGREGATE_POPULATION,
+            DemographicCoverage local = DemographicCoverage.of(probe, storedPopulation(fixture, probe),
                     localPeople, localHouseholds);
             assertEquals(shipped, local, "both shapes derive the same view");
             assertEquals(3L, shipped.householdedLiving());
@@ -138,15 +147,17 @@ class MeasureDemographicCoverageCostTest {
         DemographicCoverage coverage = fixture.world()
                 .demographicCoverageOf(SettlementId.of(1L)).orElseThrow();
         // The fixture's exact shape must come back out, or the timing above was a timing of
-        // something else.
-        assertEquals(AGGREGATE_POPULATION, coverage.aggregatePopulation());
+        // something else. The aggregate is the identity count and not the file's stale hundred: the
+        // world reconciled it as it loaded, which is the behaviour the query is being measured
+        // against rather than something the harness may assume away.
+        assertEquals(LIVING_PER_SETTLEMENT, coverage.aggregatePopulation());
+        assertEquals(0L, coverage.representationGap());
         assertEquals(6L, coverage.personRecords());
         assertEquals(4L, coverage.livingPersonRecords());
         assertEquals(2L, coverage.deadPersonRecords());
         assertEquals(3L, coverage.householdedLiving());
         assertEquals(1L, coverage.unhouseholdedLiving());
         assertEquals(3L, coverage.householdFoodConsumers());
-        assertEquals(96L, coverage.representationGap());
         assertEquals(6L * 1_000L, fixture.world().persons().size());
         assertEquals(2L * 1_000L, fixture.world().households().size());
         assertEquals(0, fixture.world().history().size(),
@@ -241,7 +252,7 @@ class MeasureDemographicCoverageCostTest {
         for (int index = 1; index <= settlements; index++) {
             settlementRecords.add(new Settlement(SettlementId.of(index), "S" + index,
                     SimulationTime.ZERO, WorldPosition.overworld(index % 4_096, index / 4_096),
-                    AGGREGATE_POPULATION, Settlement.MAX_CAPACITY, ResourceLedger.EMPTY));
+                    STALE_STORED_POPULATION, Settlement.MAX_CAPACITY, ResourceLedger.EMPTY));
         }
 
         List<Household> householdRecords = new ArrayList<>(settlements * 2);
@@ -283,6 +294,11 @@ class MeasureDemographicCoverageCostTest {
                 Occupation.unassigned());
         records.add(person);
         return person.id();
+    }
+
+    /** The count the query's own settlement record holds, as every reader after a load must use it. */
+    private static long storedPopulation(Fixture fixture, SettlementId id) {
+        return fixture.world().settlements().find(id).orElseThrow().population();
     }
 
     private static WorldView unreadableWorld() {

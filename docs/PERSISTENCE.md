@@ -59,7 +59,7 @@ payload is `SimulationData`:
 | `settlements[].id` | long | Stable identity, `>= 1`. |
 | `settlements[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
 | `settlements[].founded_at` | long | Simulation tick the settlement was founded at. |
-| `settlements[].population` | long | Current population, `>= 0`. Absent before schema 4, where it means the founding baseline (100). |
+| `settlements[].population` | long | How many living identities belong to this settlement, `>= 0`, as a **compatibility projection** of them: every operation that creates or kills a person keeps it equal, and a load recomputes it from the identities beside it. Absent before schema 4, where it means the founding baseline (100) — which the load then replaces with the identity count like any other stored value. |
 | `settlements[].subsistence_capacity` | long | How many people the settlement's conditions sustain, in `[0, 500]`. Absent before schema 5, where it means the founding baseline (200). |
 | `settlements[].dimension` | string | Namespaced dimension id, e.g. `minecraft:overworld`. Absent before schema 3, where it means the overworld. |
 | `settlements[].x`, `settlements[].z` | int | Anchor block coordinates. |
@@ -503,17 +503,26 @@ the first. The physical Minecraft entity has its own native persistence and is n
    are out of chronological order, death facts that do not carry a dead snapshot, and birth facts that
    cannot describe their world — a missing person, a birth time that disagrees with the person's
    stored one, or a second birth fact for one person.
-6. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
+6. **The population reconciliation runs as the world is built.** `new WorldSimulation(context, …)`
+   groups the living identities by settlement in one pass, recomputes each settlement's stored
+   `population` from them, and logs every settlement whose count changed with both numbers. It creates
+   nobody, deletes nobody, records no fact, consumes no identity, reads no clock and changes no schema.
+   It is here — inside the load, before `restoreTick` and before anything can hold a reference to the
+   world — precisely so that it cannot be skipped: a `WorldSimulation` that exists is already
+   reconciled, so no subsystem can observe a stale count and no save can be prepared from one. See
+   [ADR-0035](adr/0035-demographic-authority.md).
+7. `WorldSimulation.recoverPersonProjections()` invalidates every persisted active projection. Any
    loaded entity with an older epoch is stale and discards itself; no entity UUID or automatic
    ownership marker is restored. A relevant player may acquire a new generation at the next
    once-per-second poll, using the semantic location's anchor and only when its chunk is already ready.
    An `at_home` person uses the household home's logical building anchor, even if that building's blocks
    were never projected; unloaded or obstructed placement defers representation without changing the
    person.
-7. The upgraded data is written back on the next save, so an old file is normalised once rather than
+8. The upgraded data is written back on the next save, so an old file is normalised once rather than
    migrated on every start. A migrated world gains no people, deaths or historical facts it never
-   recorded.
-8. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
+   recorded. A reconciled count is written back the same way: the correction is a value the file
+   simply holds differently next time, not a migration and not a schema change.
+9. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
    `restored + 1`: no tick is re-run and none is skipped by a restart.
 
 ## Failure policy

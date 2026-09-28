@@ -101,7 +101,7 @@ class SettlementTest {
         Settlement founded = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION);
         Settlement grown = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION, 137L, 200L);
 
-        assertEquals(Settlement.INITIAL_POPULATION, founded.population());
+        assertEquals(0L, founded.population(), "a founded settlement holds no identities yet");
         assertEquals(137L, grown.population());
         assertNotEquals(founded, grown);
     }
@@ -116,20 +116,23 @@ class SettlementTest {
     }
 
     /**
-     * The founding defaults are chosen so the world is observably alive: a settlement starts below
-     * its own capacity, so autonomous growth has somewhere to go. A default that started at
-     * capacity would be a settlement that never changes, which would look like a working subsystem
-     * while proving nothing.
+     * A newly founded settlement has nobody in it, and room for the people who will arrive.
+     *
+     * <p>It used to be handed {@link Settlement#INITIAL_POPULATION} people it had no records for. That
+     * number is now only what a legacy file with no population field decodes to: under the
+     * identity-authoritative model a settlement's population is a projection of the identities that
+     * belong to it, and there are none yet, so founding is not a demographic act at all. See
+     * {@code docs/adr/0035-demographic-authority.md}.
      */
     @Test
-    void aNewSettlementStartsBelowItsCapacity() {
+    void aNewSettlementStartsEmptyAndBelowItsCapacity() {
         Settlement founded = new Settlement(ID, "Aquileia", FOUNDED_AT, LOCATION);
 
-        assertEquals(Settlement.INITIAL_POPULATION, founded.population());
+        assertEquals(0L, founded.population(), "founding manufactures nobody");
         assertEquals(Settlement.INITIAL_CAPACITY, founded.subsistenceCapacity());
         assertEquals(founded.subsistenceCapacity(), founded.capacity());
         assertTrue(founded.population() < founded.subsistenceCapacity(),
-                "the founding population must leave room for growth");
+                "the founding capacity must leave room for people to arrive");
     }
 
     @Test
