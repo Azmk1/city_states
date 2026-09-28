@@ -467,6 +467,7 @@ Not "planned" — absent, with an argument recorded:
 
 | Document | Scope |
 | --- | --- |
+| [ROADMAP.md](ROADMAP.md) | The roadmap era we are in: campaigns, slices, the exit gate and what is authorized. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | This file: principles and status labels. |
 | [SIMULATION.md](SIMULATION.md) | The world model as it exists, subsystem by subsystem. |
 | [MATERIALIZATION.md](MATERIALIZATION.md) | The person V1 projection and the north star around it. |

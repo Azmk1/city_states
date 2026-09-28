@@ -6,6 +6,7 @@ read the documents below rather than guessing.
 
 | | |
 | --- | --- |
+| Which era we are in, what is current, what is authorized | [docs/ROADMAP.md](docs/ROADMAP.md) |
 | What the code is | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The world model | [docs/SIMULATION.md](docs/SIMULATION.md) |
 | Why an ADR exists | [docs/adr/](docs/adr/) |

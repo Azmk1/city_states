@@ -97,15 +97,11 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
               commands, bounded person-interest policy, one person-projection adapter/entity
               and its renderer.
-docs/adr/     architecture decision records (0001 platform, 0002 boundaries, 0003 persistence,
-              0004 settlements, 0005 dimension-aware locations, 0006 world history,
-              0007 population, 0008 admin commands, 0009 subsistence capacity,
-              0010 deterministic randomness, 0011 building projection,
-              0012 logical construction, 0013 batched projection apply,
-              0014 households, 0015 kinship, 0016 temporal identity, 0017 birth transaction,
-              0018 logical death, 0019 semantic person location, 0020 occupation,
-              0021 work routine, 0022 resource ledger, 0023 food production)
-docs/         ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
+docs/adr/     architecture decision records 0001–0034 (the platform, module boundaries and
+              persistence first, then one record per decision since; see docs/adr/ for the
+              current list — it is authoritative and never rewritten)
+docs/         ROADMAP.md (the era we are in: campaigns, slices, exit gate, what is authorized),
+              ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
               TESTING.md (invariants and layers), provenance.md
@@ -113,9 +109,10 @@ docs/research/ large-scale-simulation.md (candidate techniques; research, not po
 AGENTS.md     hard rules for coding agents
 ```
 
-Start with [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): it states the principles and labels every
-claim as current, north star, or research. The [ADRs](docs/adr/) are the authority on *why* and are
-never rewritten.
+Start with [docs/ROADMAP.md](docs/ROADMAP.md) for what the project is building in which order and
+what would count as finished, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the
+principles and labels every claim as current, north star, or research. The [ADRs](docs/adr/) are the
+authority on *why* and are never rewritten.
 
 The split is not cosmetic. `:simulation` compiles, is tested and can be reasoned about with no
 game, no world and no server; `:neoforge` is the only module that knows Minecraft exists. The
