@@ -60,6 +60,17 @@ it cannot be implemented until two prerequisites exist: a name source and a batc
    identity. The slice that models pregnancy, reproductive health or maternal mortality owns the ontology
    decision, and it will have to take it.
 
+   **Amended in one respect (2026-09-28).** The sentence "V1 cannot distinguish a pair that could not
+   biologically reproduce" is **superseded** by [ADR-0040](0040-reproductive-identity.md): reproductive
+   biology is now decided as canonical `Person` truth, one `Optional` whose absence is unknown, so the
+   information exists and only the *predicate* over it is still missing. The reasoning above was not wrong
+   about this contract — a field the contract never reads would still have been a decision this slice did
+   not have to make — but "the slice that models pregnancy owns the ontology decision" is no longer true of
+   the *existence* of that decision. A4.2's research took it, for a reason this record had already named:
+   the absence was a truthfulness defect in the world model, not a missing feature in a rule. Everything
+   else in point 3 stands, and is now the reason the value is **unknown for every legacy person** — no
+   binary is inferred, and none is invented for a migrated world.
+
 4. **A4 owns its reproductive-age policy, it reads an age, and it never reads `LifeStage`.** The window is
    in completed A1 years: **at least 16 and under 45**. They are City States model parameters, not claims
    of biological, legal or historical truth, and deliberately not the numbers of legal majority or of a

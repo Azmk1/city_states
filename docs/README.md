@@ -64,14 +64,18 @@ why no rule is registered) · contracts in
 [0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean),
 [0038](adr/0038-demographic-seam.md) (how a rule decides a birth or a death without owning mutation),
 [0039](adr/0039-fertility-v1.md) (what fertility V1 would be, and the two prerequisites its own research
-earned — **no fertility policy exists or may be written yet**) · the
+earned — **no fertility policy exists or may be written yet**),
+[0040](adr/0040-reproductive-identity.md) (why a person's reproductive biology is stored truth whose
+absence is unknown, and why whether two people can conceive is fertility's predicate rather than an
+invariant of the birth transaction — **decided, and not implemented**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`;
-the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`
+the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`,
+and the reproductive attribute's cost is `MeasureReproductiveIdentityCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**
@@ -146,8 +150,10 @@ before it is written, and must not scan all identities · the existing subsystem
 rule decides a birth or a death**, [ADR-0038](adr/0038-demographic-seam.md): it observes and proposes
 through `SimulationContext.demography()` and the canonical transaction commits, so it never touches a
 person, a count, a household or the history directly — and if it is a **fertility** rule,
-[ADR-0039](adr/0039-fertility-v1.md) says what it may read and which prerequisites are still outstanding ·
-[PERFORMANCE.md](PERFORMANCE.md) · [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
+[ADR-0039](adr/0039-fertility-v1.md) says what it may read and which prerequisites are still outstanding,
+with [ADR-0040](adr/0040-reproductive-identity.md) adding the one fact a person will carry and the one
+predicate the rule will have to add for itself · [PERFORMANCE.md](PERFORMANCE.md) ·
+[TESTING.md](TESTING.md#the-harnesses-assertions-audited).
 
 **Working on history.**
 → [SIMULATION.md §History](SIMULATION.md#history) · [ADR-0006](adr/0006-world-history.md) · the

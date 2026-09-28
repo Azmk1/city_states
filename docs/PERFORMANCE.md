@@ -846,6 +846,54 @@ already 3.5–5.2 seconds in one tick — is what makes the batch a **prerequisi
 optimisation: see [ADR-0039](adr/0039-fertility-v1.md) point 10, which specifies it and implements
 nothing.
 
+## Measured: one persistent reproductive attribute on `Person`
+
+2026-09-28, same environment and the same committed-harness rule as the figures above:
+`MeasureReproductiveIdentityCostTest`, run with `--info`. The question was A4.2's, and it is the
+question a person on a roadmap ought to ask before agreeing to change a frozen record: **what does one more
+piece of a person's identity cost, in a representation `ROADMAP-II.md` §10 records as object-heavy at ≈420 B
+per identity?** No field is implemented and no policy exists — this prices a representation that
+[ADR-0040](adr/0040-reproductive-identity.md) decided and the next slice will build.
+
+**What is measured, and what is not.** The attribute does not exist, so there is no real `Person` to measure.
+Each shape below reproduces `Person`'s component list exactly and the variants differ from that anchor by
+exactly one component, so a difference between two rows is the attribute and not the record. Everything a
+record points at is shared — a settlement id, a name, a parent list, a location, an occupation — because those
+are shared in the model too. **These rows are therefore increments, not absolute per-identity costs**; the
+absolute anchors are the recorded ≈420 B and the 1,271 MiB prepared candidate, and the arithmetic against
+them is below. A warm-up build of each shape is discarded first, and the figure is the heap delta of the
+build, because a heap *level* at ten thousand records is dominated by the harness's own fixed cost.
+
+| shape | retained, per identity (10k / 100k / 1M) | added at 1M |
+| --- | ---: | ---: |
+| `Person` component list, unchanged (the anchor) | 60.0 / 59.8 / 60.4 B | — |
+| + a **bare reference** to a three-value class | +7.9 / +7.6 / +8.7 B | **+8.3 MiB** |
+| + a stored `Optional` whose value is **present** | +23.9 / +23.4 / +24.7 B | **+23.6 MiB** |
+| + a stored `Optional` that is **empty** (the unknown world) | +7.9 / +7.6 / +8.0 B | +7.6 MiB |
+
+Per-record construction allocation agrees exactly, and is the sharper form of the finding because it does not
+depend on measurement order: **+8 B** for a bare reference and **+24 B** for a stored present `Optional` —
+`Optional` is a class, so a present value is a *second object* for every person, and the record itself also
+moves to the allocator's next size class.
+
+**The arithmetic that decides it.** A stored present `Optional` costs **24 B against the recorded ≈420 B per
+identity — 5.7% of a person — and 23.6 MiB against the 1,271 MiB prepared candidate at a million identities,
+1.9%.** A bare reference would cost 8 B and 8.3 MiB, or 1.9% and 0.7%. Two conclusions, both recorded rather
+than assumed: **ADR-0030's sparse-storage trigger does not fire** — that trigger is sparse *detail* becoming
+necessary, and a field every person carries is the opposite of sparse, so this is a field addition and not the
+storage redesign; and **the declared heap capacity does not change.** The `Optional` shape is recommended
+anyway, because it matches the two optional fields already in the record and makes the unknown reading the
+same one the model already has for a birth tick, and 15 MiB out of 1,271 MiB does not justify the first
+nullable component in a frozen record. The cheaper shape is recorded *with its number* so a later decision
+can revisit it rather than rediscover it.
+
+**Two things this section does not claim.** The **on-disk** cost is not measured: the save file is written
+compressed, so the uncompressed arithmetic (a 3-character key plus a 5-to-11-character value per person) is
+not the figure that reaches a disk, and a guess is recorded as a guess rather than dressed as a measurement.
+And the harness asserts its own vocabulary property — every record reaches the *same shared* instance, and
+the row that exercises a present value reaches all three constants — so a million identities holding a million
+copies of the class, which would make every figure above stale, fails the run instead.
+
 ## Measured: a semantic location is a field read and a three-hop resolve
 
 2026-09-26, same environment and the same committed-harness rule as the figures above:

@@ -56,8 +56,9 @@ the ADR is authoritative and the code is wrong.
 | [0037](0037-life-stages.md) | A life stage is `CHILD`/`ADULT`/`ELDER` read from that age on demand — three stages, exact whole-year boundaries, unknown is never `CHILD`, and age dependency means only "not yet an adult", never an elder | accepted (implemented) | Persons and time | **II / A** |
 | [0038](0038-demographic-seam.md) | A demographic rule decides and only a canonical transaction commits: a read-only seam, ephemeral proposals, a committed-or-refused outcome, addressed randomness, no batch, no index and no registered rule | accepted (implemented) | Demographics | **II / A** |
 | [0039](0039-fertility-v1.md) | Fertility V1 is a rule about an existing canonical pair on a 30-day window, reading its own age window and never `LifeStage` — and it is **not implementable yet**: the measured window needs a batched birth commit, and no slice has authorized a source of names | accepted (R&D — contract decided, no policy implemented) | Demographics | **II / A** |
+| [0040](0040-reproductive-identity.md) | Reproductive biology is canonical `Person` truth as one `Optional` whose absence is unknown, over a three-value vocabulary that admits an atypical development — and whether two people can conceive is fertility's predicate, not an invariant of the birth transaction | accepted (R&D — ontology decided, no field, no generation, no policy implemented) | Persons and identity | **II / A** |
 
-**All 39 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 40 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -77,6 +78,7 @@ narrowed, and this is where that is recorded.
 | [0030](0030-identity-scale-and-demographic-authority.md) | Its central question | [0035](0035-demographic-authority.md) |
 | [0031](0031-persistence-scale.md) | Its named successor format is still deferred; the stall it measured was removed instead | [0032](0032-save-stall.md), [0033](0033-prepared-monolithic-persistence.md) |
 | [0032](0032-save-stall.md) | Its recommendation | [0033](0033-prepared-monolithic-persistence.md) |
+| [0039](0039-fertility-v1.md) | One limitation only — the sentence that Fertility V1 cannot distinguish a pair that could not biologically reproduce. Its decision that *no* biological field belongs to that contract, and every other point, stand | [0040](0040-reproductive-identity.md) |
 
 Also in the same class, and easy to misread as live: several records describe `PopulationSubsystem` and
 `Settlements.applyDailyPopulationStep()` in the present tense, because they were written while it
@@ -90,11 +92,15 @@ persisted shape, a determinism or scheduling rule, a contract in [OWNERSHIP.md](
 would be expensive to reverse. A decision that is a detail of an existing decision belongs in that
 record's consequences, not in a new file.
 
-**Roadmap II's first four records are [ADR-0036](0036-human-time.md), [ADR-0037](0037-life-stages.md),
-[ADR-0038](0038-demographic-seam.md) and [ADR-0039](0039-fertility-v1.md)**, written
-by its first three decision slices and one research slice (`Roadmap II / Campaign A` A1, A2, A3 and A4.1).
+**Roadmap II's first five records are [ADR-0036](0036-human-time.md), [ADR-0037](0037-life-stages.md),
+[ADR-0038](0038-demographic-seam.md), [ADR-0039](0039-fertility-v1.md) and [ADR-0040](0040-reproductive-identity.md)**,
+written by its first three decision slices and two research slices (`Roadmap II / Campaign A` A1, A2, A3, A4.1
+and A4.2).
 ADR-0039 is the era's first record of the *research* shape: it decides a contract and refuses to implement
-it, because the measurements it rests on earned two prerequisites instead of a policy. The era's remaining
+it, because the measurements it rests on earned two prerequisites instead of a policy. ADR-0040 is the second,
+and it is the first record to **reopen a frozen Roadmap I surface** — on the fifth ground in
+[`ROADMAP.md` §8](../ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens), which §15 had predicted
+in advance by naming "a sex" as the detail a real demographic caller would eventually need. The era's remaining
 slices owe a decision each in the same way — demographic policy, labour allocation and migration are all
 authorized but undecided — so a reader
 looking for how Roadmap II does something should expect the answer to be in

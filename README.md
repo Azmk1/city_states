@@ -626,8 +626,14 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   hundreds and one transaction at a time costs seconds in a single tick, and **nobody has authorized a
   source of names**,
   which every birth requires and the core does not have
-  ([ADR-0039](docs/adr/0039-fertility-v1.md)). The first is a mechanism somebody can build; the second
-  is a decision nobody has taken, and it is the one blocking the rule.
+  ([ADR-0039](docs/adr/0039-fertility-v1.md)). A second research slice then found the gap underneath that one:
+  a person records no reproductive biology at all, so the model can create a child from any two living
+  people and cannot afterwards say whether that birth was coherent. It decided the durable answer — one
+  stored value whose **absence is unknown**, over a vocabulary that admits an atypical development so the
+  representation is not a trap — and kept the compatibility question where it belongs, on the fertility
+  rule rather than on the birth transaction, which also serves a founding population, operator tooling
+  and imported history
+  ([ADR-0040](docs/adr/0040-reproductive-identity.md)). Nothing of that is built yet.
 - **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
   terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
   a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging
