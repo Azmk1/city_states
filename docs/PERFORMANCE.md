@@ -611,6 +611,18 @@ grow with the world for the same reason `find` by id does not — the person is 
 and the arithmetic is one comparison and one subtraction. Nothing was added for it: no cache, no
 index, no stored duration, no primitive collections.
 
+**2026-09-28 — the human reading of that duration changed nothing about the cost.** Roadmap II's A1
+added `HumanTime`, which turns the elapsed ticks this section measures into completed days and
+years ([ADR-0036](adr/0036-human-time.md)): the same lookup, one extra division per unit, and an
+`Age` value validated by one more. No new measurement is recorded here and none is owed, for the
+reason this section's own table gives — the property under test is that **time passing does no
+per-person work**, and that property is unchanged, because an age is still derived from a clock that
+has already moved rather than written by anything that moves it. The assertion that would fail if
+this became a system is the existing one in `MeasureTemporalCostTest` and `HumanTimeTest`: every
+person is still the *same object* after a birthday and a day boundary pass, and no historical fact
+is appended. A benchmark of two integer divisions against a hash-map lookup would be noise presented
+as evidence, so none was taken.
+
 **The document-validation column is not this feature's cost, and it is worth being explicit about
 that.** It measures `new SimulationData(...)` — the shape a save builds — which copies five lists and
 re-validates the whole person graph (references, spouse claims, ancestry). At 100,000 people that is

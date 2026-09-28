@@ -52,8 +52,9 @@ the ADR is authoritative and the code is wrong.
 | [0033](0033-prepared-monolithic-persistence.md) | Prepared monolithic persistence: capture on the server thread, prepare on one worker, promote at the flush, with a reported synchronous fallback | accepted (implemented 2026-09-27) | Persistence | I / F |
 | [0034](0034-cohort-identity-creation.md) | Cohort identity creation: one commit for a cohort, all-or-none, and no history invented for the identities it creates | accepted (engine infrastructure; the demographic policy that will use it is not decided) | Demographics | I / E |
 | [0035](0035-demographic-authority.md) | **The living identities are the population**, and the aggregate is a derived compatibility count of them — with the era's declared target scale | accepted, **implemented** (E4.2) and **complete** (E4.3) | Demographics | I / E |
+| [0036](0036-human-time.md) | A human day is the clock's own day, a human year is 365 days, and an age is derived on demand — never stored, never aged by a cadence, and never a calendar | accepted (implemented) | Persons and time | **II / A** |
 
-**All 35 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 36 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -68,6 +69,7 @@ narrowed, and this is where that is recorded.
 | [0007](0007-population.md) | The field's authority: a count is now a projection of the identities | [0035](0035-demographic-authority.md) |
 | [0009](0009-subsistence-capacity.md) | Capacity no longer bounds population at a daily step; the field, bounds, drift and ownership stand | [0035](0035-demographic-authority.md) (E4.3) |
 | [0016](0016-temporal-identity.md) | The "a birth is not yet history" consequence — a birth now records one fact | [0017](0017-birth-transaction.md) |
+| [0016](0016-temporal-identity.md) | Its refusal to give elapsed ticks a human meaning — there is now one definition of a day, a year and an age | [0036](0036-human-time.md) |
 | [0029](0029-demographic-coverage.md) | The two-statement premise it made visible was decided, not left open | [0035](0035-demographic-authority.md) |
 | [0030](0030-identity-scale-and-demographic-authority.md) | Its central question | [0035](0035-demographic-authority.md) |
 | [0031](0031-persistence-scale.md) | Its named successor format is still deferred; the stall it measured was removed instead | [0032](0032-save-stall.md), [0033](0033-prepared-monolithic-persistence.md) |
@@ -85,9 +87,11 @@ persisted shape, a determinism or scheduling rule, a contract in [OWNERSHIP.md](
 would be expensive to reverse. A decision that is a detail of an existing decision belongs in that
 record's consequences, not in a new file.
 
-**Roadmap II has no ADRs yet, and that is correct:** its first slices owe a decision each — starting with
-`Roadmap II / Campaign A` A1, the human meaning of a tick — and until one of those decisions exists, the
-era is authorized but undecided, which is what [ROADMAP-II.md](../ROADMAP-II.md) says.
+**Roadmap II's first record is [ADR-0036](0036-human-time.md)**, written by its first decision slice
+(`Roadmap II / Campaign A` A1). The era's remaining slices owe a decision each in the same way —
+demographic policy, labour allocation and migration are all authorized but undecided — so a reader
+looking for how Roadmap II does something should expect the answer to be in
+[ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR.
 
 The template is the shape every record here already uses: **Status · Date · Context · Decision ·
 Consequences**, with an explicit note when it supersedes or is superseded by another.

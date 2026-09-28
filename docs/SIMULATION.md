@@ -621,7 +621,18 @@ Optional<SimulationTime> birthAt   // a point on the same logical clock as every
   tick minus the birth tick and is never stored. A person with an unknown birth stays unknown after
 death: having died is not evidence of when they were born.
 - **No interpretation is stored.** Elapsed time is ticks. Days, years, eras and age categories are
-  policy that does not exist yet, and adding one later rewrites no person record.
+  derived rather than stored, so changing one later rewrites no person record.
+- **A human day is the clock's day and a human year is 365 of them.** `HumanTime` is the single
+  definition every caller reads: `SimulationTime.TICKS_PER_DAY` reused rather than restated, a year as
+  365 days, and an age as *completed* days and years — one tick short of a birthday is still the
+  previous year, and the birthday itself is the boundary. There is no calendar: no months, weeks,
+  weekdays, seasons, leap rules, named dates or eras exist or are contemplated, and the year
+  deliberately does not track the solar one ([ADR-0036](adr/0036-human-time.md)).
+- **Age is a query, and it is asked at any tick.** `WorldSimulation.ageAt(id, at)` returns
+  `Optional<HumanTime.Age>`, and `ageOf(id)` is the same question at the current tick, which is what
+  lets a future rule ask how old somebody was when something happened. An unknown birth answers empty —
+  structurally distinct from an age of zero — and a time before a known birth is refused. Nothing about
+  asking ages anybody, and no birthday queues, cached ages or year rewrites exist.
 
 ## Kinship
 

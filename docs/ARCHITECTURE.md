@@ -365,8 +365,9 @@ Not "planned" — absent, with an argument recorded:
 - **No person demographics or society.** `Person` proves identity, lifecycle, relations and one
   point in time: parentage, one spouse and an optional known birth, all recorded as ids and ticks and
   nothing more. An age is derived from the clock rather than stored, so there is no aging pass, no
-  age field and no age category. A person has one closed semantic location, settlement or household
-  home, but that does not imply movement or travel. A birth exists as one deliberately invoked transaction — create the
+  age field and no age category — the ticks have one human reading, a day and a year of 365 of them
+  ([ADR-0036](adr/0036-human-time.md)), and what any age *means* is still absent. A person has one
+  closed semantic location, settlement or household home, but that does not imply movement or travel. A birth exists as one deliberately invoked transaction — create the
   identity, record both parents, join a household, append one fact — and not as a growth rule, so
   there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance,
   wage, shift, skill, promotion, hiring, production, inventory, personality, dialogue, AI, migration

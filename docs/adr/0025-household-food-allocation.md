@@ -3,7 +3,7 @@
 - Status: accepted
 - Date: 2026-09-26
 - Supersedes nothing. Refines [ADR-0024](0024-household-consumption.md), which it completes.
-- Relates to [ADR-0022](adr/0022-resource-ledger.md), [ADR-0014](adr/0014-households.md),
+- Relates to [ADR-0022](0022-resource-ledger.md), [ADR-0014](0014-households.md),
   [ADR-0006](0006-world-history.md).
 
 ## Context

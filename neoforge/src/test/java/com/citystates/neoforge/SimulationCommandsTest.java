@@ -29,6 +29,7 @@ import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.HumanTime;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
@@ -628,8 +629,41 @@ class SimulationCommandsTest {
 
         assertTrue(bornInfo.contains("birth: tick 2000"), bornInfo);
         assertTrue(bornInfo.contains("elapsed lifetime: 3000 tick(s)"), bornInfo);
+        assertTrue(bornInfo.contains("(age 0 year(s), 0 day(s))"), bornInfo);
         assertTrue(unknownInfo.contains("birth: unknown"), unknownInfo);
         assertTrue(unknownInfo.contains("elapsed lifetime: unknown"), unknownInfo);
+        assertFalse(unknownInfo.contains("(age"),
+                "an unknown birth has no age at all, not an age of zero: " + unknownInfo);
+    }
+
+    /**
+     * The operator sees the human reading of a lifetime, not just the ticks the model stores: one year
+     * and two completed days after the birth, from the single conversion the whole model shares.
+     */
+    @Test
+    void personInfoReportsTheHumanAgeFromTheOneSharedConversion() {
+        SettlementId aquileia = SettlementId.of(1L);
+        Person born = new Person(PersonId.of(1L), "Lucia", aquileia, true, 0L, false, List.of(),
+                Optional.empty(), Optional.of(SimulationTime.ZERO));
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(0L), WorldPosition.overworld(64, -32));
+        // A year is 365 of the clock's own days, and the clock's day is what every daily subsystem
+        // already uses; this is the arithmetic the persons line has to agree with.
+        long aYearAndTwoDays = 365L * SimulationTime.TICKS_PER_DAY + 2L * SimulationTime.TICKS_PER_DAY;
+        long now = aYearAndTwoDays - 1L;
+        WorldSimulation simulation = new WorldSimulation(
+                new SimulationContext(SimulationTime.of(now), NO_WORLD, settlements,
+                        WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
+                        Persons.restore(List.of(born)), Buildings.empty(), Households.empty()),
+                List.of());
+
+        String info = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
+
+        assertTrue(info.contains("elapsed lifetime: " + now + " tick(s) (age 1 year(s), 366 day(s))"),
+                "one tick short of the third day boundary is still 366 completed days: " + info);
+        assertEquals(Optional.of(new HumanTime.Age(366L, 1L)),
+                simulation.ageOf(born.id()),
+                "the command and the model agree, because there is one conversion");
     }
 
     /**

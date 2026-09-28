@@ -8,7 +8,7 @@ Status: accepted
 [ADR-0019](0019-semantic-person-location.md) gave a person a semantic location, which made "where
 is this person" answerable from the model alone. What it could not answer was "what is this person".
 A settlement's population is an abstract demographic counter
-([ADR-0007](adr/0007-population.md), [ADR-0009](adr/0009-subsistence-capacity.md)): it is a number
+([ADR-0007](0007-population.md), [ADR-0009](0009-subsistence-capacity.md)): it is a number
 the model advances, not a count of anybody. So nothing in the model can say that a settlement has
 labor, and nothing can say that a particular person has a role, a workplace, or a trade.
 

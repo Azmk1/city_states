@@ -19,6 +19,7 @@ import com.citystates.simulation.household.FoodSecurity.DailyAllocation;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.HouseholdFoodAllocation;
+import com.citystates.simulation.person.HumanTime;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -1454,13 +1455,19 @@ public final class SimulationCommands {
             long now = simulation.tickCount();
             String lifetime;
             if (person.birthAt().isEmpty()) {
+                // Structural, permanent and distinct from any age: an operator must be able to tell
+                // "nobody recorded when this person was born" from "this person is zero days old".
                 lifetime = "unknown";
             } else if (person.birthAt().orElseThrow().tick() > now) {
                 // A birth after the clock is a contradiction the loader would have refused; reporting
                 // it as such beats both a negative age and a crash in an inspection command.
                 lifetime = "not yet at tick " + person.birthAt().orElseThrow().tick();
             } else {
-                lifetime = simulation.lifetimeAt(id, SimulationTime.of(now)).orElseThrow() + " tick(s)";
+                // Ticks are what the model stores, so they stay printed; the parenthesised age is the
+                // human reading of the same fact, from the one place that defines it.
+                HumanTime.Age age = simulation.ageOf(id).orElseThrow();
+                lifetime = simulation.lifetimeAt(id, SimulationTime.of(now)).orElseThrow()
+                        + " tick(s) (age " + age.years() + " year(s), " + age.days() + " day(s))";
             }
             return List.of(
                     "Person " + person.id().value(),

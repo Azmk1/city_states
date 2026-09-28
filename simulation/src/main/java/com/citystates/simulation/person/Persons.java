@@ -607,6 +607,30 @@ public final class Persons {
     }
 
     /**
+     * How old this person is at the given simulation time, in human days and years.
+     *
+     * <p>The human reading of {@link #lifetimeAt}, and the only age query the model has: same stored
+     * birth, same refusal of a time before it, same permanent emptiness when the birth is unknown. It
+     * is a derivation over the answer {@code lifetimeAt} already computes rather than a second
+     * subtraction, so there is exactly one rule for what a lifetime is and one rule for how a lifetime
+     * reads.
+     *
+     * <p><b>Empty and {@code age 0} are different answers and cannot be confused.</b> Empty means the
+     * birth time is unknown — a structural state that stays unknown forever — while a person born a few
+     * ticks ago has a known age of zero years and zero days. Nothing about asking ages anybody, and no
+     * cadence, boundary or birthday makes this query cost more than a lookup and a division at any
+     * population size (see {@code docs/adr/0036-human-time.md}).
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known birth
+     */
+    public Optional<HumanTime.Age> ageAt(PersonId id, SimulationTime at) {
+        OptionalLong livedTicks = lifetimeAt(id, at);
+        return livedTicks.isPresent()
+                ? Optional.of(HumanTime.ageIn(livedTicks.getAsLong()))
+                : Optional.empty();
+    }
+
+    /**
      * The one current spouse, answered from the lower-id endpoint's canonical link.
      *
      * <p>The spouse link is deliberately stored only once. On the owning endpoint this is O(1); on

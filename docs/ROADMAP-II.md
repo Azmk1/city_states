@@ -1,7 +1,9 @@
 # Roadmap II — Living Civilization
 
-**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT` and **nothing in this era is implemented**.
-This file authorizes an era; it does not begin one.
+**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and two of its slices are done: **A0** (the
+repository knowledge architecture) and **A1** (human time, [ADR-0036](adr/0036-human-time.md)). Everything
+else this file describes is designed and **not built** — the era is authorized, its decisions are taken
+one slice at a time, and neither of the two that exist adds gameplay behaviour.
 
 This is the canonical source of truth for **Roadmap II**. It records what this era exists to make
 true, which campaigns compose it, what is current, what each campaign has to prove before it may be
@@ -276,7 +278,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0 `COMPLETE / FROZEN`; A1 is the frontier.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0 and A1 `COMPLETE / FROZEN`; A2 is the frontier.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -292,12 +294,49 @@ need, and the substrate they all read.
 | Slice | Purpose | Status |
 | --- | --- | --- |
 | A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | `COMPLETE / FROZEN` — documentation only; [§12](#12-repository-knowledge-architecture-v1) records what it built and what it refused to |
-| A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT (a decision, not research) |
-| A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | KNOWN ENOUGH TO IMPLEMENT |
+| A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | `COMPLETE / FROZEN` — [ADR-0036](adr/0036-human-time.md) |
+| A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT |
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | KNOWN ENOUGH TO IMPLEMENT |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
+
+### A1 as built
+
+`COMPLETE / FROZEN`. **What it delivered is one definition and one query**, and both are small on
+purpose: this slice exists so that no later rule can invent its own idea of how long a year is.
+
+| | |
+| --- | --- |
+| **The decision** | [ADR-0036](adr/0036-human-time.md) — a human day *is* the clock's day, a human year is 365 of them, and an age is derived on demand. Roadmap II's first record, and the one [ADR-0016](adr/0016-temporal-identity.md) said would eventually have to be written |
+| **The contract** | `HumanTime`: `DAYS_PER_YEAR`, `TICKS_PER_YEAR`, `daysLived`, `yearsLived`, `ageIn`, and an `Age(days, years)` that refuses to describe a duration that does not exist |
+| **The query** | `WorldSimulation.ageAt(id, at)` and `ageOf(id)`, both returning `Optional<Age>` — empty for an unknown birth, refused before a known one, derived from the existing `lifetimeAt` so there is one subtraction and one refusal rule |
+| **The operator line** | `person info` still prints the stored tick and the elapsed ticks, and now prints the derived age beside them, because ticks are what the file holds and an age is what a person would say |
+| **What it did not add** | no life stages, no thresholds, no dependency, no fertility, no mortality, no health, no seasons, no calendar, no birthday, no `HumanTimeSubsystem`, no cached or stored age, no schema change, and no new persisted field |
+
+**The properties it was judged on.** The conversion is exact at its boundaries (one tick short of a
+birthday is the previous year, the birthday itself is the next one); an unknown birth has no age and is
+never zero; a time before a known birth is refused through every entry point; a shuffled restore order
+changes nobody's age; a save and reload produce an identical age; and advancing a world across year *and*
+day boundaries replaces no person record — every record is still the same object — and records no
+historical fact. The scale property is the one A0 and A1 share: **time passing does no per-person work**,
+so a million identities age for free, and no cadence exists that could change that
+(`HumanTimeTest`, `TemporalIdentityTest`, `MeasureTemporalCostTest`).
+
+**It was routed, not researched.** A1 was the first slice to be built by starting at
+[docs/README.md](README.md) and following the demographic/lifecycle route, and it reached everything it
+needed without reading the repository: the law that time has one clock, [ADR-0016](adr/0016-temporal-identity.md)
+for the stored birth tick and the refusal ADR-0036 reuses, the `birthAt` field, the birth and death
+transactions, and the tests that already asserted time passing rewrites nobody. The route failed in one
+place and the router was fixed rather than worked around: it named the documents that discuss age but not
+where the world's own day length lives, so the day-length fact is now stated on that route. That is the
+whole of the routing defect A0's first real customer found.
+
+**What it deliberately did not repair.** A birth later than the clock is impossible in a file (the load
+path refuses it) and reachable at runtime only through the record-construction seams that knowingly have
+no clock. The query refuses and the operator line reports it; no storage-layer validation was added,
+because a storage layer that knew the clock would be the defect. This is characterized in ADR-0036
+rather than patched.
 
 **Exit gate.** With no operator, no player and nothing loaded: a settlement's population changes over
 simulated years, every change reaches the model as a `Person` transition through the existing
@@ -900,7 +939,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | # | Commit | Delivered | Slice |
 | ---: | --- | --- | --- |
 | 1 | `6a9ba4a` | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
-| 2 | *(stamped by the next revision that touches this file)* | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
+| 2 | `e5a7a03` | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
+| 3 | *(stamped by the next revision that touches this file)* | Human time: the one definition of a human day, year and age, plus the derived query every later life rule reads — Roadmap II's first ADR | A1 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

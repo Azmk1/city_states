@@ -14,7 +14,8 @@ places it could go are both wrong:
 - **A chest.** A resource then lives in a container, which lives in a chunk, which is loaded or not
   according to where a player is standing. Logical progression would depend on render distance, and
   `WorldView.isChunkLoaded` would stop being a question the simulation declines to ask
-  ([ADR-0002](0002-module-boundaries.md), [ADR-0003](0003-no-forced-chunk-loading.md)).
+  ([ADR-0002](0002-module-boundaries.md); the law itself is [AGENTS.md §Relationship to the
+  Minecraft world](../../AGENTS.md#relationship-to-the-minecraft-world)).
 - **The settlement record**, which is where it belongs and has never been tried.
 
 This ADR is the smallest slice that settles the question without settling any of the ones that
@@ -70,7 +71,7 @@ and `Settlements.debitResource` are the only paths to it. There is no public set
 "set a settlement's food to 5000" operation, so no quantity in the world is ever reachable except as
 the sum of movements that somebody asked for. `WorldSimulation` exposes `resourceQuantity`,
 `creditResource` and `debitResource`; the operators go through it, like every other command
-([ADR-0001](0001-deterministic-simulation.md)).
+([ADR-0008](0008-admin-commands.md)).
 
 **4. The arithmetic is total, and it refuses rather than clamps.**
 
@@ -99,7 +100,7 @@ operation can be tricked by that answer into writing.
 `ResourceLedger.entries()` walks `ResourceKind.values()`, so a ledger credited timber first and food
 second reports food first, and a restored ledger reports the same list as a fresh one. The stored
 map is keyed by an enum and is never iterated for anything that reaches a result, so no hash order
-can leak into a save file or a report ([ADR-0001](0001-deterministic-simulation.md)). Two ledgers
+can leak into a save file or a report ([AGENTS.md §Determinism](../../AGENTS.md#determinism)). Two ledgers
 holding the same amounts compare equal whatever order they were built in, and a ledger that recorded
 a zero equals one that recorded nothing — otherwise a save/reload round trip would look like a
 change every time a settlement was emptied.

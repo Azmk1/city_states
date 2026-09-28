@@ -15,6 +15,7 @@ import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.HumanTime;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -966,6 +967,31 @@ public final class WorldSimulation {
      */
     public OptionalLong lifetimeAt(PersonId id, SimulationTime at) {
         return context.persons().lifetimeAt(id, at);
+    }
+
+    /**
+     * How old a person is at a given simulation time, in human days and years; empty when their birth
+     * time is unknown.
+     *
+     * <p>The human reading of a lifetime, and a query rather than an operation: the age is derived from
+     * the stored birth tick and the time supplied, so asking ages nobody, time passing does no work per
+     * person, and no subsystem visits people to make them older. The conversion itself is
+     * {@link HumanTime}'s, defined once for the whole model.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known birth
+     */
+    public Optional<HumanTime.Age> ageAt(PersonId id, SimulationTime at) {
+        return context.persons().ageAt(id, at);
+    }
+
+    /**
+     * How old a person is now, in human days and years; empty when their birth time is unknown.
+     *
+     * <p>{@link #ageAt} at the current tick, which is the question a rule, a view or an operator
+     * almost always has.
+     */
+    public Optional<HumanTime.Age> ageOf(PersonId id) {
+        return ageAt(id, context.time());
     }
 
     /**

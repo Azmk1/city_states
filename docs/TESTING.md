@@ -305,6 +305,7 @@ Each of these has at least one test that fails if the property is broken.
 | An age is derived — the clock minus the birth, monotone, refused before birth — and never stored | `TemporalIdentityTest` |
 | Advancing time does no per-person work: a large population is not rewritten, and no aging subsystem exists | `TemporalIdentityTest`, `MeasureTemporalCostTest` |
 | Death preserves the birth time, and a dead person still has an age at any past tick | `TemporalIdentityTest` |
+| Human time is one conversion — a human day is the clock's day, a year is 365 of them, an age is completed days and years, an unknown birth is never zero, and a query before a known birth is refused while advancing past a birthday rewrites nobody | `HumanTimeTest` |
 | A schema 12 file loads with unknown birth times, and a known birth later than the document's clock is rejected | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A birth commits one identity, an exact birth time, both parent links, a household membership and exactly one fact — or changes nothing at all | `BirthTest`, `SimulationCommandsTest` |
 | A refused birth consumes no identity, writes no relation, moves no membership and appends no fact | `BirthTest` |
@@ -1689,6 +1690,54 @@ because nothing had changed.
 
 `server.properties` was restored to `world`; the world copy, its file and both logs were left in place
 beside the backup taken before the run.
+
+### A1 human time, on a real server (2026-09-28)
+
+One boot, one soak and one restart on the same `world-coverage` world, headless with nobody connected
+and driven over RCON, after backing the file up (`simulation.dat.a1-backup`). This is the first real-server
+check of Roadmap II, and it exists because A1 changed what an operator line says: the age the model
+derives is now printed beside the ticks it stores. Everything else here is the era-transition check — a
+frozen foundation with one new derivation on top of it.
+
+- **It loaded as the schema it was written at.** `data schema v20` in, `v20 written by this build`, no
+`Upgraded simulation data` line, 4 settlements, 174 persons, 3 households, 14 historical facts, the same
+five subsystems, and **`population correction(s)=0`**.
+- **A known birth is an age of zero, and an unknown birth is not an age at all.** Household 4 was created
+and two parents and a child were added through the ordinary commands. The newborn's line read
+`birth: tick 612715` and `elapsed lifetime: 353 tick(s) (age 0 year(s), 0 day(s))`; both parents, created
+without a birth time, read `birth: unknown` and `elapsed lifetime: unknown` with **no age clause at all** —
+the same for `Person 1`, which has been in this world since schema 12. Unknown is never zero, and the
+operator surface makes the difference visible rather than documentary.
+- **The world's day boundary ages nobody.** The clock crossed from day 25 to day 26 at tick 624000 while
+the newborn was 11,975 ticks old, and it still read `age 0 year(s), 0 day(s)`: a simulated day passing is
+not a birthday and does not touch anybody.
+- **The person's first human day arrived on the boundary the contract names.** The birth is tick 612715, so
+24,000 ticks later — 636,715 — is the child's first completed day. Two reads bracket it: tick 636,117
+printed `23,404 tick(s) (age 0 year(s), 0 day(s))` and tick 637,130 printed
+`24,416 tick(s) (age 0 year(s), 1 day(s))`. Across that whole window `people: 177` and
+`historical facts: 15` never moved: **no person was rewritten and no history was invented because a
+birthday passed**, which is the property `HumanTimeTest` asserts in the fixture and this run observed
+on a live world. The year boundary is the same arithmetic and is not reachable in a soak (a year is
+8,760,000 ticks), so it is proved below the adapter rather than waited for.
+- **A day is not a year, and the operator line says both.** The same read reports `0 year(s), 1 day(s)`
+rather than rounding a day up to an age, because the model carries days and years as two completed counts.
+- **`/save-all` was durable on the normal path.** `persistence generations: 30 requested, 30 committed`
+with `persistence writes: 6 promoted, 0 prepared on the flushing thread, 0 failed`, and the shutdown
+immediately afterwards committed the newest generation synchronously at tick 638673 — the documented
+degraded mode for a shutdown with nothing fresh prepared, reported rather than hidden.
+- **The restart restored the same civilization, and the same ages.**
+`City States simulation started at tick 638673 (data schema v20, 4 settlement(s), 177 person(s), 0
+building(s), 4 household(s), 15 historical fact(s), 5 subsystem(s), seed=424242, persistent=true,
+invalidated projection(s)=0, population correction(s)=0 ...)`. Person 177 kept `birth: tick 612715` and
+read `27,975 tick(s) (age 0 year(s), 1 day(s))`; the unknown births were still unknown; and Aquileia read
+`population: 42 of 198 supported` with `aggregate population: 42`, `living identities: 42`,
+`dead identities retained: 3` and `representation gap: 0`. **Age survived a restart because nothing about
+it was stored** — the birth tick came back and the clock came back, and the age was recomputed.
+- **Only one file is authority.** The data directory holds `simulation.dat`, a prepared candidate
+(`simulation.dat.1.prepared`) and the backup taken before the run; only `simulation.dat` is ever read.
+- **What the world was left with.** The three named test persons and household 4 remain in the
+`world-coverage` copy, as the E4.3 and F5 runs left their own fixtures; `server.properties` was restored
+to `world`.
 
 ## What these layers have already caught
 

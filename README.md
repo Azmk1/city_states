@@ -29,8 +29,10 @@ is held in exactly one canonical direction, and it survives abstraction, save/re
 without touching an entity, a chunk or a household. A person may also carry a known birth time, and
 an age is a subtraction from the simulation clock rather than a stored field: nobody is ever ticked
 older, advancing time does no per-person work, and a person that predates the field keeps an
-*unknown* birth instead of being given an invented one. An employed person with a home now keeps a
-daily routine: a third of each logical day at a logical `AT_WORK` location that resolves through the
+*unknown* birth instead of being given an invented one. Those ticks now have one human reading,
+defined in one place: a human day is the clock's own day, a human year is 365 of them, and an age is
+derived on demand rather than stored — which is what any later life rule reads. An employed person
+with a home now keeps a daily routine: a third of each logical day at a logical `AT_WORK` location that resolves through the
 workplace already on their occupation, derived from the tick rather than stored, moved twice a day
 by a coarse subsystem pass and never by a per-tick timer. A birth is now one transaction: it creates
 one person with a birth time at the current tick, records both parents, joins the newborn to a
@@ -97,10 +99,10 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
               commands, bounded person-interest policy, one person-projection adapter/entity
               and its renderer.
-docs/adr/     architecture decision records 0001–0035 (the platform, module boundaries and
+docs/adr/     architecture decision records 0001–0036 (the platform, module boundaries and
               persistence first, then one record per decision since) — every record is
               authoritative, never rewritten, and routed by docs/adr/README.md, which indexes all
-              35 in one line each and maps who superseded whom
+              36 in one line each and maps who superseded whom
 docs/         README.md (the router: one route from a task to the smallest set of documents that
               carry its truth, and the five kinds of document kept apart),
               OWNERSHIP.md (the contract layer: what each domain owns, what it does not, and the
@@ -204,9 +206,12 @@ expensive to retrofit later.
 13. **An age is derived, never stored.** A person may carry a known birth time — one optional point
     on the same logical clock as everything else — and their lifetime at any time is the clock minus
     the birth. Nothing runs to age anybody, no person is rewritten by time passing, and a person that
-    predates the field keeps an unknown birth rather than being given a derived one. Elapsed time is
-    ticks; a calendar or a human-year scale is policy that does not exist yet. See
-    [docs/adr/0016-temporal-identity.md](docs/adr/0016-temporal-identity.md).
+    predates the field keeps an unknown birth rather than being given a derived one. Elapsed ticks
+    stay canonical; what they mean for a life is defined once in `HumanTime` — a human day is the
+    clock's day, a human year is 365 of them, and an age is completed days and years derived on
+    demand — and there is still no calendar, no named date and no age category. See
+    [docs/adr/0016-temporal-identity.md](docs/adr/0016-temporal-identity.md) and
+    [docs/adr/0036-human-time.md](docs/adr/0036-human-time.md).
 14. **A relation between two persistent people has one canonical owner.** A person's parents are
     stored on the child, in the order they were assigned; a spouse pair is stored once, on the
     lower id, and the other endpoint's answer is derived from that one field — so no relation can be
@@ -383,7 +388,8 @@ level. Not gameplay, and deliberately not a framework.
                                         no birth, household, occupation or history is invented
 /citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
 /citystates person info <id>                   including household, parents, children, spouse, birth,
-                                                 lifetime, the derived routine phase and eligibility
+                                                 lifetime, the derived age and the derived routine
+                                                 phase and eligibility
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>
