@@ -484,6 +484,31 @@ record Settlement(
 
 [ADR-0004](adr/0004-settlements.md), [ADR-0009](adr/0009-subsistence-capacity.md).
 
+### What a death is today, and what a mortality rule may not add to it
+
+A living identity becomes dead through exactly one operation, `recordLogicalDeath`, which does three
+things and nothing else: the person record is replaced with a dead, non-projectable copy of itself
+(`alive` false, `projectionActive` false, **everything else retained** — id, name, settlement, kinship,
+birth time, location, last occupation, recorded classification), the owning settlement's `population`
+takes a `-1` inside the same call, and exactly one `PersonDied` fact is appended at the current time.
+That fact carries **no cause and no killer**, and the transaction has nowhere to put one.
+
+**Death is not deletion, and the things that are not deleted are deliberate.** A dead person keeps
+their place in `Household.members` — that collection is a historical affiliation, not a roster, and
+the one place it is counted asks `HouseholdConsumptionSubsystem.livingMembers`, so a dead member
+consumes nothing. The canonical spouse link is **not** cleared, because it is kinship of the same kind
+as a parent link and a rule has no business destroying a fact about a person. A repeated death is a
+no-op returning `false`, not a second fact; an unknown person throws, which the A3 seam turns into a
+refusal carrying the transaction's own reason.
+
+**A mortality rule will propose and will not decide, exactly as fertility proposes and does not
+decide.** The policy that A5 has yet to write will name somebody and hand a `DemographicTransition.Death`
+to the seam; `recordLogicalDeath` remains the only writer. That law matters more for a removal than for an
+addition — a rule that mis-adds leaves a child nobody claimed, and a rule that mis-removes destroys a
+record this model exists to keep — so the batched commit A5.2 will build is a **prerequisite** rather
+than an optimisation, at a measured 190 ms per death at the capacity target.
+
+
 ### Resources
 
 A settlement also holds a **resource ledger**: a closed set of kinds with whole-number quantities.

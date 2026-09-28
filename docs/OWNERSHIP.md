@@ -87,6 +87,20 @@ truth, what each side may observe, what each side may mutate, and what neither o
   births as one batch and a death as its own run; a death proposed before a birth still refuses that
   birth, and a birth proposed before a death is unaffected by it. Each run is judged against the state
   the earlier runs left ([ADR-0042](adr/0042-batched-canonical-birth.md)).
+- **Death is a terminal transition, not a deletion, and a rule may not clean up after it.** A dead
+  identity keeps its id, name, settlement, birth time, **all kinship including its canonical spouse
+  link**, location and last occupation; it keeps its place in `Household.members`, which is a
+  historical affiliation rather than a roster. Only `HouseholdConsumptionSubsystem.livingMembers`
+  filters by liveness, so a dead member consumes nothing. No mortality policy may clear a spouse link,
+  remove a member, or revise a parent edge: those are Campaign B's and Campaign C's subjects, and a
+  rule that tidied them would destroy facts the model keeps on purpose
+  ([ADR-0044](adr/0044-mortality-v1-research.md)).
+- **A cause of death is owned by nothing, because no system knows one.** `PersonDied` carries a time
+  and a retained person and **no cause**, and a background mortality rule records none. Age is an
+  input to *risk* and never a cause: a person selected by a rising age hazard has not been established
+  to have died of old age, and `OLD_AGE`, `DISEASE`, `NATURAL_CAUSES` and `STARVATION` are names a
+  background rule is forbidden from using, because each names a system that does not exist yet and will
+  need the name for itself.
 - **A proposal is not state.** It is ephemeral, persisted nowhere, and changes nothing by itself; a
   proposal that is refused leaves no identity, no membership, no count change, no biological
   classification and no fact behind. A proposal **carries the newborn's stated classification**, because

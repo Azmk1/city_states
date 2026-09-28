@@ -982,6 +982,51 @@ is the range: **a whole fertility window at the capacity target is 0.27–0.53 s
 machine**, and a plan that assumes 0.27 s is planning with
 the luckiest of three same-day measurements.
 
+## Measured: a death costs what a person costs to rewrite
+
+2026-09-28, same environment and the same committed-harness rule as the figures above:
+`MeasureDeathVolumeCostTest`, production `recordLogicalDeath` on the identity-scale fixture, 80% of
+identities living, no batching and no policy. **This is the A5.1 measurement that decided the next
+slice**, and it is recorded here rather than in a research note because the mechanism it prices is the
+same `Persons.replace` a birth reaches.
+
+Candidate discovery first, because it is the half that decides whether an index is earned. The pass is
+a walk of every identity reading liveness and completed age — it allocates nothing and builds no map:
+
+| identities | living | pass | per 1,000 identities |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 8,000 | 2.0 ms | 0.196 ms |
+| 100,000 | 80,000 | 4.8 ms | 0.048 ms |
+| 1,000,000 | 800,000 | **50.4 ms** | 0.050 ms |
+
+**50 ms once per thirty logical days is not a hot path, and that is the measurement that answers the
+indexing question with a no.** A persistent age index, life-stage bucket or cohort table would be a
+second structure maintained on every birth and every death, forever, to save 50 ms that nobody pays
+twice.
+
+The commit is the other half, and it is the finding:
+
+| identities | 1 death | 10 deaths | 100 deaths | 1,000 deaths |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 4.5 ms | 27.3 ms | 133 ms | 783 ms |
+| 100,000 | 19.5 ms | 318 ms | 2,622 ms | **19,827 ms** |
+| 1,000,000 | 150 ms | 1,997 ms | **19,074 ms** | **≈198,000 ms** |
+
+**The per-death cost is flat in k** — 0.2 ms, 20 ms and 190 ms at the three sizes, with a single death
+and a thousand costing the same each — so a window is *linear* in its deaths with a ruinous constant.
+That is the same shape A4.1 found for births and the same lesson A4.5 answered: the constant is the
+whole cost. The 1,000-death row at a million identities is derived from the measured per-death cost
+rather than run, because it is three minutes of runtime to confirm a multiplication.
+
+**Why the volume decides the roadmap.** A mortality policy does not occasionally kill one person: a
+stationary population's deaths balance its births, and [the whole-window figure above](#measured-one-complete-fertility-window-end-to-end)
+measured 398 births per 30-day window at a million identities. At 190 ms a death, a hundred deaths in
+one window is a **19-second stall on the server thread** and a thousand is over three minutes. Cadence
+does not rescue it — a rarer window has the identical stall — and the amortised figure is not the number
+that matters when the whole cost lands on one tick. **This is why ADR-0044 puts a batched canonical
+death commit before any mortality policy**, and it is a volume argument rather than a threshold: no
+plausible policy produces tens of deaths, and every one of them produces hundreds.
+
 ## Measured: one persistent reproductive attribute on `Person`
 
 2026-09-28, same environment and the same committed-harness rule as the figures above:
