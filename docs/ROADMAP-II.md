@@ -281,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2 and A5.3 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`**; A6 is `CURRENT NEXT`.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3 and A6.1 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`**; **A6.2 is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: A6 owes three implementation slices.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -302,7 +302,7 @@ need, and the substrate they all read.
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed three times by its own research** — see below; **A4 is `COMPLETE / FROZEN`** (A4.1 through A4.6), and the campaign is **not** frozen with it |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **`COMPLETE / FROZEN`** — decomposed by its own research into A5.1, A5.2 and A5.3, all three now frozen: the research, the batch, and the policy that reproduces the researched curve exactly and reads three fields of a person |
-| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | **CURRENT NEXT** — KNOWN ENOUGH TO IMPLEMENT (a decision) |
+| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `R&D FIRST`, and **A6.1 is `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched): the model is decided, and it exposed **three prerequisites that do not exist**, so A6 is four slices and **A6.2 is `CURRENT NEXT`** |
 
 ### A1 as built
 
@@ -929,8 +929,9 @@ ADR-0043 stands, and this slice does not authorise touching it.
 
 ### A5.3 as built
 
-`COMPLETE / FROZEN`. **What it delivered is the first rule in this world that can end a person without
-being told to, and it delivers it as the residual rather than as an explanation.** The decisions are
+`COMPLETE / FROZEN` at `d4f870d`. **What it delivered is the first rule in this world that can end a
+person without being told to, and it delivers it as the residual rather than as an explanation.** The
+decisions are
 ADR-0044's; the constants are in one constants-only class; the calibration was verified rather than
 re-researched; and the measured boundary changed a debt decision A4.6 had left open.
 
@@ -992,6 +993,107 @@ places. The seam test's list is now named for what it is (the five subsystems th
 and `LifeStageTest`'s live claim is now made against all seven. A third finding: `LifeStageTest` forbade
 the substrings "fertility" and "mortal" in a subsystem id, which was sound while no such subsystem
 existed and became nonsense the moment both were — a name is not evidence of what a rule writes.
+
+### A6.1 as researched
+
+`COMPLETE / FROZEN`. **What it delivered is the smallest truthful founding model, three prerequisites
+that do not exist, and no founder at all.** The decisions are
+[ADR-0046](adr/0046-founding-population-research.md); the numbers come from
+`MeasureFoundingPopulationTest`, which runs the **production** fertility and mortality rules over
+candidate populations and changes no production code.
+
+**A founder is an identity that predates the record.** A known `birthAt`, and **no `PersonBorn` fact**:
+a forty-year-old arriving at world-start is not a birth the simulation witnessed, and a fact claiming
+forty simultaneous births at tick 0 would be a false statement about the past rather than a neutral
+simplification. Founders therefore begin with no history, no parents and no names — and the
+distinctions matter, because **"parent unknown" is not "had no parents"** and every parent link in a
+founded world is one the simulation witnessed being made.
+
+**The finding that stopped the slice is the clock.** A fresh world begins at `SimulationTime.ZERO`,
+`SimulationTime` refuses a negative tick, and so a forty-year-old founder would need a birth time of
+`-350,400,000`. **Every age in the founding table is currently unrepresentable.** The answer is a
+positive world epoch, rounded up to a whole 30-day window so the cadence modulus still divides:
+**974 windows = 701,280,000 ticks = 80.1 logical years**. It is rejected alternatives B (negative
+ticks, a frozen invariant), C (a second age field, the duplication [ADR-0016](adr/0016-temporal-identity.md)
+exists to prevent) and D (a second age representation, which is C). The cost is prose, not
+correctness — and it is why the epoch is its own slice.
+
+**The obvious idempotence guard was falsified, and the way it fails is worth recording.** "Found if
+`Persons` is empty" is sound for extinction: nothing in this repository deletes a person, there is no
+command and no migration that removes one, so an empty `Persons` really does mean no human has ever
+existed. It fails on **legacy worlds** — a schema-22 world with a settlement and nobody in it is *by
+content* identical to a fresh empty one, and the brief forbids seeding it. It also cannot be hung on
+the code, because `onServerStarting` handles creation and loading through **one** path and
+`SavedSimulationState` has no `isNew`. So the discriminator must be introduced, and the cheapest sound
+form is a **stamp-only schema bump**: a file written at the current version was written by code that
+knows about founding. **No new persisted field.** A persisted `founded` flag is the shape that goes
+stale, and it is not needed.
+
+**A fresh world also has no settlement**, and `createPerson` refuses a person whose settlement does not
+exist, so "a world with humans and no operator" is currently impossible. A6 does not paper over it with
+a hardcoded id; it states the dependency and leaves settlement founding to
+[ADR-0004](adr/0004-settlements.md).
+
+**The population model, chosen on measurement rather than taste.** Three age shapes were built and
+compared on modelling properties, because this era has no standing to say what human populations look
+like:
+
+| shape | parameters | distinct ages | reproductive (16..44) | fertile pairs | synchrony |
+| --- | ---: | ---: | ---: | ---: | --- |
+| A uniform 0..80 | 2 | 81 | 32 | 12 | low |
+| B weighted, by formula | 3 | 80 | 37 | 14 | low |
+| **D stratified bands** | 7 | 69 | **44** | **17** | **none** |
+
+D wins for two properties, not for its shape: the proportions are **exact at every size**, so twenty
+founders contain the same distribution as two hundred, and the within-band spread gives no two founders
+the same age, so nothing ages, reproduces or dies in lockstep. A household-template shape was **not
+measured**, because a template is a family structure and family structure is Campaign B's. The weights
+are **City States baseline model parameters and nothing else**.
+
+**Determinism is stronger than seeded, and costs no stream.** Every field is a function of the
+founder's **ordinal**, so two fresh worlds of the same size have the same demographic structure and the
+size study compares models rather than seeds. An addressed draw keyed on the world seed would be needed
+only if worlds were to vary structurally, and nothing requires that today. Ids are allocated afterwards
+by the ordinary `max(existing) + 1` rule, and **none is reserved to seed anything**.
+
+**The characterization, and the finding that is not the one expected.** Thirty-two seeds, production
+rules, no Campaign B. A founded world **grows for about twenty-five years, becomes demographically
+inert at about forty-five, and may or may not empty out by a century**:
+
+| size | living at 25 | living at 45 | fertile pairs at 45 | extinct at year 100 |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 28.1 | 20.7 | 0.0 | 27/32 (84%) |
+| 50 | 68.2 | 51.9 | 0.0 | 17/32 (53%) |
+| 100 | 140.0 | 107.5 | 0.0 | 7/32 (22%) |
+| 200 | 282.8 | 216.3 | 0.0 | 1/32 (3%) |
+
+**Fertile pairs reach zero at about year forty-five at every size, and that is a hard bound rather than
+an observation**: Fertility V1 accepts ages 16..44, the youngest founding reproductive age is fifteen,
+and so the last founding pair ages out thirty years later *whatever the population is*. A larger
+founding population buys more pairs, not more time. Nothing in A6 can move that number, and any slice
+that tried would be adding a pairing rule — which is Campaign B's, and which A6.1 explicitly refuses to
+smuggle in. Extinction, by contrast, *is* size-dependent and arrives around year seventy-five.
+
+So the honest description of a founded world is neither "it dies out" nor "it sustains itself": **a world
+full of living, fertile-aged people who cannot reproduce** is a different condition from an empty one,
+and it is the one that actually occurs. That is the strongest argument in the slice for why Campaign B
+is not optional rather than merely next, and it is why the [Campaign A exit gate](#6-the-campaigns) is
+written to ask for turnover and not for self-sustainment.
+
+**Cost, measured at 20 / 50 / 100 / 200 / 1,000.** One commit versus the existing single-creation loop:
+0.22 vs 0.84 ms, 0.23 vs 1.22, 0.39 vs 2.75, 0.82 vs 2.64, 3.04 vs 39.95 — a ratio of 3.2× at 20
+founders rising to **13.1× at 1,000**. Household creation, membership and spouse wiring are all
+sub-millisecond at 200 founders, so **only the identity commit is worth batching**; founding is a
+one-time event and nothing else here is authorised on performance grounds. `Settlement.MAX_CAPACITY` is
+500, so 1,000 founders is measured as the cost of the mechanism and not as a proposed world.
+
+**A6 is four slices, because three prerequisites are exposed** — this was the brief's Direction 5:
+
+| slice | what | why separate |
+| --- | --- | --- |
+| **A6.2** | a batched founding commit: one `Persons` primitive creating a population with **per-person** `birthAt` and no parents | `createCohort` carries no birth time and `createBornBatch` carries **one shared** time and requires parents; neither expresses a per-person-aged, parentless population |
+| **A6.3** | fresh world bootstrap: the epoch, a settlement host, and the create/load discriminator | it reopens a frozen statement, it touches persistence, and it is the only slice that can re-found a world if the guard is wrong |
+| **A6.4** | the founding population policy, committed on the create path | policy over a mechanism, and the smallest thing that can be deleted without breaking the world |
 
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
@@ -1567,6 +1669,7 @@ stays short: one row per verified checkpoint, in the order they land.
 | 13 | `256b77f` | Correct the cadence claim the code never made, re-measure the day with the sixth subsystem actually in it, and declare the snapshot rebuild acceptable debt with a named trigger: **A4.6 frozen** | A4.6 |
 | 14 | `188b3b1` | Find that mortality has no cause to record and cannot be written yet: age is an input to risk and never a cause, an unknown age gets its own hazard rather than immortality, six bands chosen by a measured sweep, and a **190 ms death** that makes a hundred deaths in a window a nineteen-second stall — research only, with no policy, no subsystem and no autonomous death | A5.1 |
 | 15 | `1f8af52` | Commit a mortality window's deaths once: one rule with two entry shapes, a repeated id inside a batch refused as a repeat rather than killing twice, the history guard consulted before the first mutation so a backward-dated fact can no longer follow an already-applied death, and **zero household, spouse and parent writes** — 100 deaths at a million identities from ~24–31 s to 174–563 ms, with the ~10% single-death regression reported rather than hidden | A5.2 |
+| 16 | `d4f870d` | Let a person die on the rule's own authority: the six frozen bands, a 30-day window, one addressed draw, and **no cause** — the production table verified to select *exactly* the same people in the same windows as the researched curve, an unknown age given its own 8,000 ppm fallback, and a measured boundary that turned the A4.6 snapshot debt from acceptable into a named trigger (a 1M shared boundary costs **957 ms**, and the *birth* batch is the larger half) | A5.3 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

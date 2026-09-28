@@ -49,6 +49,22 @@ Minecraft constant, which is why it lives in the core.
 
 A restored clock never repeats or skips: `restoreTick(t)` means the next processed tick is `t + 1`.
 
+**What a fresh world is today, which is the whole of A6's problem.** `SimulationData.fresh()` is tick
+`0`, the default seed, and **five empty lists**: no settlement, no person, no building, no household, no
+fact. `ServerSimulation` builds its context at `SimulationTime.ZERO` and `SimulationTime` **refuses a
+negative tick**, so a person born before the world began cannot be represented at all. A person can only
+be added by an operator command, and `createPerson` refuses anybody whose settlement does not exist —
+so a brand-new world has no way to obtain either a settlement or a person without an operator.
+
+**The person an operator command creates has an unknown birth time, deliberately.** `PersonDraft` carries
+a name, a settlement and a biological classification, and `Persons.createCohort` hard-codes
+`Optional.empty()` for `birthAt`: a bulk insert that invented a plausible birth time would be
+fabricating history under the cover of a convenience. The consequence is exact and it is the reason
+neither autonomous rule can act on such a person — Fertility V1 refuses it as `AGE_UNKNOWN`, and
+Mortality V1 gives it the [unknown-age fallback](PERFORMANCE.md#measured-a-mortality-window-and-what-it-costs)
+rather than a life. **A6 is the slice that changes this, and it has not run:**
+[ADR-0046](adr/0046-founding-population-research.md) is its research.
+
 ## Subsystems
 
 Seven exist — the ones below, the daily `work-routine` described with the person it moves, and the two

@@ -65,6 +65,14 @@ truth, what each side may observe, what each side may mutate, and what neither o
 - **Only three things may move a count**: the commits that create or kill a person, the cohort commit,
   and the load-time reconciliation. Nothing else — and a change that would take a count below zero is
   refused rather than clamped.
+- **A person is created with an unknown birth time, and that is the creation contract rather than an
+  oversight.** `PersonDraft` carries a name, a settlement and a biological classification and nothing
+  else, because a birth time is a fact about a past the bulk path did not witness. **The consequence is
+  that an operator-created person is inert to both autonomous demographic rules** — Fertility V1
+  refuses an unknown age, and Mortality V1 gives it the documented fallback hazard — so "a world begins
+  with people" is not a question about which policy to write but about how an identity comes to have an
+  age at all. That is [ADR-0046](adr/0046-founding-population-research.md)'s subject, and it is
+  **unimplemented**: no production code creates a dated person outside a birth transaction.
 - **The reconciliation owns the one compatibility boundary**: a file whose stored count disagrees with
   its identities is corrected as it loads, reported per settlement, creating and deleting nobody.
 - **Neither owns demographic policy.** A demographic rule decides and only a canonical transaction
@@ -125,6 +133,14 @@ truth, what each side may observe, what each side may mutate, and what neither o
   absence**, because a rule cannot know what a person it has not yet created is called and must not
   invent one. The seam interprets neither, and the commit draws neither
   ([ADR-0040](adr/0040-reproductive-identity.md), [ADR-0041](adr/0041-name-and-identity-label-semantics.md)).
+- **A founder is not a birth, and no rule owns the difference yet.** A founding population is initial
+  state: identities with a known `birthAt` and **no `PersonBorn` fact**, because a fact asserts a birth
+  the simulation witnessed ([ADR-0017](adr/0017-birth-transaction.md)) and the world did not witness
+  these. Founding therefore needs a commit that neither `createCohort` (no birth time) nor
+  `createBornBatch` (one shared birth time, parents required) expresses, and it needs a host settlement,
+  which a fresh world does not have. Both are named prerequisites and **neither exists**; the decisions
+  and the falsification that produced them are in
+  [ADR-0046](adr/0046-founding-population-research.md).
 - **The kernel owns when a rule runs and the rule owns what it decides.** Cadence is the ordinary
   `Subsystem` contract — one rule declares its own `intervalTicks()` and `order()` — so there is no
   demographic tick, no coordinator and no rule registry. **Two rules are registered, `fertility` then

@@ -84,19 +84,27 @@ child has **no name**, and the whole window costs 265 ms at a million identities
 registered**) ·
 [0044](adr/0044-mortality-v1-research.md) (what a background mortality rule may mean, why it records
 **no cause** — age is an input to risk, never a cause — and why it could not be written before death
-was batched: 190 ms a death made a hundred deaths in a window a nineteen-second stall — **research
-only; no policy, no subsystem, no autonomous death**) ·
+was batched: 190 ms a death made a hundred deaths in a window a nineteen-second stall — **decided and
+registered by A5.3: the six bands, the 30-day window, the addressed draw, the 8,000 ppm unknown-age
+fallback, and the snapshot-debt decision**) ·
 [0045](adr/0045-batched-canonical-death.md) (why a death is **one** rule and a window of them is
 **one** rebuild of the people, why a single death is that rule with a list of one, why a repeat inside
 a run is refused exactly as a repeat across calls is, and why a batch writes no household, spouse,
-parent or identity — **implemented**) · the
+parent or identity — **implemented**) ·
+[0046](adr/0046-founding-population-research.md) (**why a founder is an identity that predates the
+record** and gets no `PersonBorn` fact, why the age model needs no randomness at all, and why
+**the clock cannot represent a founder yet** — a fresh world starts at tick 0 and
+`SimulationTime` refuses a negative tick, so every founding age is currently unrepresentable and the
+epoch, a settlement host and a create/load discriminator are named as prerequisites — **research
+only; no founder is created by any code**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
-`FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`;
+`FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`,
+`MortalityV1Test`, `MortalityV1CompositionTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
 `MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
 window's is `MeasureDeathVolumeCostTest`, and the two

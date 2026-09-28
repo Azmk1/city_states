@@ -1197,6 +1197,70 @@ recorded here instead.
 pass over one synthetic population costs, and the two are independent questions: a rule that is
 demographically wrong and cheap is still wrong, and this table would not notice.
 
+## Measured: what a founding population would cost, and what it would then do
+
+2026-09-28, A6.1 research: `MeasureFoundingPopulationTest`. It changes no production code, creates no
+founder, and runs candidate populations through the **real** `FertilitySubsystem` and
+`MortalitySubsystem` over the real seam and the real commits. Every proportion it uses is a City States
+baseline model parameter and none is an observed human age distribution.
+
+**Identity creation, one commit against a loop of single creations** (fastest of five runs; 1,000
+exceeds `Settlement.MAX_CAPACITY` of 500 and is the cost of the mechanism, not a proposed world):
+
+| founders | one commit | a loop | ratio | allocations |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 0.22 ms | 0.84 ms | 3.8× | 0.0 MiB |
+| 50 | 0.23 ms | 1.22 ms | 5.4× | 0.0 MiB |
+| 100 | 0.39 ms | 2.75 ms | 7.0× | 0.1 MiB |
+| 200 | 0.82 ms | 2.64 ms | 3.2× | 0.1 MiB |
+| 1,000 | 3.04 ms | 39.95 ms | **13.1×** | 0.5 MiB |
+
+The "one commit" column is the shape A6.2 needs, measured through the one-commit load path because that
+primitive **does not exist yet** — it is the shape's cost, not a claim about an API. The ratio is the
+number that would decide if the size ever grew, and at 200 founders the loop is already three times the
+batched cost over a few milliseconds, so this is a small, one-time bill either way.
+
+**Households and spouse links are the rest of the cost, and they are not worth batching** (fastest of
+five runs, same world each time):
+
+| founders | households | create | membership | spouse links |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 5 | 0.01 ms | 0.26 ms | 0.03 ms |
+| 100 | 25 | 0.07 ms | 0.89 ms | 0.14 ms |
+| 200 | 50 | 0.11 ms | 3.21 ms | 0.50 ms |
+| 1,000 | 250 | 1.84 ms | 47.58 ms | 10.85 ms |
+
+`Households.addMember` and `Persons.establishSpouse` both rebuild the collection they change on every
+call, so this is O(k × n) in principle — and at 1,000 founders the membership column is 47 ms. **That is
+below the threshold at which a batched form earns its keep**, because founding is a one-time event on a
+population a settlement cannot hold, and [PERFORMANCE.md §The maturity rule](#the-maturity-rule) says
+measure first and change second. Only the identity commit is authorised, and only because it is the one
+the policy's own size could plausibly reach.
+
+**What the loop then does to a founded world**, thirty-two deterministic seeds, means:
+
+| size | living y0 | y10 | y25 | y45 | y75 | y100 | fertile pairs y45 | extinct at y100 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20 | 20.0 | 25.8 | 28.1 | 20.7 | 6.7 | 0.2 | 0.0 | 27/32 |
+| 50 | 50.0 | 63.4 | 68.2 | 51.9 | 18.6 | 0.6 | 0.0 | 17/32 |
+| 100 | 100.0 | 129.9 | 140.0 | 107.5 | 37.0 | 1.5 | 0.0 | 7/32 |
+| 200 | 200.0 | 259.3 | 282.8 | 216.3 | 75.6 | 3.5 | 0.0 | 1/32 |
+
+Two numbers here are different in kind and conflating them would be the error. **Fertile pairs reach zero
+at about year forty-five at every size**, and that is arithmetic rather than measurement: Fertility V1
+accepts ages 16..44, the youngest founding reproductive age is fifteen, and the last founding pair
+therefore ages out thirty years later whatever the population is. **Extinction is size-dependent** and
+arrives around year seventy-five, from 84% of runs at twenty founders to 3% at two hundred.
+
+A founded world therefore **grows for about twenty-five years, becomes demographically inert at about
+forty-five, and may or may not empty by a century.** Neither "it dies out" nor "it sustains itself"
+describes it, and a world of living, fertile-aged people who cannot reproduce is a different condition
+from an empty one. The full argument, and why it is Campaign B's to fix, is
+[ADR-0046 §7](adr/0046-founding-population-research.md#7-what-the-loop-then-does-and-the-characterization-that-matters).
+
+**This section is not a founding cost that has been paid.** No production code creates a founder, and
+nothing here should be quoted as the cost of a shipped feature.
+
 ## Measured: one persistent reproductive attribute on `Person`
 
 2026-09-28, same environment and the same committed-harness rule as the figures above:
