@@ -575,10 +575,25 @@ final class SimulationDataCodec {
             BiologicalSex::byPersistedId, BiologicalSex::persistedId)
             .optionalFieldOf(PersistedFields.PERSON_SEX);
 
+    /**
+     * A person's human name, or its absence.
+     *
+     * <p>Written only when there is one, because the absence <i>is</i> the meaning: a file with no
+     * {@code name} field says the model does not know what this person is called, which is a
+     * different and equally true statement from the one a name would make. The {@code Optional}-
+     * returning {@code optionalFieldOf} overload is used deliberately — the {@code (name, default)}
+     * form omits any field equal to the default, and a default here would be a fabricated name rather
+     * than a policy default. A name that is present but blank, over-long or control-bearing still
+     * fails to build a {@link Person}, because this codec reads and the record validates; nothing is
+     * quietly downgraded to unknown. See {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     */
+    private static final MapCodec<Optional<String>> NAME_CODEC = Codec.STRING
+            .optionalFieldOf(PersistedFields.PERSON_NAME);
+
     /** A logical person, including only the projection generation used to fence stale entities. */
     private static final Codec<Person> PERSON_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.PERSON_ID).forGetter(person -> person.id().value()),
-                    Codec.STRING.fieldOf(PersistedFields.PERSON_NAME).forGetter(Person::name),
+                    NAME_CODEC.forGetter(Person::name),
                     Codec.LONG.fieldOf(PersistedFields.PERSON_SETTLEMENT)
                             .forGetter(person -> person.settlementId().value()),
                     ALIVE_CODEC.forGetter(Person::alive),

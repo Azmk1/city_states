@@ -102,7 +102,7 @@ class SimulationDataCodecTest {
         assertEquals(1, decoded.people().size());
         Person person = decoded.people().get(0);
         assertEquals(PersonId.of(1L), person.id());
-        assertEquals("Lucia", person.name());
+        assertEquals(Optional.of("Lucia"), person.name());
         assertEquals(SettlementId.of(1L), person.settlementId());
         assertEquals(4L, person.projectionEpoch());
         assertTrue(person.alive());
@@ -115,7 +115,7 @@ class SimulationDataCodecTest {
         Person resident = data.people().get(0);
         Person atHome = new Person(resident.id(), resident.name(), resident.settlementId(), resident.alive(),
                 resident.projectionEpoch(), resident.projectionActive(), resident.parents(),
-                resident.canonicalSpouse(), resident.birthAt(), PersonLocation.atHome(HouseholdId.of(1L)));
+                resident.canonicalSpouse(), resident.birthAt(), PersonLocation.atHome(HouseholdId.of(1L)), Occupation.UNASSIGNED, resident.biologicalSex());
         List<Person> people = List.of(atHome, data.people().get(1));
         SimulationData located = new SimulationData(SimulationData.CURRENT_VERSION, data.tick(), data.seed(),
                 data.settlements(), people, data.buildings(), data.households(), data.history());
@@ -151,7 +151,7 @@ class SimulationDataCodecTest {
         Person lucia = data.people().get(0);
         Person atWork = new Person(lucia.id(), lucia.name(), lucia.settlementId(), lucia.alive(),
                 lucia.projectionEpoch(), lucia.projectionActive(), lucia.parents(), lucia.canonicalSpouse(),
-                lucia.birthAt(), PersonLocation.atWork(), Occupation.laborer(BuildingId.of(1L)));
+                lucia.birthAt(), PersonLocation.atWork(), Occupation.laborer(BuildingId.of(1L)), lucia.biologicalSex());
         List<Person> people = List.of(atWork, data.people().get(1));
         SimulationData working = new SimulationData(SimulationData.CURRENT_VERSION, data.tick(), data.seed(),
                 data.settlements(), people, data.buildings(), data.households(), data.history());
@@ -288,7 +288,7 @@ class SimulationDataCodecTest {
     private static Person withOccupation(Person person, Occupation occupation) {
         return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
                 person.projectionEpoch(), person.projectionActive(), person.parents(),
-                person.canonicalSpouse(), person.birthAt(), person.location(), occupation);
+                person.canonicalSpouse(), person.birthAt(), person.location(), occupation, person.biologicalSex());
     }
 
     @Test
@@ -1205,17 +1205,107 @@ class SimulationDataCodecTest {
     private static SimulationData dataWithBiologicalClassifications() {
         Settlements settlements = Settlements.empty();
         settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
-        Person father = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 0L, false,
+        Person father = new Person(PersonId.of(1L), Optional.of("Aulus"), SettlementId.of(1L), true, 0L, false,
                 List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_400L)),
                 PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.of(BiologicalSex.MALE));
-        Person mother = new Person(PersonId.of(2L), "Lucia", SettlementId.of(1L), true, 0L, false,
+        Person mother = new Person(PersonId.of(2L), Optional.of("Lucia"), SettlementId.of(1L), true, 0L, false,
                 List.of(PersonId.of(1L)), Optional.empty(), Optional.of(SimulationTime.of(2_500L)),
                 PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.of(BiologicalSex.INTERSEX));
-        Person unknown = new Person(PersonId.of(3L), "Rhea", SettlementId.of(1L), true, 0L, false,
+        Person unknown = new Person(PersonId.of(3L), Optional.of("Rhea"), SettlementId.of(1L), true, 0L, false,
                 List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
                 Occupation.UNASSIGNED, Optional.empty());
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
                 List.of(father, mother, unknown), List.of(), List.of(), List.of());
+    }
+
+    // Human name: schema 22
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void roundTripsKnownNamesAndWritesAnAbsentOneAsNoFieldAtAll() {
+        SimulationData data = dataWithNames();
+
+        CompoundTag encoded = encode(data);
+
+        assertEquals("Aulus", person(encoded, 0).getString(PersistedFields.PERSON_NAME).orElseThrow());
+        assertEquals("Berta", person(encoded, 1).getString(PersistedFields.PERSON_NAME).orElseThrow());
+        assertFalse(person(encoded, 2).contains(PersistedFields.PERSON_NAME),
+                "an unknown name is the absence of the field: a file that wrote \"\" or a derived"
+                        + " \"Person #3\" here would be asserting a name nobody has");
+
+        SimulationData decoded = decode(encoded);
+
+        assertEquals(data, decoded);
+        assertEquals(Optional.of("Aulus"), decoded.people().get(0).name());
+        assertEquals(Optional.of("Berta"), decoded.people().get(1).name(),
+                "and two people with the same name are two records, not a duplicate to resolve");
+        assertTrue(decoded.people().get(2).name().isEmpty(),
+                "the known-versus-absent distinction survives a save and a load");
+    }
+
+    /**
+     * The v21-to-v22 link through real NBT: every legacy person keeps the name it had.
+     *
+     * <p>The step could have done real work and deliberately does none. A schema 21 world is one in
+     * which no person was ever unnamed, and the temptation this schema creates is to normalise it —
+     * to invent an absent name for anyone who looks incomplete, or to rewrite a name that looks
+     * technical into a human one. Both directions are fabrication, so the assertion is that every
+     * name arrived byte for byte as it left.
+     */
+    @Test
+    void schemaTwentyOnePeopleLoadWithEveryNameExactlyAsItWas() {
+        CompoundTag writtenByVersionTwentyOne = encode(dataWithNames());
+        writtenByVersionTwentyOne.putInt(PersistedFields.DATA_VERSION, 21);
+        // A schema 21 file cannot contain an unnamed person, so give the third one a name here: this
+        // is the person the migration would have had to "complete" if it were the kind of step that
+        // normalises, and the assertion below is that it simply did not.
+        List<PersonId> ids = List.of(PersonId.of(1L), PersonId.of(2L), PersonId.of(3L));
+        for (int index = 0; index < ids.size(); index++) {
+            person(writtenByVersionTwentyOne, index).putString(PersistedFields.PERSON_NAME,
+                    index == 2 ? "Cyril" : person(writtenByVersionTwentyOne, index)
+                            .getString(PersistedFields.PERSON_NAME).orElseThrow());
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(
+                decode(writtenByVersionTwentyOne));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(List.of("Aulus", "Berta", "Cyril"),
+                migrated.people().stream().map(person -> person.name().orElseThrow()).toList(),
+                "a pre-schema-22 person was named, because the schema made it mandatory, and the"
+                        + " migration neither changed nor completed any of them");
+        assertTrue(migrated.people().stream().noneMatch(person -> person.name().isEmpty()),
+                "and nobody was quietly left unknown: the absence this schema can express is one a"
+                        + " caller has to state, not one a file is retrofitted with");
+    }
+
+    @Test
+    void aNameThisBuildCannotAcceptMakesTheFileUnreadable() {
+        for (String written : List.of("", " ", "A".repeat(65), "Ada Lovelace")) {
+            CompoundTag corrupt = encode(dataWithNames());
+            person(corrupt, 0).putString(PersistedFields.PERSON_NAME, written);
+
+            assertUndecodable(corrupt,
+                    "a person recorded as \"" + written + "\" must fail rather than decode as"
+                            + " unknown: a malformed name is a file this build cannot trust, not a"
+                            + " gap in the record to be papered over");
+        }
+    }
+
+    private static SimulationData dataWithNames() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Person first = new Person(PersonId.of(1L), Optional.of("Aulus"), SettlementId.of(1L), true, 0L,
+                false, List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_400L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
+        Person second = new Person(PersonId.of(2L), Optional.of("Berta"), SettlementId.of(1L), true, 0L,
+                false, List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_500L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
+        Person unnamed = new Person(PersonId.of(3L), Optional.empty(), SettlementId.of(1L), true, 0L,
+                false, List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.UNASSIGNED, Optional.empty());
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(first, second, unnamed), List.of(), List.of(), List.of());
     }
 
     // ----------------------------------------------------------------------------------------

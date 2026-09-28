@@ -17,6 +17,7 @@ import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.history.SettlementFounded;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonLocation;
@@ -412,11 +413,11 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(21, migrated.dataVersion(),
+        assertEquals(22, migrated.dataVersion(),
                 "migrating from 17 runs the empty-ledger step, the food-security step, the"
-                        + " shortage-episode step and the biological-classification step, so the"
-                        + " file lands on the current schema rather than on the one this test"
-                        + " names");
+                        + " shortage-episode step, the biological-classification step and the"
+                        + " optional-human-name step, so the file lands on the current schema"
+                        + " rather than on the one this test names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -459,7 +460,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(21, migrated.dataVersion(), "schema 21 is this one, named so the step is findable");
+        assertEquals(22, migrated.dataVersion(), "schema 22 is this one, named so the step is findable");
         assertEquals(household, migrated.households().get(0),
                 "a schema 18 household is a schema 19 household that has never had a daily"
                         + " allocation, and nothing is written on its behalf");
@@ -751,6 +752,49 @@ class SimulationDataMigrationsTest {
         assertTrue(fresh.settlements().isEmpty());
         assertTrue(fresh.people().isEmpty());
         assertTrue(fresh.history().isEmpty());
+    }
+
+    /**
+     * The 21-to-22 step: every name is already there, and the step is a stamp and nothing else.
+     *
+     * <p>Making a name optional is the one migration in this table that could plausibly have done
+     * work — inventing a name for somebody who looks like they are missing one, or rewriting a name
+     * that looks technical into a human one. Both are fabrication, and the assertion is that neither
+     * happened: the people come back as the very same values, and a schema 21 world arrives at
+     * schema 22 with nobody unnamed. See
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     */
+    @Test
+    void migratesVersionTwentyOneLeavingEveryNameKnownAndExactlyAsWritten() {
+        Person named = new Person(PersonId.of(1L), Optional.of("Aulus"), SettlementId.of(1L), true, 1L,
+                false, List.of(), Optional.of(PersonId.of(2L)),
+                Optional.of(SimulationTime.of(400L)), PersonLocation.atSettlement(),
+                Occupation.UNASSIGNED, Optional.of(BiologicalSex.MALE));
+        Person alsoNamed = new Person(PersonId.of(2L), Optional.of("Livia"), SettlementId.of(1L), true,
+                1L, false, List.of(), Optional.empty(), Optional.of(SimulationTime.of(420L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
+        Person sameName = new Person(PersonId.of(5L), Optional.of("Aulus"), SettlementId.of(1L), true, 1L,
+                false, List.of(), Optional.empty(), Optional.of(SimulationTime.of(900L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
+        Settlement town = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        SimulationData versionTwentyOne = new SimulationData(21, 48_000L, 4242L, List.of(town),
+                List.of(named, alsoNamed, sameName), List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwentyOne);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(List.of(named, alsoNamed, sameName), migrated.people(),
+                "not one person was rebuilt, renamed, completed or reordered, and the step did not"
+                        + " depend on the order it visited them in to achieve that");
+        assertTrue(migrated.people().stream().allMatch(person -> person.name().isPresent()),
+                "a schema 21 person was named, because that schema made the name mandatory, so the"
+                        + " migration is not allowed to make anybody unknown either");
+        assertEquals(List.of("Aulus", "Livia", "Aulus"),
+                migrated.people().stream().map(person -> person.name().orElseThrow()).toList(),
+                "including the two people who share one, which nothing about an optional name"
+                        + " obliges the model to distinguish or to refuse");
+        assertEquals(137L, migrated.settlements().get(0).population(),
+                "and the projection is untouched, because a name is not a person");
     }
 
     /**

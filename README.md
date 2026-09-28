@@ -407,7 +407,8 @@ level. Not gameplay, and deliberately not a framework.
 /citystates person birth <name> <sex> <first-parent-id> <second-parent-id> <household-id>
 /citystates person info <id>                   including household, parents, children, spouse, birth,
                                                  lifetime, the derived age and life stage, the derived
-                                                 routine phase and eligibility, and biological sex
+                                                 routine phase and eligibility, biological sex, and
+                                                 the name — or "unknown", honestly
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>
@@ -441,6 +442,13 @@ commands that create a person: the model never picks a person's biological class
 `unknown` is a statement rather than a default, so a world the model cannot describe biologically says so.
 `person info` prints `biological sex: male` or `biological sex: unknown` — never "gender", and never a
 guess. See [ADR-0040](docs/adr/0040-reproductive-identity.md).
+
+`<name>` stays **required** on those same three commands, and deliberately so: an operator creating
+somebody is asserting that person's name. The model itself is looser than its own operator surface — a
+person created by a *rule* may have no name at all, and `person info` prints `name: unknown` in the same
+place a name would be. Where a reply has to refer to somebody the model cannot name, it prints
+`Person #<id> (name unknown)`; that reference is derived from the id at print time and is stored nowhere.
+See [ADR-0041](docs/adr/0041-name-and-identity-label-semantics.md).
 
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same

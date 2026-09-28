@@ -53,8 +53,22 @@ import java.util.Optional;
  * and it is emphatically not a capability, a gender, a social role or a legal status. See
  * {@link BiologicalSex} for the vocabulary and for everything that value deliberately does not mean.
  *
+ * <p><b>A name is a label about a person, and it may be unknown.</b> {@code PersonId} is the whole of
+ * machine identity: every collection holding people is keyed by it, and nothing in the model looks
+ * anybody up by a name, by a hash of one or by anything else. A name is therefore
+ * <i>human-readable metadata about a person, not an identifier</i> — it is not unique, two people may
+ * carry the same one, and no operation derives an identity or a capability from it. Its
+ * <b>absence means the model does not know what this person is called</b>, which is a real and
+ * permanent state rather than a gap to be filled in later: a person the world has no name for is a
+ * person the world has no name for. The absence is <b>never</b> a placeholder string, and the model
+ * never fabricates one from the id, from the settlement, from the household, from the parents or
+ * from the clock — a surface that needs a label for such a person derives one from
+ * {@link #id()} <i>at display time</i> and writes it nowhere. See
+ * {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+ *
  * @param id stable logical identity
- * @param name display name; stripped on construction
+ * @param name this person's human name, or the absence of one; a present value is stripped on
+ *     construction, and an empty present value is refused rather than read as unknown
  * @param settlementId the settlement this person belongs to
  * @param alive whether this person is alive
  * @param projectionEpoch monotonically increasing projection generation; zero before first use
@@ -68,7 +82,7 @@ import java.util.Optional;
  *     capability, never a gender, a social role or a legal status
  */
 public record Person(
-        PersonId id, String name, SettlementId settlementId, boolean alive,
+        PersonId id, Optional<String> name, SettlementId settlementId, boolean alive,
         long projectionEpoch, boolean projectionActive, List<PersonId> parents,
         Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
         PersonLocation location, Occupation occupation, Optional<BiologicalSex> biologicalSex) {
@@ -124,14 +138,14 @@ public record Person(
     /** Compatibility constructor for living pre-life-state simulation values. */
     public Person(PersonId id, String name, SettlementId settlementId,
             long projectionEpoch, boolean projectionActive) {
-        this(id, name, settlementId, true, projectionEpoch, projectionActive, List.of(), Optional.empty(),
+        this(id, named(name), settlementId, true, projectionEpoch, projectionActive, List.of(), Optional.empty(),
                 Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
     /** Compatibility constructor for person values before kinship was persisted. */
     public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
             long projectionEpoch, boolean projectionActive) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, List.of(), Optional.empty(),
+        this(id, named(name), settlementId, alive, projectionEpoch, projectionActive, List.of(), Optional.empty(),
                 Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
@@ -139,7 +153,7 @@ public record Person(
     public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+        this(id, named(name), settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
                 Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
@@ -147,7 +161,7 @@ public record Person(
     public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+        this(id, named(name), settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
                 birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
@@ -161,7 +175,7 @@ public record Person(
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
             PersonLocation location) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+        this(id, named(name), settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
                 birthAt, location, Occupation.UNASSIGNED, Optional.empty());
     }
 
@@ -177,7 +191,7 @@ public record Person(
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
             PersonLocation location, Occupation occupation) {
-        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+        this(id, named(name), settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
                 birthAt, location, occupation, Optional.empty());
     }
 
@@ -260,7 +274,36 @@ public record Person(
         return alive && projectionActive && projectionEpoch == candidateEpoch;
     }
 
-    private static String validateName(String name) {
+    /**
+     * Wraps a name a compatibility constructor was handed, failing loudly on null.
+     *
+     * <p>Every one of those constructors describes a person shape from a schema at or before 20, and
+     * such a person always had a name — the field was mandatory until schema 22. So the honest
+     * conversion is a wrap, not an absence. {@code Optional.ofNullable} would be the wrong tool here
+     * for a reason worth stating: it would turn a caller's null into "this person's name is unknown",
+     * which is exactly the quiet fabrication this field must never perform. A null here is a bug, and
+     * it is named as one.
+     */
+    private static Optional<String> named(String name) {
+        return Optional.of(Objects.requireNonNull(name, "name"));
+    }
+
+    /**
+     * The canonical name validation, applied to a present value and skipped entirely for an absent
+     * one.
+     *
+     * <p><b>A present but empty name is refused; it does not become unknown.</b> That is the whole
+     * reason the field is an {@code Optional} rather than a nullable string: unknown is something a
+     * caller <i>states</i>, structurally, and a caller that hands in {@code Optional.of("")} or
+     * {@code Optional.of("   ")} has not stated it. Quietly reading that as unknown would let a bug
+     * delete a person's name, and — because a name is immutable here — nothing could put it back.
+     */
+    private static Optional<String> validateName(Optional<String> name) {
+        Objects.requireNonNull(name, "name");
+        return name.map(Person::validatePresentName);
+    }
+
+    private static String validatePresentName(String name) {
         Objects.requireNonNull(name, "name");
         String stripped = name.strip();
         if (stripped.isEmpty()) {

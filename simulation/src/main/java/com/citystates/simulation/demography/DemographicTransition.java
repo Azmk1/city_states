@@ -28,7 +28,9 @@ import java.util.Optional;
  * generate them, because a naming policy is not a decision this era has taken. Choosing the name is the
  * business of the rule that proposes the birth, and a slice that wants a rule to be able to name
  * people has to decide what that means. The seam's job is only to make sure the name reaches the
- * canonical transaction instead of being manufactured by the mechanism.
+ * canonical transaction instead of being manufactured by the mechanism — and a rule with nothing
+ * truthful to say about a name may say so, which is what {@link Optional#empty()} means in
+ * {@link Birth}.
  */
 public sealed interface DemographicTransition
         permits DemographicTransition.Birth, DemographicTransition.Death {
@@ -38,9 +40,17 @@ public sealed interface DemographicTransition
      *
      * <p>The same arguments the birth transaction takes, because it is the same transaction. Every
      * condition it checks still applies when this is committed: the household and both named parents
-     * must exist, the parents must be distinct and alive, the name must be one the model accepts, and
-     * history must be able to accept a fact dated now. A proposal that fails any of them is refused at
-     * commit time and writes nothing — there is no partial birth and no consumed identity.
+     * must exist, the parents must be distinct and alive, any <i>stated</i> name must be one the model
+     * accepts, and history must be able to accept a fact dated now. A proposal that fails any of them
+     * is refused at commit time and writes nothing — there is no partial birth and no consumed
+     * identity.
+     *
+     * <p><b>The newborn's name is stated by the rule, and a rule may state that there is none.</b> A
+     * fertility rule knows that two people had a child; it does not know, and cannot know, what
+     * anybody is called, and a name manufactured to fill this field would be a cultural claim the
+     * model has no basis for. So {@link Optional#empty()} here produces a person the model has no name
+     * for, which is honest and is what the canonical transaction now accepts. Nothing in this seam
+     * derives a name from the parents, the household, the settlement or a prospective id.
      *
      * <p><b>The newborn's biological classification is stated by the rule, not derived here.</b> It is
      * in this record for the same reason the name is: the canonical transaction cannot invent it, so
@@ -50,7 +60,7 @@ public sealed interface DemographicTransition
      * produce this child, or turns it into a capability. That predicate belongs to the fertility
      * policy that would propose such a birth, and to nothing here.
      */
-    record Birth(String name, Optional<BiologicalSex> biologicalSex, PersonId firstParentId,
+    record Birth(Optional<String> name, Optional<BiologicalSex> biologicalSex, PersonId firstParentId,
             PersonId secondParentId, HouseholdId householdId) implements DemographicTransition {
 
         public Birth {

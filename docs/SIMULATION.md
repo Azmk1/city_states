@@ -510,7 +510,7 @@ A deliberately tiny logical record exists to prove that identity survives materi
 
 ```java
 record Person(
-    PersonId id, String name, SettlementId settlementId, boolean alive,
+    PersonId id, Optional<String> name, SettlementId settlementId, boolean alive,
     long projectionEpoch, boolean projectionActive,
     List<PersonId> parents, Optional<PersonId> canonicalSpouse,
     Optional<SimulationTime> birthAt, PersonLocation location,
@@ -525,15 +525,18 @@ No physical coordinates or loaded-state are part of the person.
   machine identity**: every collection holding people is keyed by it, nothing in the model looks anybody
   up by anything else, and no operation derives an identity from a name, a hash of a name or a clock
   ([ADR-0010](adr/0010-deterministic-randomness.md)).
-- `name` is a **human-readable label about a person, and it is not identity**. It is not unique — two
-  people may carry the same name, and no operation refuses a duplicate — it is never revised, it is
-  validated only for presentability (stripped, non-blank, ≤ 64 characters, no control characters), and the
-  model does not know what a name *is*: the model has no source for one, no naming policy, and no
-  inference from a name to anything else. A person is referred to by their id; a name is what an operator
-  or an adapter supplies for a person they know something about
-  ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)). **Whether a rule-created person's name may
-  be unknown is decided and not yet implemented** — see [Reproductive identity](#reproductive-identity)
-  for the slice that decided it.
+- `name` is a **human-readable label about a person, and it is not identity**. It is
+  `Optional<String>`, and `Optional.empty()` means exactly one thing: **the model does not know what
+  this person is called**. It is not unique — two people may carry the same name, and no operation
+  refuses a duplicate — it is never revised, and when it is present it is validated exactly as before
+  (stripped, non-blank, ≤ 64 characters, no control characters). **A present but blank name is refused,
+  not read as unknown**: absence is stated structurally by the caller, so a bug upstream cannot present
+  as a person the world simply has no name for. The model does not know what a name *is*: it has no
+  source for one, no naming policy, no generator, and no inference from a name to anything else. A
+  person is referred to by their id; a name is what an operator or a rule supplies for a person they
+  know something about ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)). **There is no second
+  name-like field**: the `Person #<id>` reference a diagnostic or an entity shows for somebody the
+  model cannot name is derived from `PersonId` at render time and stored nowhere.
 - A person belongs to an existing settlement and is persistent state, not a system. Their semantic
   location is a separate closed value: `AT_SETTLEMENT`, or `AT_HOME(householdId)` through a household
   home building. Membership alone does not assert `AT_HOME`.
@@ -743,9 +746,12 @@ A birth is the one operation that creates a person with a known birth time. It i
 transaction on `WorldSimulation`, not five calls that can half-happen:
 
 ```java
-WorldSimulation.birthPerson(String name, Optional<BiologicalSex> biologicalSex,
+WorldSimulation.birthPerson(Optional<String> name, Optional<BiologicalSex> biologicalSex,
         PersonId firstParentId, PersonId secondParentId, HouseholdId householdId) -> Person
 ```
+
+A `String` overload sits beside it for the operator-assertion path: it wraps the name the caller
+supplied and invents nothing, so an operator command that requires a name does not wrap it by hand.
 
 - **Everything is checked before anything is written.** The household and both parents exist, the
   parents are distinct people, both are alive, and history can accept a fact dated now. A refusal
@@ -768,6 +774,12 @@ WorldSimulation.birthPerson(String name, Optional<BiologicalSex> biologicalSex,
 - **A dead person cannot be recorded as a parent of somebody born later**, which points the same way
   as the rule that keeps a dead person out of a household. Keeping the relations somebody already had
   is unaffected.
+- **A birth requires no known name.** `Optional.empty()` means the model does not know what this
+  person is called, and such a birth commits exactly as a named one does: identity, classification,
+  parents, household, count and fact, together. No condition anywhere in this transaction inspects the
+  name, and a blank present name is refused rather than quietly becoming an unnamed birth — a bad name
+  cannot be used to smuggle a different birth past the same checks
+  ([Name and identity labels](#name-and-identity-labels)).
 - **Exactly one history fact is appended**, a `PersonBorn` carrying the newborn as the birth created
   them — id, name, settlement, exact birth time, both parent ids and whatever the caller stated about
   their biology. Later events never rewrite the snapshot ([History](#history)). The fact does not
@@ -834,6 +846,31 @@ Person.biologicalSex() -> Optional<BiologicalSex>
 - **Nothing generates one yet.** No frequency, no distribution, no draw and no `SimulationRandom` call
   exist; the first rule that produces people by itself owes its own decision
   ([ADR-0040](adr/0040-reproductive-identity.md)).
+
+## Name and identity labels
+
+A person may have a human name the model knows, or may not. That is the whole of it.
+
+- **`Person.name` is `Optional<String>` and `Optional.empty()` means unknown.** It is optional canonical
+  metadata, not identity, and not a display label. The distinction is structural rather than textual: a
+  caller states a name or states there is none, and nothing in the model fills the gap
+  ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)).
+- **A name is never derived, generated or inferred.** Not from `PersonId`, not from a parent, a spouse, a
+  household, a settlement, an occupation or a creation order, and not from any of the cultures,
+  languages, religions or ethnicities this model does not have. There is no generator, and none is
+  authorized.
+- **A name is not a key.** Nothing indexes by one, looks one up, or refuses a duplicate; two people may
+  carry the same name and remain two people, because `PersonId` is the identity.
+- **The `Person #<id>` form is a rendering, not a name.** A diagnostic that needs to refer to somebody it
+  cannot name derives that string from their id at print time, and a projected entity may be labelled
+  with it. It is written to no record, no history fact, no save file and no command, and it is never read
+  back — the only link between an entity and a person is `(PersonId, projectionEpoch)`.
+- **A known name is immutable and so is an unknown one.** There is no `withName`, no `rename` and no
+  `assignName`; a person whose name is unknown today may be named by a later cultural system, and
+  nothing here pre-empts that decision.
+- **The operator surface is deliberately stricter than the model's.** `person create`, `person cohort`
+  and `person birth` still require a `<name>`, because an operator creating somebody is asserting that
+  name. The looser form exists for rules, which may not know.
 
 ## Logical death
 

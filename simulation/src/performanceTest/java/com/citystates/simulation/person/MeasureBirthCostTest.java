@@ -82,7 +82,7 @@ class MeasureBirthCostTest {
                 Persons people = Persons.restore(population);
                 long before = allocatedBytes();
                 long start = System.nanoTime();
-                Person created = people.createBorn("New", AQUILEIA, SimulationTime.of(NOW),
+                Person created = people.createBorn(Optional.of("New"), AQUILEIA, SimulationTime.of(NOW),
                         List.of(PersonId.of(1L), PersonId.of(2L)), Optional.empty());
                 long nanos = System.nanoTime() - start;
                 long alloc = allocatedSince(before);

@@ -71,8 +71,8 @@ class PersonNameSemanticsTest {
         Person first = simulation.createPerson("Aulus", AQUILEIA, Optional.empty());
         Person second = simulation.createPerson("Aulus", AQUILEIA, Optional.empty());
 
-        assertEquals("Aulus", first.name());
-        assertEquals("Aulus", second.name(),
+        assertEquals(Optional.of("Aulus"), first.name());
+        assertEquals(Optional.of("Aulus"), second.name(),
                 "real people share names, and a name is a label rather than a key, so the model does"
                         + " not refuse a duplicate the way it refuses a duplicate id");
         assertNotEquals(first.id(), second.id());
@@ -88,11 +88,11 @@ class PersonNameSemanticsTest {
         WorldSimulation simulation = worldWithSettlement();
         Person person = simulation.createPerson("Aulus", AQUILEIA, Optional.empty());
 
-        Set<String> everyNameIsALabel = simulation.persons().all().stream()
+        Set<Optional<String>> everyNameIsALabel = simulation.persons().all().stream()
                 .map(Person::name)
                 .collect(Collectors.toSet());
 
-        assertEquals(Set.of("Aulus"), everyNameIsALabel);
+        assertEquals(Set.of(Optional.of("Aulus")), everyNameIsALabel);
         assertEquals(1, everyNameIsALabel.size(),
                 "the only thing in the model that finds a person is an id; a name that could address a"
                         + " person would be a second identity, and there is no such query to have found");
@@ -131,8 +131,10 @@ class PersonNameSemanticsTest {
 
         // Nothing in the record composes the name: it is stored as given, and no other component
         // contains it, so it cannot be a rendering of the settlement, the id, the sex or the clock.
-        assertEquals("Aulus", person.name());
-        assertFalse(person.name().contains(String.valueOf(person.id().value())),
+        // The name is optional metadata, so a person the world has no name for holds absence here
+        // rather than a string built from the id.
+        assertEquals(Optional.of("Aulus"), person.name());
+        assertFalse(person.name().orElse("").contains(String.valueOf(person.id().value())),
                 "a name is not a function of the id; the reverse relationship — a label derived from"
                         + " the id when the name is unknown — is a rendering, not a stored name");
         assertEquals(AQUILEIA, person.settlementId());
@@ -157,13 +159,13 @@ class PersonNameSemanticsTest {
         Person died = simulation.persons().find(person.id()).orElseThrow();
 
         for (Person after : List.of(employed, married, died)) {
-            assertEquals("Aulus", after.name(),
+            assertEquals(Optional.of("Aulus"), after.name(),
                     "no transition revises a name, exactly as none revises a birth tick or an id");
         }
-        assertEquals("Lucia", parented.name(),
+        assertEquals(Optional.of("Lucia"), parented.name(),
                 "the child of a parent assignment keeps its own name; the transition moved a link, not"
                         + " a label");
-        assertEquals("Mira", other.name(), "a spouse keeps its own name for the same reason");
+        assertEquals(Optional.of("Mira"), other.name(), "a spouse keeps its own name for the same reason");
     }
 
     // --- a name is a stored string, and the file says so ---------------------------------------
@@ -175,7 +177,7 @@ class PersonNameSemanticsTest {
         Person person = simulation.createPerson("Not A Real Human Name 12345", AQUILEIA,
                 Optional.empty());
 
-        assertEquals("Not A Real Human Name 12345", person.name(),
+        assertEquals(Optional.of("Not A Real Human Name 12345"), person.name(),
                 "the model validates that a name is presentable and nothing else: it does not know"
                         + " what a name is, which is why a rule-created person may not be given one"
                         + " by a generator and still call it a human name");
@@ -202,7 +204,7 @@ class PersonNameSemanticsTest {
                 "the fact is a tick and a snapshot and nothing else, so a name reaches history only"
                         + " inside the newborn record and cannot disagree with it");
         assertEquals(born, fact.newborn());
-        assertEquals("Mira", fact.newborn().name());
+        assertEquals(Optional.of("Mira"), fact.newborn().name());
     }
 
     // --- and the shape the model would break if a name became a key ---------------------------

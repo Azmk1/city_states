@@ -92,7 +92,7 @@ class PersonCohortTest {
     void aOnePersonCohortIsExactlyWhatTheSingleCreationPathProduces() {
         Person single = world().createPerson("Aulus", AQUILEIA, Optional.empty());
         Person batched = world()
-                .createPeople(List.of(new PersonDraft("Aulus", AQUILEIA, Optional.empty())))
+                .createPeople(List.of(new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty())))
                 .get(0);
 
         assertEquals(single, batched, "a cohort of one must produce an identical record");
@@ -111,7 +111,7 @@ class PersonCohortTest {
         for (int index = 0; index < created.size(); index++) {
             assertEquals(PersonId.of(index + 1L), created.get(index).id(),
                     "the " + index + "th identity must be the " + (index + 1L) + "th allocated");
-            assertEquals("Citizen " + (index + 1), created.get(index).name(),
+            assertEquals(Optional.of("Citizen " + (index + 1)), created.get(index).name(),
                     "request order is the order the drafts were given in");
         }
         assertEquals(created, simulation.persons().all(),
@@ -125,8 +125,8 @@ class PersonCohortTest {
         WorldSimulation simulation = world();
         List<PersonDraft> drafts = new ArrayList<>();
         for (int index = 0; index < 10; index++) {
-            drafts.add(new PersonDraft("Aquileian " + index, AQUILEIA, Optional.empty()));
-            drafts.add(new PersonDraft("Ravennan " + index, RAVENNA, Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of("Aquileian " + index), AQUILEIA, Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of("Ravennan " + index), RAVENNA, Optional.empty()));
         }
 
         List<Person> created = simulation.createPeople(drafts);
@@ -154,9 +154,9 @@ class PersonCohortTest {
         List<HistoricalFact> historyBefore = simulation.history().all();
 
         List<PersonDraft> drafts = List.of(
-                new PersonDraft("Valid First", AQUILEIA, Optional.empty()),
-                new PersonDraft("Nowhere", SettlementId.of(99L), Optional.empty()),
-                new PersonDraft("Valid Last", RAVENNA, Optional.empty()));
+                new PersonDraft(Optional.of("Valid First"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Nowhere"), SettlementId.of(99L), Optional.empty()),
+                new PersonDraft(Optional.of("Valid Last"), RAVENNA, Optional.empty()));
 
         IllegalArgumentException refused = assertThrows(IllegalArgumentException.class,
                 () -> simulation.createPeople(drafts));
@@ -175,13 +175,13 @@ class PersonCohortTest {
         List<HistoricalFact> historyBefore = simulation.history().all();
 
         assertThrows(IllegalArgumentException.class, () -> simulation.createPeople(List.of(
-                new PersonDraft("Valid First", AQUILEIA, Optional.empty()),
-                new PersonDraft("   ", AQUILEIA, Optional.empty()),
-                new PersonDraft("Valid Last", AQUILEIA, Optional.empty()))));
+                new PersonDraft(Optional.of("Valid First"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("   "), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Valid Last"), AQUILEIA, Optional.empty()))));
 
         assertEquals(0, simulation.persons().size(), "not even the drafts before the invalid one");
         assertEquals(historyBefore, simulation.history().all());
-        assertEquals(1, simulation.createPeople(List.of(new PersonDraft("After", AQUILEIA, Optional.empty()))).get(0)
+        assertEquals(1, simulation.createPeople(List.of(new PersonDraft(Optional.of("After"), AQUILEIA, Optional.empty()))).get(0)
                 .id().value(), "and the identity counter is where it was");
     }
 
@@ -190,7 +190,7 @@ class PersonCohortTest {
     void aNullDraftRefusesTheWholeCohort() {
         WorldSimulation simulation = world();
         List<PersonDraft> drafts = new ArrayList<>();
-        drafts.add(new PersonDraft("Valid", AQUILEIA, Optional.empty()));
+        drafts.add(new PersonDraft(Optional.of("Valid"), AQUILEIA, Optional.empty()));
         drafts.add(null);
 
         assertThrows(NullPointerException.class, () -> simulation.createPeople(drafts));
@@ -400,7 +400,7 @@ class PersonCohortTest {
     void aBirthStillRecordsItsRealTimeParentsHouseholdAndFact() {
         WorldSimulation simulation = world();
         List<Person> parents = simulation.createPeople(
-                List.of(new PersonDraft("Lucia", AQUILEIA, Optional.empty()), new PersonDraft("Marco", AQUILEIA, Optional.empty())));
+                List.of(new PersonDraft(Optional.of("Lucia"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Marco"), AQUILEIA, Optional.empty())));
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), parents.get(0).id());
         simulation.restoreTick(1_234L);
@@ -453,7 +453,7 @@ class PersonCohortTest {
     private static List<PersonDraft> drafts(String prefix, SettlementId settlement, int count) {
         List<PersonDraft> drafts = new ArrayList<>(count);
         for (int index = 1; index <= count; index++) {
-            drafts.add(new PersonDraft(prefix + " " + index, settlement, Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of(prefix + " " + index), settlement, Optional.empty()));
         }
         return drafts;
     }

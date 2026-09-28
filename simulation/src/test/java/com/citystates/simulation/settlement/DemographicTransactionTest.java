@@ -72,10 +72,10 @@ class DemographicTransactionTest {
 
         List<PersonDraft> drafts = new ArrayList<>();
         for (int index = 0; index < 50; index++) {
-            drafts.add(new PersonDraft("Aquileian " + index, AQUILEIA, Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of("Aquileian " + index), AQUILEIA, Optional.empty()));
         }
         for (int index = 0; index < 30; index++) {
-            drafts.add(new PersonDraft("Ravennan " + index, RAVENNA, Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of("Ravennan " + index), RAVENNA, Optional.empty()));
         }
         world.createPeople(drafts);
 
@@ -95,12 +95,12 @@ class DemographicTransactionTest {
     @Test
     void aRefusedCohortMovesNoCountAndConsumesNoId() {
         WorldSimulation world = world();
-        world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA, Optional.empty()),
-                new PersonDraft("Berta", AQUILEIA, Optional.empty())));
+        world.createPeople(List.of(new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Berta"), AQUILEIA, Optional.empty())));
         Settlement before = world.settlements().find(AQUILEIA).orElseThrow();
 
         assertThrows(IllegalArgumentException.class, () -> world.createPeople(List.of(
-                new PersonDraft("Corvus", AQUILEIA, Optional.empty()), new PersonDraft("Missing", SettlementId.of(404L), Optional.empty()))));
+                new PersonDraft(Optional.of("Corvus"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Missing"), SettlementId.of(404L), Optional.empty()))));
 
         assertEquals(2L, population(world, AQUILEIA), "the whole batch failed with no partial commit");
         assertEquals(2, world.persons().size());
@@ -194,8 +194,8 @@ class DemographicTransactionTest {
         assertEquals(2, world.history().size());
         assertTrue(world.history().all().get(1) instanceof PersonDied);
 
-        List<Person> cohort = world.createPeople(List.of(new PersonDraft("Newcomer", AQUILEIA, Optional.empty()),
-                new PersonDraft("Another", AQUILEIA, Optional.empty())));
+        List<Person> cohort = world.createPeople(List.of(new PersonDraft(Optional.of("Newcomer"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Another"), AQUILEIA, Optional.empty())));
         assertEquals(2, world.history().size(), "a cohort is not a birth and records no fact");
         for (Person person : cohort) {
             assertTrue(person.birthAt().isEmpty(), "and its people have an unknown birth, not an invented one");

@@ -320,7 +320,7 @@ final class SavePipelineFixture {
     static Person snapshotOf(Person person) {
         return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
                 person.projectionEpoch(), person.projectionActive(), person.parents(),
-                person.canonicalSpouse(), person.birthAt(), person.location(), person.occupation());
+                person.canonicalSpouse(), person.birthAt(), person.location(), person.occupation(), person.biologicalSex());
     }
 
     /** The real load path: every family restored from the persisted lists, in the order used live. */

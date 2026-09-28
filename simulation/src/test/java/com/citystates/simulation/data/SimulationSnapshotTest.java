@@ -91,9 +91,9 @@ class SimulationSnapshotTest {
                 "a fact recorded after the capture must not appear in it");
         assertEquals(historyBefore + 1L, after.history().size());
         assertEquals(settlementsBefore, captured.settlements().size());
-        assertFalse(captured.people().stream().anyMatch(person -> person.name().equals("Newborn")),
+        assertFalse(captured.people().stream().anyMatch(person -> person.name().equals(Optional.of("Newborn"))),
                 "the captured generation must not observe the newborn");
-        assertTrue(after.people().stream().anyMatch(person -> person.name().equals("Newborn")));
+        assertTrue(after.people().stream().anyMatch(person -> person.name().equals(Optional.of("Newborn"))));
         assertNotEquals(captured.settlements().get(0), after.settlements().get(0),
                 "the credited settlement must be a different value from the captured one");
         assertNotEquals(captured.households().get(0), after.households().get(0),

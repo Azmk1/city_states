@@ -15,8 +15,10 @@ import java.util.Optional;
  *
  * <h2>It carries only what creation itself needs</h2>
  *
- * <p>The two fields are the two facts a persistent identity has always needed, and the reason the
- * shape is this small is that everything else has an owner that is not creation. A birth time may
+ * <p>The fields are the facts a persistent identity has always needed, and the reason the
+ * shape is this small is that everything else has an owner that is not creation. A name may
+ * legitimately be unknown — a person the model has no name for is a person the world has no name
+ * for, and the absence is never filled in with a placeholder. A birth time may
  * legitimately be unknown — an identity with no recorded history is a real state of this model, and
  * the cohort path deliberately produces it rather than inventing a plausible time. Parents, a
  * spouse, a household, an occupation, a home and a work location are all acquired through the
@@ -27,7 +29,8 @@ import java.util.Optional;
  * authority on what a person is called, and duplicating its rules here would let the two drift. A
  * draft with a name the model refuses makes the <i>cohort</i> fail, all of it, before anything is
  * committed — which is the behaviour that matters, and the reason validation is not a property of
- * the draft.
+ * the draft. The same is true of an absent one: a draft may say {@link Optional#empty()} and the
+ * person is created with an unknown name, which is a real state and not a gap the cohort fills in.
  *
  * <p><b>The biological sex is an explicit part of the request, and a draft may say
  * {@link Optional#empty()}.</b> There is no convenience constructor that fills it in, because a
@@ -39,13 +42,15 @@ import java.util.Optional;
  * them. A cohort is not a population model; who exists, and with what recorded, is the caller's
  * decision and the model's is to record it.
  *
- * @param name what the person is called; the same rules as any other creation path
+ * @param name what the person is called, or empty when the caller does not know; the same rules as
+ *     any other creation path
  * @param settlementId the one settlement this person belongs to, which must exist by the time the
  *     cohort is committed
  * @param biologicalSex the coarse biological classification to record, or empty when the caller does
  *     not know it
  */
-public record PersonDraft(String name, SettlementId settlementId, Optional<BiologicalSex> biologicalSex) {
+public record PersonDraft(Optional<String> name, SettlementId settlementId,
+        Optional<BiologicalSex> biologicalSex) {
 
     public PersonDraft {
         Objects.requireNonNull(name, "name");

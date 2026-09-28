@@ -68,7 +68,7 @@ payload is `SimulationData`:
 | `settlements[].resources[].quantity` | long | Whole logical units, `>= 0`. A zero is written as a row, so "has run out" stays distinguishable from "never had any". |
 | `people` | list of compound | Every logical person, in creation order. Absent before schema 7, where it means no people existed. |
 | `people[].id` | long | Stable `PersonId`, `>= 1`; never an entity UUID. |
-| `people[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
+| `people[].name` | string | Human name; stripped, 1–64 characters, no control characters. **Absent** means the model does not know what this person is called — permanently, and never filled in later, and never replaced by a derived label, because the absence *is* the record. A name that is present but blank, over-long or control-bearing is **unreadable**, not read as unknown. Optional from schema 22; every earlier schema required it, so a legacy name is always present and is carried forward exactly ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)). |
 | `people[].settlement` | long | Existing settlement id the person belongs to. |
 | `people[].location` | string | `at_settlement`, `at_home` or `at_work`. Absent before schema 15; it means `at_settlement` because settlement affiliation is existing canonical truth. `at_work` is added by schema 17 and carries no reference of its own. |
 | `people[].location_household` | long | Household id for `at_home`; absent for `at_settlement` and for `at_work`, which a household reference would contradict. The home's building id and anchor are derived through the household record; the workplace's is derived through the occupation. |

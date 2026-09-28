@@ -153,7 +153,7 @@ class PreparedSaveFileTest {
         assertEquals(snapshot.document(), restarted);
 
         Person newborn = restarted.people().stream()
-                .filter(person -> person.name().equals("Newborn"))
+                .filter(person -> person.name().equals(Optional.of("Newborn")))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("the newborn must be in the reloaded world"));
         assertEquals(List.of(fixture.first, fixture.second), newborn.parents(),

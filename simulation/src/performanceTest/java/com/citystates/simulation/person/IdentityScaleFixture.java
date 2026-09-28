@@ -170,7 +170,7 @@ final class IdentityScaleFixture {
                     ? new Person(person.id(), person.name(), person.settlementId(), person.alive(),
                             person.projectionEpoch(), person.projectionActive(), person.parents(),
                             person.canonicalSpouse(), person.birthAt(), PersonLocation.atSettlement(),
-                            person.occupation())
+                            person.occupation(), person.biologicalSex())
                     : person);
         }
         List<Person> people = List.copyOf(unhouseholded);
@@ -402,7 +402,7 @@ final class IdentityScaleFixture {
     static Person snapshotOf(Person person) {
         return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
                 person.projectionEpoch(), person.projectionActive(), person.parents(),
-                person.canonicalSpouse(), person.birthAt(), person.location(), person.occupation());
+                person.canonicalSpouse(), person.birthAt(), person.location(), person.occupation(), person.biologicalSex());
     }
 
     /** The persisted document for these lists, built and validated exactly as the save path builds it. */

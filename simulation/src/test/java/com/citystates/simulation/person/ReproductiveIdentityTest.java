@@ -72,10 +72,10 @@ class ReproductiveIdentityTest {
     void aCohortCarriesKnownAndUnknownValuesWithoutInventingADistribution() {
         WorldSimulation simulation = worldWithSettlement();
         List<PersonDraft> drafts = List.of(
-                new PersonDraft("Aulus", AQUILEIA, Optional.of(BiologicalSex.MALE)),
-                new PersonDraft("Lucia", AQUILEIA, Optional.empty()),
-                new PersonDraft("Mira", AQUILEIA, Optional.of(BiologicalSex.INTERSEX)),
-                new PersonDraft("Rhea", AQUILEIA, Optional.empty()));
+                new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.of(BiologicalSex.MALE)),
+                new PersonDraft(Optional.of("Lucia"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Mira"), AQUILEIA, Optional.of(BiologicalSex.INTERSEX)),
+                new PersonDraft(Optional.of("Rhea"), AQUILEIA, Optional.empty()));
 
         List<Person> created = simulation.createPeople(drafts);
 
@@ -266,7 +266,7 @@ class ReproductiveIdentityTest {
         Fixture fixture = fixture();
 
         List<DemographicOutcome> outcomes = fixture.simulation().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", Optional.of(BiologicalSex.MALE),
+                new DemographicTransition.Birth(Optional.of("Giulia"), Optional.of(BiologicalSex.MALE),
                         fixture.first().id(), fixture.second().id(), fixture.household().id())));
 
         assertEquals(1, outcomes.size());
@@ -282,7 +282,7 @@ class ReproductiveIdentityTest {
         Fixture fixture = fixture();
 
         fixture.simulation().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", Optional.empty(), fixture.first().id(),
+                new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(), fixture.first().id(),
                         fixture.second().id(), fixture.household().id())));
 
         assertTrue(fixture.simulation().persons().all().get(2).biologicalSex().isEmpty());
@@ -352,7 +352,7 @@ class ReproductiveIdentityTest {
     }
 
     private static Person person(PersonId id, Optional<BiologicalSex> sex) {
-        return new Person(id, "P" + id.value(), AQUILEIA, true, 0L, false, List.of(), Optional.empty(),
+        return new Person(id, Optional.of("P" + id.value()), AQUILEIA, true, 0L, false, List.of(), Optional.empty(),
                 Optional.of(SimulationTime.of(0L)), PersonLocation.atSettlement(), Occupation.UNASSIGNED,
                 sex);
     }

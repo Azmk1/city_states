@@ -113,7 +113,7 @@ class DemographicSeamTest {
         long populationBefore = fixture.populationOf(AQUILEIA);
 
         fixture.context().demography().propose(
-                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()));
 
         List<Person> peopleAfterProposal = fixture.world().persons().all();
@@ -140,13 +140,13 @@ class DemographicSeamTest {
         List<HistoricalFact> historyBefore = fixture.world().history().all();
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(
-                List.of(new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(),
+                List.of(new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(),  fixture.first().id(),
                         fixture.second().id(), fixture.household().id())));
 
         DemographicOutcome.Committed committed = assertInstanceOf(DemographicOutcome.Committed.class,
                 outcomes.get(0));
         Person born = committed.person();
-        assertEquals("Giulia", born.name());
+        assertEquals(Optional.of("Giulia"), born.name());
         assertEquals(Optional.of(SimulationTime.of(tick)), born.birthAt(),
                 "a birth is dated at the tick the transaction ran, never at a time a proposal chose");
         assertEquals(List.of(fixture.first().id(), fixture.second().id()), born.parents(),
@@ -190,7 +190,7 @@ class DemographicSeamTest {
         List<HistoricalFact> historyBefore = fixture.world().history().all();
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(
-                List.of(new DemographicTransition.Birth("Nobody", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                List.of(new DemographicTransition.Birth(Optional.of("Nobody"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         HouseholdId.of(999L))));
 
         DemographicOutcome.Refused refused = assertInstanceOf(DemographicOutcome.Refused.class, outcomes.get(0));
@@ -212,7 +212,7 @@ class DemographicSeamTest {
 
         List<DemographicOutcome> deathFirst = fixture.world().commitDemographicTransitions(List.of(
                 new DemographicTransition.Death(dying),
-                new DemographicTransition.Birth("Orphan", Optional.empty(),  dying, fixture.second().id(), fixture.household().id())));
+                new DemographicTransition.Birth(Optional.of("Orphan"), Optional.empty(),  dying, fixture.second().id(), fixture.household().id())));
 
         assertInstanceOf(DemographicOutcome.Committed.class, deathFirst.get(0));
         DemographicOutcome.Refused refusedBirth = assertInstanceOf(DemographicOutcome.Refused.class,
@@ -237,7 +237,7 @@ class DemographicSeamTest {
         PersonId dying = fixture.first().id();
 
         List<DemographicOutcome> birthFirst = fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Orphan", Optional.empty(),  dying, fixture.second().id(), fixture.household().id()),
+                new DemographicTransition.Birth(Optional.of("Orphan"), Optional.empty(),  dying, fixture.second().id(), fixture.household().id()),
                 new DemographicTransition.Death(dying)));
 
         assertInstanceOf(DemographicOutcome.Committed.class, birthFirst.get(0));
@@ -254,11 +254,11 @@ class DemographicSeamTest {
         Fixture fixture = fixture(List.of());
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("First", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("First"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
-                new DemographicTransition.Birth("Second", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("Second"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
-                new DemographicTransition.Birth("Third", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("Third"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id())));
 
         Person first = ((DemographicOutcome.Committed) outcomes.get(0)).person();
@@ -268,7 +268,7 @@ class DemographicSeamTest {
                 "identities are allocated in proposal order");
         assertEquals(second.id().value() + 1L, third.id().value());
         List<Person> people = fixture.world().persons().all();
-        assertEquals(List.of("First", "Second", "Third"),
+        assertEquals(List.of(Optional.of("First"), Optional.of("Second"), Optional.of("Third")),
                 people.subList(people.size() - 3, people.size()).stream().map(Person::name).toList(),
                 "and the creation-ordered list holds them in that order");
     }
@@ -327,7 +327,7 @@ class DemographicSeamTest {
     void thePopulationCountNeverMovesWithoutAnIdentityBehindIt() {
         Fixture fixture = fixture(List.of());
         fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
                 new DemographicTransition.Death(fixture.second().id())));
 
@@ -363,7 +363,7 @@ class DemographicSeamTest {
 
         assertEquals(List.of(), fixture.world().subsystemIds(),
                 "nothing is registered, so no subsystem can be doing the committing");
-        fixture.context().demography().propose(new DemographicTransition.Birth("Giulia", Optional.empty(), 
+        fixture.context().demography().propose(new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(), 
                 fixture.first().id(), fixture.second().id(), fixture.household().id()));
         fixture.world().tick();
 
@@ -386,7 +386,7 @@ class DemographicSeamTest {
         simulation.addHouseholdMember(household.id(), second.id());
         int before = counter.calls;
 
-        context.demography().propose(new DemographicTransition.Birth("Giulia", Optional.empty(),  first.id(), second.id(),
+        context.demography().propose(new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(),  first.id(), second.id(),
                 household.id()));
         simulation.tick();
 
@@ -398,7 +398,7 @@ class DemographicSeamTest {
     void aCommittedTransitionSurvivesASaveAndARestart() {
         Fixture fixture = fixture(List.of());
         fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth(Optional.of("Giulia"), Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
                 new DemographicTransition.Death(fixture.first().id())));
         SimulationData document = fixture.world().captureSnapshot().document();
@@ -411,7 +411,7 @@ class DemographicSeamTest {
                 restored.settlements().find(AQUILEIA).orElseThrow().population(),
                 "the count a demographic transaction moved comes back with the identities it describes");
         Person born = restored.persons().all().stream()
-                .filter(person -> person.name().equals("Giulia")).findFirst().orElseThrow();
+                .filter(person -> person.name().equals(Optional.of("Giulia"))).findFirst().orElseThrow();
         assertEquals(Optional.of(SimulationTime.of(0L)), born.birthAt(),
                 "and a born person's birth time is their own, not the reload's");
     }

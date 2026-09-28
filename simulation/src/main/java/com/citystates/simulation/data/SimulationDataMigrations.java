@@ -151,7 +151,20 @@ public final class SimulationDataMigrations {
             // know — which is exactly the state every person created before this field existed was
             // already in. There is nothing left for the step to do but record that the file is now
             // written in the current schema. See `docs/adr/0040-reproductive-identity.md`.
-            Map.entry(20, data -> stampAs(21, data)));
+            Map.entry(20, data -> stampAs(21, data)),
+            // A schema 21 person's name was mandatory, so every one of them is known, and every one
+            // of them stays exactly what it was. This is the one migration in the table that could
+            // have done real work and deliberately does none: making the name optional opens the
+            // possibility of a file in which somebody has no name, and the tempting thing to do with
+            // that is to normalise the existing world — turn Aulus into "Aulus" plus a derived
+            // label, or rewrite a name that looks technical into a known one. Both would be
+            // fabrication in the one direction or the other, and both would rewrite a truth the file
+            // actually recorded. So the step touches no person at all: it stamps the version, the
+            // decoder reads every existing `name` field as a known name, and a schema 21 world
+            // arrives at schema 22 with every name identical and nothing invented. The absence the
+            // new schema can express is one only a caller can state in the first place. See
+            // `docs/adr/0041-name-and-identity-label-semantics.md`.
+            Map.entry(21, data -> stampAs(22, data)));
 
     private SimulationDataMigrations() {
     }

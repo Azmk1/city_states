@@ -211,7 +211,7 @@ class PersonLifecycleTest {
         assertFalse(abstractAgain.projectionActive());
         assertEquals(2L, second.projectionEpoch());
         assertTrue(second.projectionActive());
-        assertEquals("Lucia", second.name());
+        assertEquals(Optional.of("Lucia"), second.name());
         assertEquals(SettlementId.of(1L), second.settlementId());
     }
 

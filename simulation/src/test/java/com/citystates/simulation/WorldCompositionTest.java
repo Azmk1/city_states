@@ -278,7 +278,7 @@ class WorldCompositionTest {
 
             List<PersonDraft> drafts = new ArrayList<>();
             for (int member = 0; member < 8; member++) {
-                drafts.add(new PersonDraft("P" + settlement.value() + "-" + member, settlement, Optional.empty()));
+                drafts.add(new PersonDraft(Optional.of("P" + settlement.value() + "-" + member), settlement, Optional.empty()));
             }
             List<Person> people = world.createPeople(drafts);
             for (int member = 0; member < 8; member++) {

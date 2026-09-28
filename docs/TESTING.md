@@ -101,7 +101,7 @@ was nonzero.
 | `MeasureFertilityCandidateCostTest` | every shape's candidate is a live person with a known age inside the window and a live paired partner; the spacing aggregation changes who is a candidate not at all; household-first finds a **subset** of the person pass's pairs, because sharing a household is an extra condition; and a pair is proposed at most once in a window | characterization only — **no production code implements a fertility rule**, so there is nothing here to be the only check of. It exists to price the shapes A4 must choose between, and its own assertions are what stop it measuring an empty candidate list ([ADR-0039](adr/0039-fertility-v1.md)) |
 | `MeasureBirthWindowCostTest` | every proposal in a window commits, each newborn carries the window's own birth tick, both parents in the proposal's order and the household the proposal named; one `PersonBorn` fact is appended per birth and none for a window that only decided; and every settlement still counts exactly its living identities afterwards | the transaction's own correctness is `BirthTest`'s and the seam's is `DemographicSeamTest`'s — this harness changes no production code and times the unchanged canonical transaction, so it cannot weaken either |
 | `MeasureReproductiveIdentityCostTest` | the vocabulary a record reaches is a constant pool rather than a per-person copy — a million records may reach the three shared constants and never a copy of one — and each shape reaches exactly the part of the vocabulary its own generator produces, so a class that could not be represented at all, or a value that was lost, fails the run | characterization only — it varies a **synthetic** record that reproduces `Person`'s component list rather than driving the real one, so it is not the only check of the production field; that is `ReproductiveIdentityTest`. It prices a representation [ADR-0040](adr/0040-reproductive-identity.md) decided and A4.3 built, and the record-shape anchor it varies from is `Person`'s own component list, so a change to that list has to be reflected here or the increment stops meaning the attribute |
-| `MeasureOptionalPersonNameCostTest` | each row reaches **exactly** the number of distinct name objects it claims — one per person for the two per-name rows, none for the unnamed row, one for the shared row — so a generator that started interning, a value that was lost, or a row that stopped paying for a string fails the run instead of quietly under-reporting what a name costs | characterization only — it prices a representation [ADR-0041](adr/0041-name-and-identity-label-semantics.md) **decided but not yet built**, so the real field is not exercised at all; that is `PersonNameSemanticsTest`. It anchors on `Person`'s current twelve-component list, so A4.4.2 has to reflect the change there or the increment stops meaning the name |
+| `MeasureOptionalPersonNameCostTest` | each row reaches **exactly** the number of distinct name objects it claims — one per person for the two per-name rows, none for the unnamed row, one for the shared row — so a generator that started interning, a value that was lost, or a row that stopped paying for a string fails the run instead of quietly under-reporting what a name costs | characterization only — it prices a representation [ADR-0041](adr/0041-name-and-identity-label-semantics.md) decided, and **A4.4.2 has since built it**, so the real field is exercised elsewhere: `OptionalPersonNameTest` for behaviour and `PersonNameRepresentationShapeTest` for the shape correspondence this harness's figures depend on. It anchors on `Person`'s component list, so a change to that list has to be reflected here or the increment stops meaning the name |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 | `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same five production subsystems by id |
 | `MeasureSavePipelineCostTest` (adapter) | the file that was written decodes back to the world that wrote it, encoding the same document twice produces byte-identical output, and each marginal pair differs by exactly a thousand records of the family it measures and nothing else | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, `SimulationDataRoundTripTest` |
@@ -338,6 +338,18 @@ Each of these has at least one test that fails if the property is broken.
 | A name is never derived and never revised: no transition moves it, and the model accepts a string that is not a human name at all — which is exactly why a generator cannot honestly supply one | `PersonNameSemanticsTest` |
 | A name reaches history only inside the newborn's own snapshot, so `PersonBorn` still has two components and cannot hold a name that disagrees with the record | `PersonNameSemanticsTest` |
 | A blank name is refused before anything is written, consuming no identity | `PersonNameSemanticsTest` |
+| A person's human name is optional metadata: a known name and an unknown name are both creatable, cohortable and birthable, and `Optional.empty()` is a stated absence rather than a default | `OptionalPersonNameTest` |
+| **`Optional.of("")`, `Optional.of(" ")`, an over-long name and a control-character name are each *refused*, never downgraded to unknown** — unknown is structural, so an upstream bug cannot present as a person the world simply has no name for | `OptionalPersonNameTest` |
+| A refused creation consumes no identity and leaves no half-made person, and one invalid draft fails the whole cohort | `OptionalPersonNameTest` |
+| An unnamed birth commits identity, classification, parents, household, count and fact exactly as a named one does, and **no birth condition requires a known name**; a refused unnamed birth consumes nothing, and a blank named birth is refused rather than becoming an unnamed one | `OptionalPersonNameTest` |
+| No `Person #<id>` string ever reaches a record or a history fact, and `PersonBorn` still has exactly two components | `OptionalPersonNameTest` |
+| The A3 seam proposes and commits a real unnamed child, and refuses the same births for the same reasons | `OptionalPersonNameTest`, `DemographicSeamTest` |
+| A schema 21 world loads with **every** name known and exactly as written — the step touches no person — and a schema 22 file round-trips a known name *and* an absent one, writing the absence as no field at all | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
+| A name that is present but blank, over-long or control-bearing makes the file **unreadable** rather than decoding as unknown | `SimulationDataCodecTest` |
+| A projected entity's label is derived from `PersonId` at materialisation time, is not the person's name, and does not appear in the record it renders | `PersonProjectorLabelTest` |
+| `person info` prints `name: unknown` in the name field, never an id-derived reference and never `Optional[`, and an id-derived reference elsewhere is derived at render time and stored nowhere | `SimulationCommandsTest` |
+| **No rename exists**: `Person` has no `withName`, `rename` or `assignName`, and no transition revises a known name or fills in an absent one | `OptionalPersonNameTest` |
+| The implemented name component is `Optional<String>` **exactly** as the A4.4.1 cost harness priced it, so the recorded figures still describe this code | `PersonNameRepresentationShapeTest` |
 | A settlement is state, not a system: it receives no per-tick work | `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | Time passing moves no population: a year of logical days leaves the count at the identities | `SettlementPopulationAuthorityTest`, `SimulationDataRoundTripTest` |
@@ -1846,6 +1858,49 @@ pre-upgrade world had, plus exactly the fixtures created above.
 - **What the world was left with, and what it was not.** Persons 178–186 and household 5 remain in the
 `world-coverage` copy, as the E4.3, F5, A1 and A2 runs left their own; the pre-upgrade file is beside it
 as `simulation.dat.a4.3-backup`; `server.properties` was left as found; the server was stopped cleanly.
+
+### A4.4.2 optional human names, on a real server (2026-09-28)
+
+Two boots and one restart on the same `world-coverage` world, headless with nobody connected and driven
+over RCON, after backing the file up (`simulation.dat.a4.4.2-backup`, the pre-upgrade schema-21 file). It
+exists because A4.4.2 changed the schema, the persistence shape and the presentation at once, and because
+the property worth watching is again negative: **a migration that could have made 186 people unknown and
+had to make none of them so.**
+
+- **It upgraded once, and it changed no person.** `Upgraded simulation data from schema v21 to v22`, then
+`data schema v22, 4 settlement(s), 186 person(s), 0 building(s), 5 household(s), 18 historical fact(s),
+5 subsystem(s), seed=424242, population correction(s)=0`. The identity count, the fact count and every
+settlement are the pre-upgrade world's, and **no population correction** — the check a change to a Person
+field could most easily have caused.
+- **Every one of the 186 legacy names was read back, and none was unknown.** All 186 were probed with
+`person info` over RCON: **0 unknown**, 80 distinct names, with the duplicates intact — `Settler` ×99,
+`Extra` ×5, `Mixed` ×4, `A4Male` ×2. That last line is the evidence for two claims at once: a migration
+that "tidied" names would have had to resolve ninety-nine identical ones, and nothing in the model treats a
+name as a key. **Zero accidental unknown conversions** is the direct negative result the step existed to
+avoid.
+- **A known name renders as itself and nothing prints a container.** `person info 178` reads
+`name: A4Male` and `biological sex: male` under a `Person 178` heading, so identity and metadata stay
+visibly separate. No output anywhere contained `Optional[`.
+- **`/save-all` was durable and the restart upgraded nothing.** The status line read
+`schema: v22 in the save state, v22 written by this build`; the shutdown committed by promoting a prepared
+file (generation 2) and then by a synchronous preparation (generation 3); and the next boot reported
+`data schema v22, 186 person(s), 18 historical fact(s)` with **no second `Upgraded` line** and
+`population correction(s)=0`. The same 186 names came back: **0 unknown, 80 distinct, the same duplicate
+counts**.
+- **What this server could not show, and why that is the right answer.** No unnamed person exists in this
+world, and **none was created for the occasion** — there is no operator command that makes one, and adding
+one to demonstrate a schema feature would be exactly the ceremony this repository refuses. The unnamed
+case is covered where it can actually be run: `OptionalPersonNameTest` for creation, birth, refusal and
+history, the `SimulationDataCodecTest` schema-22 round trip, and `PersonProjectorLabelTest` for the
+entity label. What the live world establishes is the half it alone can: that a real schema-21 file upgrades
+to 22 with **every name intact** and survives a restart unchanged.
+- **The label never reached the file.** Because no person is unnamed here, the strongest available check
+is the negative one: after a full upgrade, save and restart cycle, the set of distinct names is the same 80
+with the same multiplicities, so **no `Person #<id>` was written into any person** — a fallback that had
+leaked into the record would have shown up as 186 new distinct names.
+- **What the world was left with, and what it was not.** The world is unchanged except for the schema
+stamp; the pre-upgrade file is beside it as `simulation.dat.a4.4.2-backup`; `server.properties` was left as
+found; the server was stopped cleanly.
 
 ## What these layers have already caught
 

@@ -195,7 +195,7 @@ class DemographicCoverageTest {
         assertEquals(1L, coverage.unhouseholdedLiving());
         assertEquals(1L, coverage.householdFoodConsumers());
         assertEquals(1L, world.dailyFoodDemandOf(settlementId));
-        assertEquals("Berta", world.persons().find(dies).orElseThrow().name(),
+        assertEquals(Optional.of("Berta"), world.persons().find(dies).orElseThrow().name(),
                 "the dead person's record keeps their name and their life state");
     }
 

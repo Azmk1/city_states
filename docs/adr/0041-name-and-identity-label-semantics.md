@@ -271,3 +271,57 @@ person whose name nobody knows.**
   belong to a cultural system with its own caller, and none of which is smuggled in by a
   plausible-looking constant. A person whose name is unknown today may be named tomorrow, and nothing
   in this decision forecloses it.
+
+## A4.4.2 as built
+
+`COMPLETE / FROZEN`, Roadmap II / Campaign A. **This ADR remains governing** — the implementation went no
+further than the research above specified, so there is no second ADR. This section records what the code
+actually does, and exists so a later reader does not have to re-derive it from the diff.
+
+- **The field is `Optional<String> name` and there is no second field.** Not a technical label, not a
+  display label, not a placeholder, not an `UNKNOWN` constant. The `Person #<id>` form a surface shows for
+  somebody it cannot name is derived from `PersonId` at render time and stored nowhere.
+- **Validation is unchanged for a name that is present, and the presence/absence distinction is
+  load-bearing.** `Person.validateName` strips, refuses blank, refuses more than 64 characters and refuses
+  control characters — all exactly as before. `Optional.of("")` is **refused**, not read as unknown: a
+  caller that says "this person is called the empty string" has made a mistake, and silently converting that
+  mistake into a truthful-looking absence would hide it. Unknown is stated structurally. A null `Optional`
+  is refused like any other record component.
+- **Schema 22, and the step from 21 is a stamp and nothing else.** `people[].name` is written only when
+  there is one, because the absence *is* the meaning. The 21 → 22 step hands back the same people list
+  untouched: a schema-21 world was one in which no person was ever unnamed, so every name stays known and
+  exactly as written, and nothing is invented, completed or normalised. A name that is present but blank,
+  over-long or control-bearing still fails to build a `Person`.
+- **The `String` overloads on the creation methods are the operator-assertion path, not a second
+  representation.** `Persons.create`, `Persons.createBorn`, `WorldSimulation.createPerson` and
+  `birthPerson` each keep a form taking a `String` and each have the `Optional` form beside it. The
+  `String` form wraps what the caller supplied and invents nothing; it exists so that an operator
+  command that requires a name does not have to wrap it by hand. **`PersonDraft` and
+  `DemographicTransition.Birth` have no such form** — a draft is a rule's assertion, and a rule that has
+  nothing to say passes an explicit absence.
+- **The birth transaction is unchanged but for the argument's type, and no condition requires a name.** An
+  unnamed birth commits identity, biological sex, parents, household, population and `PersonBorn` in the
+  same atomic transaction a named one does; a refused one consumes no id, no membership, no count and no
+  fact; and a blank present name is refused rather than quietly becoming an unnamed birth.
+- **`PersonBorn` is unchanged at `(at, newborn)`.** The name rides inside the newborn snapshot that was
+  always there, so there is no second copy for history to disagree with, and an unnamed birth is recorded
+  as unnamed. No derived label reaches a record or a fact.
+- **The projection stays one-way.** `PersonProjector` shows a named person their name and an unnamed one a
+  label derived from their id. Nothing anywhere reads an entity's custom name back, and
+  `PersonProjectionMetadata` still carries only `(PersonId, projectionEpoch)`, so a label cannot become
+  canonical truth.
+- **The operator surface is deliberately unchanged in ergonomics.** `person create`, `person cohort` and
+  `person birth` still require a `<name>`; no `unknown` keyword was added to a command, because no operator
+  workflow needed one. `person info` prints `name: unknown` in the same place a name would be, and a
+  sentence that needs to refer to somebody prints `Person #<id> (name unknown)`.
+- **Uniqueness was not introduced and is not wanted.** The A4.4.1 audit found no index, no lookup, no
+  uniqueness rule and no reader; the dev world finishes this slice with 99 people called `Settler` and
+  `PersonId` is the identity.
+- **No rename exists and none was added.** There is still no `withName`, no `rename` and no `assignName`,
+  and a known name is as immutable as it was before. A4.4.1 left revision undecided on purpose, and
+  nothing here pre-empts it.
+- **The cost, carried forward from the A4.4.1 measurement rather than re-measured:** the present
+  `Optional` wrapper costs about **16 B** per person against the required-`String` shape, and an unnamed
+  person retains about **48.9 B less** than today's world because no `String` is kept alive. At a million
+  identities that is a net saving for any world where a meaningful share of people are unnamed, and
+  **ADR-0030's sparse-storage trigger does not fire** either way.

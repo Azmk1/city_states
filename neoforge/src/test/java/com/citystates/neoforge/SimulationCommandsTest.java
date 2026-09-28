@@ -2,6 +2,7 @@ package com.citystates.neoforge;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -577,6 +578,40 @@ class SimulationCommandsTest {
                 + " identities. Beyond them, the 6 unhouseholded living identities and any aggregate"
                 + " population the living identities do not represent are outside the FOOD model,"
                 + " so this is not whole-settlement coverage"), summary);
+    }
+
+    @Test
+    void aPersonTheModelCannotNameIsReportedHonestlyRatherThanWithAPlaceholder() {
+        WorldSimulation simulation = grownWorld();
+        var named = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        var unnamed = simulation.createPerson(Optional.empty(), SettlementId.of(1L), Optional.empty());
+
+        String namedInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, named.id()));
+        String unnamedInfo = String.join("\n", SimulationCommands.personInfoLines(simulation, unnamed.id()));
+
+        assertTrue(namedInfo.contains("name: Lucia"), namedInfo);
+        assertTrue(unnamedInfo.contains("name: unknown"), unnamedInfo);
+        assertFalse(unnamedInfo.contains("Person #"),
+                "the id-derived reference belongs in a sentence that already carries the id, not in"
+                        + " the name field, where it would read as a name somebody has\n" + unnamedInfo);
+        assertFalse(unnamedInfo.contains("Optional["),
+                "a diagnostic must never print a Java container\n" + unnamedInfo);
+        assertTrue(unnamedInfo.contains("Person " + unnamed.id().value()),
+                "and the person is still unambiguously referable by the id that identifies them\n"
+                        + unnamedInfo);
+    }
+
+    @Test
+    void anIdDerivedReferenceIsOnlyEverDerivedAtRenderTime() {
+        WorldSimulation simulation = grownWorld();
+        var unnamed = simulation.createPerson(Optional.empty(), SettlementId.of(1L), Optional.empty());
+
+        String reference = SimulationCommands.nameOrIdReference(unnamed);
+
+        assertEquals("Person #" + unnamed.id().value() + " (name unknown)", reference);
+        assertTrue(unnamed.name().isEmpty(),
+                "asking how to refer to somebody does not give them a name; the string this returns"
+                        + " is a sentence fragment and is stored nowhere");
     }
 
     @Test

@@ -76,7 +76,7 @@ class BirthTest {
 
         assertEquals(PersonId.of(3L), born.id(), "one identity was allocated");
         assertEquals(3, simulation.persons().size(), "exactly one person was created");
-        assertEquals("Giulia", born.name());
+        assertEquals(Optional.of("Giulia"), born.name());
         assertEquals(AQUILEIA, born.settlementId(), "the newborn belongs to the household's settlement");
         assertEquals(Optional.of(SimulationTime.of(1_234L)), born.birthAt(),
                 "a birth happens at the current tick, never at a caller's choice");
@@ -352,9 +352,9 @@ class BirthTest {
         List<Person> before = simulation.persons().all();
 
         assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
-                "Giulia", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id(), PersonId.of(99L)), Optional.empty()));
+                Optional.of("Giulia"), AQUILEIA, SimulationTime.of(10L), List.of(lucia.id(), PersonId.of(99L)), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
-                "  ", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id()), Optional.empty()));
+                Optional.of("  "), AQUILEIA, SimulationTime.of(10L), List.of(lucia.id()), Optional.empty()));
 
         assertEquals(before, simulation.persons().all(), "a refused commit writes no person");
         assertEquals(PersonId.of(2L), simulation.createPerson("Marco", AQUILEIA, Optional.empty()).id(),

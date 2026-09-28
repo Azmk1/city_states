@@ -213,10 +213,10 @@ class MeasureDirtyStateCostTest {
     private static IdentityScaleFixture.Lists renamed(IdentityScaleFixture.Lists lists, int index) {
         List<Person> people = new ArrayList<>(lists.people());
         Person original = people.get(index);
-        people.set(index, new Person(original.id(), original.name() + " II", original.settlementId(),
-                original.alive(), original.projectionEpoch(), original.projectionActive(),
-                original.parents(), original.canonicalSpouse(), original.birthAt(),
-                original.location(), original.occupation()));
+        people.set(index, new Person(original.id(), original.name().orElseThrow() + " II",
+                original.settlementId(), original.alive(), original.projectionEpoch(),
+                original.projectionActive(), original.parents(), original.canonicalSpouse(),
+                original.birthAt(), original.location(), original.occupation()));
         return new IdentityScaleFixture.Lists(lists.settlements(), List.copyOf(people),
                 lists.households(), lists.buildings(), lists.history());
     }

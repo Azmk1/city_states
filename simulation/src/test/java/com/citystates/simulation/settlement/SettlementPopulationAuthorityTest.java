@@ -96,7 +96,7 @@ class SettlementPopulationAuthorityTest {
         assertEquals(0L, population(world, RAVENNA));
 
         List<Person> cohort = world.createPeople(List.of(
-                new PersonDraft("Aulus", AQUILEIA, Optional.empty()), new PersonDraft("Berta", AQUILEIA, Optional.empty())));
+                new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Berta"), AQUILEIA, Optional.empty())));
         assertEquals(2L, population(world, AQUILEIA), "two living identities are two people");
         assertEquals(0L, population(world, RAVENNA), "and the other settlement heard nothing");
 
@@ -135,8 +135,8 @@ class SettlementPopulationAuthorityTest {
     @Test
     void nothingButALivingIdentityMovesTheCount() {
         WorldSimulation world = world(500L, AQUILEIA);
-        List<Person> people = world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA, Optional.empty()),
-                new PersonDraft("Berta", AQUILEIA, Optional.empty()), new PersonDraft("Corvus", AQUILEIA, Optional.empty())));
+        List<Person> people = world.createPeople(List.of(new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Berta"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Corvus"), AQUILEIA, Optional.empty())));
         long settled = population(world, AQUILEIA);
         assertEquals(3L, settled);
 
@@ -181,8 +181,8 @@ class SettlementPopulationAuthorityTest {
         assertAgrees(world, AQUILEIA);
         assertAgrees(world, RAVENNA);
 
-        List<Person> cohort = world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA, Optional.empty()),
-                new PersonDraft("Berta", AQUILEIA, Optional.empty())));
+        List<Person> cohort = world.createPeople(List.of(new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Berta"), AQUILEIA, Optional.empty())));
         assertAgrees(world, AQUILEIA);
         world.createPerson("Corvus", RAVENNA, Optional.empty());
         assertAgrees(world, RAVENNA);
@@ -288,10 +288,10 @@ class SettlementPopulationAuthorityTest {
     void aYearOfDaysWithNoDemographicEventNeitherGrowsNorShrinksThePopulation() {
         WorldSimulation world = world(500L, AQUILEIA);
         List<Person> people = world.createPeople(List.of(
-                new PersonDraft("Aulus", AQUILEIA, Optional.empty()), new PersonDraft("Berta", AQUILEIA, Optional.empty()),
-                new PersonDraft("Corvus", AQUILEIA, Optional.empty()), new PersonDraft("Daria", AQUILEIA, Optional.empty()),
-                new PersonDraft("Egnatius", AQUILEIA, Optional.empty()), new PersonDraft("Fausta", AQUILEIA, Optional.empty()),
-                new PersonDraft("Gaius", AQUILEIA, Optional.empty())));
+                new PersonDraft(Optional.of("Aulus"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Berta"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Corvus"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Daria"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Egnatius"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("Fausta"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("Gaius"), AQUILEIA, Optional.empty())));
         assertEquals(7L, population(world, AQUILEIA));
 
         for (long day = 0L; day < 365L; day++) {
@@ -324,8 +324,8 @@ class SettlementPopulationAuthorityTest {
     @Test
     void deadIdentitiesAreNeverLivingPopulationAndTheCountNeverFallsBelowZero() {
         WorldSimulation world = world(0L, AQUILEIA);
-        List<Person> people = world.createPeople(List.of(new PersonDraft("A", AQUILEIA, Optional.empty()),
-                new PersonDraft("B", AQUILEIA, Optional.empty()), new PersonDraft("C", AQUILEIA, Optional.empty())));
+        List<Person> people = world.createPeople(List.of(new PersonDraft(Optional.of("A"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("B"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("C"), AQUILEIA, Optional.empty())));
         assertTrue(world.recordLogicalDeath(people.get(0).id()));
 
         DemographicCoverage coverage = coverage(world, AQUILEIA);
@@ -383,8 +383,8 @@ class SettlementPopulationAuthorityTest {
     private static WorldSimulation mismatched(long count) {
         WorldSimulation world = world(500L, AQUILEIA);
         List<Person> created = world.createPeople(List.of(
-                new PersonDraft("A", AQUILEIA, Optional.empty()), new PersonDraft("B", AQUILEIA, Optional.empty()),
-                new PersonDraft("C", AQUILEIA, Optional.empty()), new PersonDraft("D", AQUILEIA, Optional.empty())));
+                new PersonDraft(Optional.of("A"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("B"), AQUILEIA, Optional.empty()),
+                new PersonDraft(Optional.of("C"), AQUILEIA, Optional.empty()), new PersonDraft(Optional.of("D"), AQUILEIA, Optional.empty())));
         Household household = world.createHousehold(AQUILEIA);
         world.addHouseholdMember(household.id(), created.get(0).id());
         world.addHouseholdMember(household.id(), created.get(1).id());

@@ -100,7 +100,7 @@ final class PersonProjector {
         npc.setSilent(true);
         npc.setInvulnerable(true);
         npc.setPersistenceRequired();
-        npc.setCustomName(Component.literal(person.name()));
+        npc.setCustomName(Component.literal(projectionLabel(person)));
         npc.setCustomNameVisible(true);
         new PersonProjectionMetadata(person.id(), person.projectionEpoch()).writeTo(npc.getPersistentData());
 
@@ -120,6 +120,28 @@ final class PersonProjector {
     /** True only for a projection currently owned by the automatic interest policy. */
     boolean isAutomaticProjection(PersonId id) {
         return automaticProjectionIds.contains(Objects.requireNonNull(id, "id"));
+    }
+
+    /**
+     * The label an entity shows above a projected person.
+     *
+     * <p><b>What this is not.</b> It is not canonical state, it is not the person's name, and it is
+     * never read back: the only thing that links an entity to a person is
+     * {@link PersonProjectionMetadata}, which holds an id and a projection epoch and nothing else.
+     * Nothing in this class, in {@code PersonProjectionMetadata} or anywhere else reads an entity's
+     * custom name, so a name on an entity cannot become logical truth — the projection stays the
+     * one-way reconciliation it has always been.
+     *
+     * <p>When the person has a name it is shown, unchanged. When they do not, the entity is labelled
+     * with a reference <b>derived from their {@link PersonId}</b>, because a villager standing in a
+     * field with nothing above it is indistinguishable from every other unlabelled villager and an
+     * operator materialising people to look at them needs to tell them apart. The derived form is a
+     * rendering decision made in the adapter, at materialisation time, and it is deliberately not
+     * mirrored back into the person, the history, the save file or any command
+     * ({@code docs/adr/0041-name-and-identity-label-semantics.md}).
+     */
+    static String projectionLabel(Person person) {
+        return person.name().orElseGet(() -> "Person #" + person.id().value());
     }
 
     void acquireAutomatic(PersonId id) {

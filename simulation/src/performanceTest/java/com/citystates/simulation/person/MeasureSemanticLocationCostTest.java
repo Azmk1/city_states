@@ -263,7 +263,7 @@ class MeasureSemanticLocationCostTest {
             Person base = located.get(memberIndex);
             located.set(memberIndex, new Person(base.id(), base.name(), base.settlementId(), base.alive(),
                     base.projectionEpoch(), base.projectionActive(), base.parents(), base.canonicalSpouse(),
-                    base.birthAt(), PersonLocation.atHome(HouseholdId.of(householdId))));
+                    base.birthAt(), PersonLocation.atHome(HouseholdId.of(householdId)), Occupation.UNASSIGNED, base.biologicalSex()));
         }
         // One shared home anchor in the measured fixture makes relevance comparisons cheap and stable.
         buildings.set(buildings.size() - 1, new Building(lastHome.id(), lastHome.type(), lastHome.settlementId(),

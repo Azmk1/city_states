@@ -106,9 +106,15 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       occupation, a settlement and a creation order are all evidence of who somebody is and of
      *       nothing about their body, so no value is inferred for anybody and the field's absence is
      *       the honest reading — see {@code docs/adr/0040-reproductive-identity.md}.
+     *   <li><b>22</b> — makes each person's name <b>optional</b>, where its absence means the model
+     *       does not know what that person is called. A legacy name was mandatory, so every legacy
+     *       name stays <b>known and exactly as written</b>: this step never invents an absent one and
+     *       never rewrites a present one into anything else. Identity is unaffected — a name was
+     *       never how the model referred to a person, and {@code PersonId} still is — see
+     *       {@code docs/adr/0041-name-and-identity-label-semantics.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 21;
+    public static final int CURRENT_VERSION = 22;
 
     public SimulationData {
         if (tick < 0L) {

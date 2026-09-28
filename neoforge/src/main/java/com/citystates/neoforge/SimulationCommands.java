@@ -444,8 +444,8 @@ public final class SimulationCommands {
             Person person = simulation.createPerson(name, settlementId, sex);
             activeSave(source);
             return reply(source, List.of(
-                    "Created person " + person.id().value() + " \"" + person.name()
-                            + "\" in settlement " + settlementId.value() + ".",
+                    "Created person " + person.id().value() + " " + nameOrIdReference(person)
+                            + " in settlement " + settlementId.value() + ".",
                     "Biological sex recorded as " + biologicalSexLine(person.biologicalSex())
                             + " — a biological classification, not a capability and not a gender.",
                     "The logical person is persistent and currently has no physical entity."));
@@ -466,6 +466,14 @@ public final class SimulationCommands {
      * same word reads the same way in a command and on a person.
      */
     private static final String UNKNOWN_SEX_ARGUMENT = "unknown";
+
+    /**
+     * How a diagnostic prints a person whose name the model does not know.
+     *
+     * <p>Deliberately the same word the biological classification uses for its own unknown, so an
+     * operator reads one vocabulary for "the model has no record of this" rather than learning two.
+     */
+    private static final String UNKNOWN_NAME_LABEL = "unknown";
 
     /**
      * The biological classifications a creation command accepts, and the one word that means "the
@@ -541,7 +549,7 @@ public final class SimulationCommands {
         }
         List<PersonDraft> drafts = new ArrayList<>(count);
         for (int index = 1; index <= count; index++) {
-            drafts.add(new PersonDraft(name + " " + index, settlementId, sex));
+            drafts.add(new PersonDraft(Optional.of(name + " " + index), settlementId, sex));
         }
         try {
             List<Person> created = simulation.createPeople(drafts);
@@ -591,7 +599,7 @@ public final class SimulationCommands {
             Person born = simulation.birthPerson(name, sex, firstParentId, secondParentId, householdId);
             activeSave(source);
             return reply(source, List.of(
-                    "Person " + born.id().value() + " \"" + born.name() + "\" was born at tick "
+                    "Person " + born.id().value() + " " + nameOrIdReference(born) + " was born at tick "
                             + born.birthAt().orElseThrow().tick() + " in settlement "
                             + born.settlementId().value() + ".",
                     "Parents: person " + firstParentId.value() + " and person "
@@ -916,7 +924,7 @@ public final class SimulationCommands {
         Person dead = simulation.persons().find(id).orElseThrow();
         activeSave(source);
         return reply(source, List.of(
-                "Person " + dead.id().value() + " \"" + dead.name() + "\" died at tick "
+                "Person " + dead.id().value() + " " + nameOrIdReference(dead) + " died at tick "
                         + simulation.tickCount() + ".",
                 "The death was logical: no entity, chunk or player was involved, and exactly one death"
                         + " fact was recorded at the current tick.",
@@ -939,7 +947,7 @@ public final class SimulationCommands {
                     .materialize(active, source.getLevel(), position, id);
             Entity entity = result.entity();
             String common = "person " + result.person().id().value()
-                    + " \"" + result.person().name() + "\", projection epoch "
+                    + " " + nameOrIdReference(result.person()) + ", projection epoch "
                     + result.person().projectionEpoch() + ", entity UUID " + entity.getUUID();
             return reply(source, result.created()
                     ? List.of("Materialized " + common + " at " + position.toShortString() + ".",
@@ -1564,7 +1572,7 @@ public final class SimulationCommands {
             }
             return List.of(
                     "Person " + person.id().value(),
-                    "  name: " + person.name(),
+                    "  name: " + nameOrUnknown(person),
                     "  settlement: " + person.settlementId().value(),
                     "  semantic location: " + personLocationLine(person.location()),
                     "  routine: " + routineLine(simulation, person),
@@ -1694,6 +1702,46 @@ public final class SimulationCommands {
      * hidden: a household keeps the identity of somebody who has died, and reporting a dead member
      * as a missing person would be the wrong kind of reassuring.
      *
+     */
+    /**
+     * A person's name for a diagnostic that has a field for one.
+     *
+     * <p>An unknown name prints as {@code unknown}, honestly and in the same place a name would
+     * have been. It is never blank, never a placeholder and never the word the person is actually
+     * called — a person called "Unknown" is indistinguishable here, which is the price of a
+     * human-readable diagnostic line and not a reason to write a fabricated name into the record.
+     */
+    static String nameOrUnknown(Person person) {
+        return person.name().orElse(UNKNOWN_NAME_LABEL);
+    }
+
+    /**
+     * A person's name, or an id-derived reference when they have none.
+     *
+     * <p><b>The {@code Person #186} form is derived from {@link PersonId} here, at render time, and
+     * written nowhere.</b> It is not a name, it is not persisted, it is not in any history fact and
+     * it is not the person's identity: it exists so that a reply about somebody the model cannot
+     * name is still unambiguous, and a surface that stores what this returns would be creating the
+     * second representation
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md} refuses. The id is already in
+     * every reply this is embedded in, so the label adds the one thing missing: it says the absence
+     * is an absence rather than a blank.
+     */
+    static String nameOrIdReference(Person person) {
+        return person.name()
+                .map(name -> "\"" + name + "\"")
+                .orElse("Person #" + person.id().value() + " (name unknown)");
+    }
+
+    /**
+     * The residence chain of a household, in the order an operator reads it.
+     *
+     * <p>Members are listed in membership order with their names, because an id is what the model
+     * stores and a name is what an operator recognises — and with {@code unknown} where the model has
+     * none, which is the same word the rest of the diagnostics use. A dead member is listed as dead
+     * rather than hidden: a household keeps the identity of somebody who has died, and reporting a
+     * dead member as a missing person would be the wrong kind of reassuring.
+     *
      * <p>The home is reported with the building's type and, if it still exists, nothing else — the
      * household knows a building id and the building knows where it is, which is the whole of the
      * residence chain. A home that the world no longer holds is reported as missing rather than
@@ -1708,7 +1756,8 @@ public final class SimulationCommands {
             for (PersonId member : household.members()) {
                 lines.add("    person " + member.value() + " "
                         + simulation.persons().find(member)
-                                .map(person -> person.name() + " (" + (person.alive() ? "alive" : "dead") + ")")
+                                .map(person -> nameOrUnknown(person) + " ("
+                                        + (person.alive() ? "alive" : "dead") + ")")
                                 .orElse("missing"));
             }
             lines.add("  home: " + household.home()

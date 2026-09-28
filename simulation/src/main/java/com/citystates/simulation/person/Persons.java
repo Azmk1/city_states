@@ -70,7 +70,7 @@ public final class Persons {
             Person previous = restoredById.putIfAbsent(person.id(), person);
             if (previous != null) {
                 throw new IllegalArgumentException("duplicate person id: " + person.id()
-                        + " (already held by " + previous.name() + ")");
+                        + " (already held by " + describe(previous) + ")");
             }
             restoredInOrder.add(person);
             highestId = Math.max(highestId, person.id().value());
@@ -90,6 +90,22 @@ public final class Persons {
      * See {@link PersonDraft} for why there is no overload that picks one.
      */
     public Person create(String name, SettlementId settlementId, Optional<BiologicalSex> biologicalSex) {
+        return create(Optional.of(name), settlementId, Optional.empty(), biologicalSex);
+    }
+
+    /**
+     * Creates one person whose human name the caller either states or does not know.
+     *
+     * <p>The name is an {@link Optional} for the same reason the biological sex is, and the same
+     * reason it is a <i>required argument</i> rather than a defaulted one: whoever is asserting a new
+     * person says what is recorded about them, and saying "the model does not know what this person
+     * is called" is a real answer this method accepts rather than a gap it fills. There is deliberately
+     * no overload that invents a name, and none that derives one from the id — a display label is
+     * something a surface derives at render time, never something the model stores
+     * ({@code docs/adr/0041-name-and-identity-label-semantics.md}).
+     */
+    public Person create(Optional<String> name, SettlementId settlementId,
+            Optional<BiologicalSex> biologicalSex) {
         return create(name, settlementId, Optional.empty(), biologicalSex);
     }
 
@@ -105,10 +121,17 @@ public final class Persons {
     public Person create(String name, SettlementId settlementId, SimulationTime birthAt,
             Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(birthAt, "birthAt");
+        return create(Optional.of(name), settlementId, Optional.of(birthAt), biologicalSex);
+    }
+
+    /** The birth-known form of the name-optional creation path, for a caller that has both. */
+    public Person create(Optional<String> name, SettlementId settlementId, SimulationTime birthAt,
+            Optional<BiologicalSex> biologicalSex) {
+        Objects.requireNonNull(birthAt, "birthAt");
         return create(name, settlementId, Optional.of(birthAt), biologicalSex);
     }
 
-    private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt,
+    private Person create(Optional<String> name, SettlementId settlementId, Optional<SimulationTime> birthAt,
             Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(settlementId, "settlementId");
         Objects.requireNonNull(biologicalSex, "biologicalSex");
@@ -201,7 +224,7 @@ public final class Persons {
      * @throws IllegalArgumentException if a parent id names no person, or the record itself is
      *     invalid (name, birth time, or parent list shape)
      */
-    public Person createBorn(String name, SettlementId settlementId, SimulationTime birthAt,
+    public Person createBorn(Optional<String> name, SettlementId settlementId, SimulationTime birthAt,
             List<PersonId> parents, Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(settlementId, "settlementId");
         Objects.requireNonNull(birthAt, "birthAt");
@@ -908,6 +931,20 @@ public final class Persons {
 
     private static String describe(Optional<PersonId> spouse) {
         return spouse.map(id -> Long.toString(id.value())).orElse("none");
+    }
+
+    /**
+     * How a person is named inside a storage-level message.
+     *
+     * <p>An unnamed person prints as {@code person <id>}, not as a blank and not as a derived
+     * {@code Person #<id>} label that could be mistaken for a name somebody has. The id is already
+     * the identity, so it is the honest thing to print
+     * ({@code docs/adr/0041-name-and-identity-label-semantics.md}).
+     */
+    private static String describe(Person person) {
+        return person.name()
+                .map(name -> "\"" + name + "\" (person " + person.id().value() + ")")
+                .orElse("person " + person.id().value() + " (name unknown)");
     }
 
     /** Preserve insertion order in the lookup snapshot as well as in {@link #ordered}. */

@@ -949,9 +949,16 @@ not sparse *detail*, it is one field every person either has or honestly lacks.
 
 **What this section does not claim.** The **on-disk** cost is not measured: the file is written compressed,
 so the uncompressed arithmetic (a 4-character key plus a name per person) is not the figure that reaches a
-disk, and a guess is recorded as a guess rather than dressed as a measurement. And the numbers are **prices,
-not commitments**: ADR-0041 decides that a person's name *may* be unknown, and A4.4.2 is the slice that
-builds it, so these rows describe a record that does not exist yet.
+disk, and a guess is recorded as a guess rather than dressed as a measurement.
+
+**A4.4.2 built the shape these rows priced, and did not re-measure.** The figures stand as written, and
+`PersonNameRepresentationShapeTest` now **asserts** that the record component really is `Optional<String>`
+— so if a later slice changes how a name is held, the run fails and these numbers must be re-measured
+rather than quoted. The implemented arithmetic is therefore: a world in which every person is named costs
+**+16.1 B per identity, +15.32 MiB at a million** against what it cost last era; a world in which a
+meaningful share of people are unnamed is **cheaper than the world this build had before A4.4.2**, by
+48.9 B each. The declared heap capacity is unchanged and ADR-0030's sparse-storage trigger still does not
+fire.
 
 ## Measured: a semantic location is a field read and a three-hop resolve
 

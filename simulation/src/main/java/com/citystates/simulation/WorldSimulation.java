@@ -475,6 +475,22 @@ public final class WorldSimulation {
      */
     public Person createPerson(String name, SettlementId settlementId,
             Optional<BiologicalSex> biologicalSex) {
+        return createPerson(Optional.of(name), settlementId, biologicalSex);
+    }
+
+    /**
+     * Creates one person whose human name the caller either states or does not know.
+     *
+     * <p>{@code Optional.empty()} means exactly one thing: <b>the model does not know what this
+     * person is called.</b> It is not a request for a generated name, and nothing here produces one
+     * from the id, the settlement, the household or the clock — a person without a name is a person
+     * the world has no name for, and that is a state the model can hold honestly
+     * ({@code docs/adr/0041-name-and-identity-label-semantics.md}). {@link PersonId} is unaffected
+     * and remains the whole of machine identity.
+     */
+    public Person createPerson(Optional<String> name, SettlementId settlementId,
+            Optional<BiologicalSex> biologicalSex) {
+        Objects.requireNonNull(name, "name");
         Objects.requireNonNull(settlementId, "settlementId");
         if (!context.settlements().find(settlementId).isPresent()) {
             throw new IllegalArgumentException("no settlement with id " + settlementId.value());
@@ -579,6 +595,17 @@ public final class WorldSimulation {
      * same window yields the same value whether or not the commit succeeds, and a restart cannot
      * produce a second opportunity. See {@code docs/adr/0040-reproductive-identity.md}.
      *
+     * <p><b>The newborn's name is the caller's, and an unknown name is a legitimate one.</b> The
+     * transaction records what it is told and never invents: a caller that states no name gets a
+     * person the model does not know the name of, which is the honest state for a child a fertility
+     * rule created and a placeholder would have been a lie. **No condition of this transaction
+     * requires a name** — the household, the parents, their distinctness and their liveness are the
+     * conditions, exactly as before — and a refused birth consumes no identity either way, so an
+     * unnamed proposal that is refused leaves nothing behind at all. The newborn remains referable by
+     * {@link PersonId} and by nothing else, and a surface that needs a label for them derives one
+     * from it at display time. See
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     *
      * <p><b>The dead-parent rule, stated rather than implied:</b> a dead person cannot be recorded as
      * a parent of somebody born later. A death is final and a person who has died cannot be part of a
      * birth that happens after it; the model's other rule about the dead points the same way, because
@@ -589,8 +616,16 @@ public final class WorldSimulation {
      * @throws IllegalArgumentException if the household or either parent is unknown, the parents are
      *     the same person or either is dead, or history cannot accept a fact dated now
      */
-    public Person birthPerson(String name, Optional<BiologicalSex> biologicalSex, PersonId firstParentId,
+    public Person birthPerson(String name, Optional<BiologicalSex> biologicalSex,
+            PersonId firstParentId, PersonId secondParentId, HouseholdId householdId) {
+        Objects.requireNonNull(name, "name");
+        return birthPerson(Optional.of(name), biologicalSex, firstParentId, secondParentId, householdId);
+    }
+
+    public Person birthPerson(Optional<String> name, Optional<BiologicalSex> biologicalSex,
+            PersonId firstParentId,
             PersonId secondParentId, HouseholdId householdId) {
+        Objects.requireNonNull(name, "name");
         Objects.requireNonNull(firstParentId, "firstParentId");
         Objects.requireNonNull(secondParentId, "secondParentId");
         Objects.requireNonNull(householdId, "householdId");

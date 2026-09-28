@@ -369,7 +369,7 @@ class SemanticLocationTest {
     private static Person personAtLocation(Person person, PersonLocation location) {
         return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
                 person.projectionEpoch(), person.projectionActive(), person.parents(), person.canonicalSpouse(),
-                person.birthAt(), location);
+                person.birthAt(), location, Occupation.UNASSIGNED, person.biologicalSex());
     }
 
     private record Fixture(WorldSimulation simulation, Settlement settlement, Person resident,

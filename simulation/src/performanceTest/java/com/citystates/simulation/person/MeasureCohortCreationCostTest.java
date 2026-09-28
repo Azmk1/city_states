@@ -248,7 +248,7 @@ class MeasureCohortCreationCostTest {
         List<PersonDraft> drafts = new ArrayList<>(size);
         for (int index = 1; index <= size; index++) {
             long id = existing + index;
-            drafts.add(new PersonDraft("P" + id, settlementOf(id), Optional.empty()));
+            drafts.add(new PersonDraft(Optional.of("P" + id), settlementOf(id), Optional.empty()));
         }
         return drafts;
     }

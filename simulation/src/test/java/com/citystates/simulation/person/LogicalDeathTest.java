@@ -77,7 +77,7 @@ class LogicalDeathTest {
 
         Person dead = simulation.persons().find(lucia.id()).orElseThrow();
         assertEquals(lucia.id(), dead.id());
-        assertEquals("Lucia", dead.name());
+        assertEquals(Optional.of("Lucia"), dead.name());
         assertEquals(AQUILEIA, dead.settlementId());
         assertFalse(dead.alive(), "death is terminal");
         assertFalse(dead.projectionActive());
@@ -286,7 +286,7 @@ class LogicalDeathTest {
         assertEquals(0L, neverProjected.projectionEpoch());
         assertEquals(new Person(materializedDeath.id(), materializedDeath.name(),
                         materializedDeath.settlementId(), false, 0L, false, materializedDeath.parents(),
-                        materializedDeath.canonicalSpouse(), materializedDeath.birthAt()),
+                        materializedDeath.canonicalSpouse(), materializedDeath.birthAt(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, materializedDeath.biologicalSex()),
                 neverProjected, "everything but the fencing token is the same terminal state");
     }
 
