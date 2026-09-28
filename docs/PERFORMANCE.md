@@ -881,6 +881,104 @@ rather than the minutes A4.1 projected.
 See [ADR-0039](adr/0039-fertility-v1.md) point 10, which specified the batch and implemented nothing, and
 [ADR-0042](adr/0042-batched-canonical-birth.md), which is the batch.
 
+### Re-measured 2026-09-28, same machine, and the figures above stand
+
+Running the same harness again for A4.6 gave a **faster** million-identity batch than the paragraph above
+records for the same day. Nothing about the environment changed — same CPU, same 4 GiB heap, same
+harness, same code — so this is machine state, and it is recorded here rather than substituted for
+anything, because a measurement that gets overwritten when it disagrees with a later one is worth
+nothing.
+
+| 1M window | recorded above, A4.5 | re-measured for A4.6 | allocation, both |
+| ---: | ---: | ---: | ---: |
+| k = 1 | 587.1 ms | 229.6 ms | 183.0 MiB |
+| k = 10 | 471.5 ms | 315.8 ms | 183.1 MiB |
+| k = 100 | 650.0 ms | 212.3 ms | 183.2 MiB |
+
+The **allocation** figures reproduce exactly and so does the ratio the harness asserts (1.0 / 10.0 /
+99.9), because those are structural rather than temporal; the 100k k=1,000 speedup reproduces closely
+too (834× against 870×). Only the wall-clock moved, and it moved in the direction that makes the
+bottleneck *smaller*. The honest summary is **0.2–0.6 seconds at a million identities depending on the
+day**, a stable 183 MiB either way, and no conclusion in either record turning on the difference.
+[ADR-0043](adr/0043-fertility-v1-policy.md) takes its snapshot-rebuild decision on the current figure,
+and says so.
+
+## Measured: one complete fertility window, end to end
+
+2026-09-28, same environment: `MeasureFertilityWindowCostTest`, best of three timed rounds after one
+untimed warm-up, 4 GiB heap. A4.1 measured the discovery pass and A4.5 measured the commit; **neither
+measured the thing the era now has**, which is a whole window — the population walk, the eligibility
+judgements, the draws, the proposals and the one batched commit that lands them — at the capacity
+target, with the real hazard.
+
+The fixture is the committed `IdentityScaleFixture` aged and sexed the way a real population is: a
+fifth of the people in a canonical pair, two thirds with a known birth, ages spread per settlement so a
+pair's two members land within a year of each other. **Biological sex is what this harness adds**,
+because the base fixture leaves it unset and a pair the model cannot describe biologically is not a
+candidate — measuring without it would have measured a rule finding nothing.
+
+| identities | pairs | eligible | births | discovery + decision | commit | **total window** | commit allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 2,000 | 84 | 4 | 2.2 ms | 2.9 ms | **5.1 ms** | 1.8 MiB |
+| 100,000 | 20,000 | 834 | 32 | 7.0 ms | 43.7 ms | **50.7 ms** | 19.5 MiB |
+| 1,000,000 | 200,000 | 8,334 | 398 | 69.3 ms | 196.0 ms | **265.3 ms** | 183.7 MiB |
+
+**398 real children in one window at a million identities**, committed through the A4.5 batch in one
+rebuild. The same 398 committed one at a time through `birthPerson` would be roughly two minutes on
+this machine, which is the whole point ADR-0042 exists to record.
+
+Discovery and decision are timed separately from the commit because they have different shapes — the
+first two are linear in the population, the third is one immutable rebuild plus its per-child records —
+and a single total would hide which one moved. And the two floors are what make the third row
+readable, because a window in a world with nothing to decide, and a window that finds every pair and
+refuses every one of them, cost very different amounts:
+
+| identities | no canonical pairs at all | every pair found, none eligible | full window |
+| ---: | ---: | ---: | ---: |
+| 10,000 | 2.4 ms | 4.1 ms | 5.1 ms |
+| 100,000 | 2.2 ms | 11.3 ms | 50.7 ms |
+| 1,000,000 | 19.8 ms | 89.6 ms | 265.3 ms |
+
+**The empty world's floor is the 19.8 ms**, and it is what most real worlds cost today: an identity
+created by an operator command has no birth time, so it is never a candidate, and the long-lived
+development world will run this rule every thirty days to decide nothing.
+
+**The snapshot rebuild is acceptable debt, with a named trigger.** One window every 30 logical days is
+one every **10 real hours**, so 265.3 ms per window amortises to **0.0074 ms per real hour** — about
+0.0000074 ms per server tick — and the worst case is a quarter of a second, ten times a day. The
+50 ms figure in this document is a *persistence request* budget and is not this one; conflating them
+would either condemn a four-hundred-birth commit or quietly relax a number decided for something else.
+The trigger that reopens the representation is recorded in
+[ADR-0043](adr/0043-fertility-v1-policy.md): a demographic commit over 1 s at the target scale, or
+**more than one non-empty demographic commit in a single 30-day window** — which is the shape that would
+actually waste the rebuild, and which a future mortality rule proposing deaths alongside fertility
+would create.
+
+### The same window, measured twice on the same day
+
+Re-running the identical harness later the same evening, on the same idle machine, with nothing else
+changed:
+
+| identities | first run, 2026-09-28 | second run, 2026-09-28 | pairs | eligible | committed | commit allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 5.1 ms | 12.6 ms | 2,000 | 84 | 4 | 1.8 MiB |
+| 100,000 | 50.7 ms | 65.5 ms | 20,000 | 834 | 32 | 19.5 MiB |
+| 1,000,000 | 265.3 ms | 490.3 ms | 200,000 | 8,334 | 398 | 183.7 MiB |
+
+**The counts and the allocations reproduce exactly; the timings do not, and the difference is 1.3× to
+2.5×.** Every structural figure — 8,334 eligible pairs, 398 committed children, 183.7 MiB of commit
+allocation, and both floors' shape — is identical, so this is the same decision measured twice and not
+two different worlds. The variance is the 1.2×–1.6× run-to-run spread this page already records for
+mutating passes, at its wider end, and it is the same phenomenon as the A4.5 commit correction below:
+**a timed figure on this machine is a property of the day as much as of the code.**
+
+**Neither run is replaced, and the decision is taken on the slower one.** 490.3 ms still sits under
+the 1 s trigger, and it amortises to 0.0136 ms per real hour — so a million-identity world's
+demographic cadence is affordable at either figure, and the conclusion does not depend on which one
+was recorded first. What a reader should carry is the range: **a whole fertility window at the
+capacity target is 0.27–0.49 seconds on this machine**, and a plan that assumes 0.27 s is planning with
+the luckier of two same-day measurements.
+
 ## Measured: one persistent reproductive attribute on `Person`
 
 2026-09-28, same environment and the same committed-harness rule as the figures above:
@@ -1878,8 +1976,9 @@ more to decode.
 
 With the production subsystems registered — asserted by id, not assumed. These figures were recorded
 with **six**, including the retired `population` step; [the E4.3 re-run](#the-e43-re-run-what-removing-the-legacy-pass-did)
-measures the same workload with the five that remain and finds no figure outside its recorded range, so
-the table stands as recorded rather than being rewritten.
+measures the same workload with the five daily subsystems that remain and finds no figure outside its
+recorded range, and [the A4.6 re-run](#the-a46-re-run-a-day-that-includes-a-demographic-rule) measures it
+with those five plus `fertility`, so the table stands as recorded rather than being rewritten.
 
 | identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1919,11 +2018,13 @@ count** — a demographic model that adds identities without adding households a
 
 Recorded 2026-09-27, the whole `:simulation:performanceTest` task on the same idle machine as the
 sections above, with the development server stopped. E4.3 retired `PopulationSubsystem`, so the
-deployed set is now `subsistence-drift`, `building-construction`, `work-routine`, `food-production`,
-`household-consumption` — five, asserted by id in `MeasureIdentityDailyCostTest` and
+deployed set **as of that date** was `subsistence-drift`, `building-construction`, `work-routine`,
+`food-production`, `household-consumption` — five, asserted by id in `MeasureIdentityDailyCostTest` and
 `MeasureDirtyStateCostTest` exactly as before, so the comparison below is the removed subsystem and
-nothing else. This is a re-run of two harnesses, not a campaign: the one question is whether deleting a
-daily pass left work behind that nothing replaced.
+nothing else. A4.6 later added a sixth to both the server and the harnesses; the table here is left
+reading as the five-subsystem measurement it was, and the sixth is measured in the next section. This
+is a re-run of two harnesses, not a campaign: the one question is whether deleting a daily pass left
+work behind that nothing replaced.
 
 | identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1951,6 +2052,44 @@ the step ever moved. The table's row label drops `population` accordingly; the n
 **The million-identity target is unaffected.** E4.3 adds no allocation, no per-tick work and no
 load-time work — the load reconciliation it leaves alone is unchanged — so the era's declared
 million-identity target remains supported by the evidence already recorded here.
+
+### The A4.6 re-run: a day that includes a demographic rule
+
+Recorded 2026-09-28, `MeasureIdentityDailyCostTest` on the same machine and the same 4 GiB heap, after
+A4.6 registered `fertility` in the server **and in both harnesses**. Until this run the harnesses'
+asserted id list had drifted to five while the server registered six, so the page's "the production
+subsystems registered — asserted by id, not assumed" had quietly stopped being true of the set that
+actually runs; the assertion is restored to the production list rather than the production list being
+described down to the harnesses.
+
+A full in-game day is 24,000 ticks and a fertility window is 7,200, so a day contains **3.33 windows**.
+`IdentityScaleFixture` holds no canonical pair, so what the sixth subsystem adds here is its floor: a
+whole-population discovery pass that finds nothing and proposes nothing.
+
+| identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 0.15 µs | 6.0 ms | 1.6 ms | 15 ms | 0.6 µs | 6.5 ms |
+| 100,000 | 0.10–0.11 µs | 75.6–85.5 ms | 14.6–18.9 ms | 94–137 ms | 3.9–5.7 µs | 67–96 ms |
+| 1,000,000 | 0.10 µs | 1,079.1 ms | 161.6 ms | 1,872 ms | 78.0 µs | 1,033.8 ms |
+
+**The sixth subsystem is inside the spread this page already records, and that is the finding.** At a
+million identities, 3.33 windows at the measured 19.8 ms empty-world floor is **≈ 66 ms**, against a
+recorded full-day range of 1,450–1,613 ms and an E4.3 five-subsystem reading of 1,694 ms — 4% of a
+day, and far below the 1.2×–1.6× run-to-run variance stated above for mutating passes. A world with
+real candidate pairs pays more: the same 1M population with a fifth of its people paired measured a
+whole window at [265.3–490.3 ms](#measured-one-complete-fertility-window-end-to-end) across two
+same-day runs, which is 0.9–1.6 s a day and is the figure worth planning against, not this one.
+
+**The quiet tick is unchanged at 0.10 µs**, which is the property that matters: a demographic rule
+that only runs on its own boundary costs an ordinary tick nothing, and that is why the cadence was
+chosen before the constant was.
+
+`MeasureDirtyStateCostTest` was corrected the same way, and its table is **unchanged to the record**:
+the day boundary still dirties 2,125 / 21,250 / 212,500 records at 10,000 / 100,000 / 1,000,000
+identities, exactly as [the E4.3 re-run](#the-e43-re-run-what-removing-the-legacy-pass-did) recorded.
+That is a positive result rather than a null one — a rule that runs on its cadence, walks a million
+people and decides to create nobody dirties nothing at all, which is the property a save-interval
+design needs and the reason the sixth subsystem cost the daily harness only its 3.33 discovery passes.
 
 ### The practical ceiling on this machine
 

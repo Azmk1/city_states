@@ -9,6 +9,7 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
@@ -94,8 +95,15 @@ class WorldCompositionTest {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * Thirty days with all five subsystems registered, checked at every boundary rather than at the
-     * end, and then asked what actually happened.
+     * Thirty days with every subsystem the server registers, checked at every boundary rather than
+     * at the end, and then asked what actually happened.
+     *
+     * <p><b>"Invents nobody" now means something it did not mean before.</b> This world has a
+     * demographic rule in it — one window falls inside the thirty days, and the rule looks at every
+     * person twice — and it still creates nobody, because none of these people is a truthful
+     * candidate: no founding or cohort identity has a stored birth time, and none carries a
+     * canonical spouse link. A world that <i>can</i> have children choosing not to is a different
+     * claim from a world with no rule in it, and this is now the first of the two.
      */
     @Test
     void aMonthOfComposedDaysAdvancesEverySubsystemAndInventsNobody() {
@@ -245,7 +253,7 @@ class WorldCompositionTest {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * The five subsystems the server registers, in the order it registers them, on a world with two
+     * The six subsystems the server registers, in the order it registers them, on a world with two
      * settlements, two buildings each, two households each, four laborers each and a founding store.
      *
      * <p>Every instance is fresh, deliberately: {@code WorkRoutineSubsystem} memoises the phase it last
@@ -296,7 +304,7 @@ class WorldCompositionTest {
     private static List<Subsystem> productionSubsystems() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem());
+                new HouseholdConsumptionSubsystem(), new FertilitySubsystem());
     }
 
     /** What a save would capture, in the shape the codec writes. */

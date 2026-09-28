@@ -6,6 +6,7 @@ import com.citystates.neoforge.persistence.SimulationPersistenceService;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
+import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
@@ -139,21 +140,30 @@ public final class ServerSimulation {
 
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
         // coarse cadence: subsistence drift once every ten days, building construction once per
-        // in-game hour, the work routine once per daily phase boundary, and food production and
-        // household consumption once per simulated day. No player action, no per-tick cost, and
-        // settlements, buildings and people themselves remain state that nothing ticks. Order is the
-        // order listed: food production reads the capacity as of the last drift on the same boundary
-        // that consumption spends on, which is a fixed, documented rule rather than an accident.
-        // There is deliberately no demographic subsystem: a settlement's population is a projection
-        // of the living identities and moves only when an identity operation moves it, so no cadence
-        // can manufacture or erase a human with time alone. See docs/adr/0035-demographic-authority.md.
+        // in-game hour, the work routine once per daily phase boundary, food production and household
+        // consumption once per simulated day, and fertility once every thirty days. No player action,
+        // no per-tick cost, and settlements, buildings and people themselves remain state that
+        // nothing ticks. Order is the order listed: food production reads the capacity as of the last
+        // drift on the same boundary that consumption spends on, which is a fixed, documented rule
+        // rather than an accident.
+        //
+        // Fertility is the first registered system that can change who exists, and two things about
+        // it are worth saying where it is registered rather than only in its own file. First, it
+        // cannot manufacture or erase a human on its own: it proposes a birth through the
+        // demographic seam and the canonical birth transaction commits it, so a settlement's
+        // population still moves only when an identity operation moves it
+        // (docs/adr/0035-demographic-authority.md). Second, **a world loaded from an older save will
+        // usually have no candidates at all** — every identity an operator command creates has no
+        // stored birth time, so it has no age and can never be a fertility candidate, and A4
+        // deliberately does not backfill one. That is the documented consequence of how a world
+        // begins being a separate slice's subject, not a defect; see docs/adr/0043-fertility-v1-policy.md.
         // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md,
-        // docs/adr/0012-logical-construction.md, docs/adr/0021-work-routine.md and
-        // docs/adr/0023-food-production.md.
+        // docs/adr/0012-logical-construction.md, docs/adr/0021-work-routine.md,
+        // docs/adr/0023-food-production.md and docs/adr/0039-fertility-v1.md.
         WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem()));
+                new HouseholdConsumptionSubsystem(), new FertilitySubsystem()));
         // The load-time authority transition, reported rather than silent. A settlement's stored
         // population is a projection of the living identities that belong to it, so a file whose two
         // statements about who is present disagree is corrected as it loads

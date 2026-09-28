@@ -51,52 +51,43 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Five exist — the ones below and the daily `work-routine`, which is described with the person it moves.
-Each is a deterministic function of state, seed and tick, and each declares its own cadence. There is
-deliberately no demographic subsystem; see immediately below.
+Six exist — the ones below, the daily `work-routine` described with the person it moves, and
+`fertility`, described last because it is the only one that changes who is in the world.
+Each is a deterministic function of state, seed and tick, and each declares its own cadence.
 
-### No demographic subsystem
+### The seam, and what is registered on it
 
-There is none, and that is the decision rather than an omission. A settlement's `population` is a
-compatibility projection of the persistent living identities that belong to it: every operation that
-creates or kills a person moves the count inside the same commit, the load recomputes it from the
-identities beside it, and no cadence moves it at all
+A settlement's `population` is a compatibility projection of the persistent living identities that
+belong to it: every operation that creates or kills a person moves the count inside the same commit,
+the load recomputes it from the identities beside it, and no cadence moves it on its own
 ([ADR-0035](adr/0035-demographic-authority.md)). The legacy daily step that used to walk the count
 towards subsistence capacity was retired in E4.3, so an unattended world's population is exactly its
-identities and time passing cannot manufacture or erase a human.
-
-Growth and decline need a real demographic policy — fertility, mortality, migration — which this era
-does not authorize; when one arrives it is one transaction per human transition, never a number
-drifting on its own. Subsistence capacity is still drifted (below), but it no longer bounds population:
-it describes how many people the conditions could sustain, and nothing follows it into the count.
+identities. Subsistence capacity is still drifted (below), but it no longer bounds population: it
+describes how many people the conditions could sustain, and nothing follows it into the count.
 
 Ownership: `Settlement.withPopulation(...)` remains package-private and is reached only by the identity
 commits and the load reconciliation; no public setter exists. The count cannot be moved without the
 identities moving with it.
 
-**What does exist is a seam, and it carries no policy.** A demographic rule will need to look at the
-world and decide that somebody is born or dies; the way it does that is
-`SimulationContext.demography()` — a `DemographicSeam` exposing the world as immutable records, the
-current time, one addressed draw and `propose`. It offers no mutable collection, no history and no
-`WorldView`, so a rule written against it *cannot* move a count, edit a person, touch a household or
-record a fact; that is a property of what it is handed rather than a rule to remember. What it records
-is a `DemographicTransition` — a `Birth` carrying exactly the birth transaction's arguments, or a
-`Death` carrying a person id — which changes nothing by itself: `WorldSimulation` drains the proposals
-its passes made at the end of the same tick and runs each one through `birthPerson` or
-`recordLogicalDeath`, reporting `Committed` or `Refused` with the transaction's own reason. A refusal
-is an outcome rather than a crash and leaves nothing behind, an `IllegalStateException` from the
-population contract is not caught, and a rule that needs to see its own refusals calls
-`commitDemographicTransitions` directly. Randomness is `draw(bound, stream, subjectId)` at the current
-tick — `SimulationRandom`'s existing address, so no cursor exists to restart and the order a rule
-visits people in cannot reach a number.
+**A demographic rule reaches the world through `SimulationContext.demography()`** — a `DemographicSeam`
+exposing the world as immutable records, the current time, one addressed draw and `propose`. It offers
+no mutable collection, no history and no `WorldView`, so a rule written against it *cannot* move a
+count, edit a person, touch a household or record a fact; that is a property of what it is handed
+rather than a rule to remember. What it records is a `DemographicTransition` — a `Birth` carrying
+exactly the birth transaction's arguments, or a `Death` carrying a person id — which changes nothing by
+itself: `WorldSimulation` drains the proposals its passes made at the end of the same tick and runs
+each one through `birthPerson` or `recordLogicalDeath`, reporting `Committed` or `Refused` with the
+transaction's own reason. A refusal is an outcome rather than a crash and leaves nothing behind, an
+`IllegalStateException` from the population contract is not caught, and a rule that needs to see its
+own refusals calls `commitDemographicTransitions` directly. Randomness is
+`draw(bound, stream, subjectId)` at the current tick — `SimulationRandom`'s existing address, so no
+cursor exists to restart and the order a rule visits people in cannot reach a number.
 
-**No rule is registered, and nothing was added to make one possible.** The registered set is still the
-five subsystems above, a world with no demographic rule does zero demographic work on every tick, and
-there is no `DemographicSubsystem`, no coordinator, no rule registry, no batch primitive and no index:
-a demographic rule, when A4 writes one, will be an ordinary subsystem with its own id, its own
-`intervalTicks()` and its own place in the boundary. Every consequence — who is eligible, how often,
-how likely, what a newborn is named — is policy this era has not decided
-([ADR-0038](adr/0038-demographic-seam.md)).
+**One rule is registered, and there is no framework around it.** There is no `DemographicSubsystem`, no
+coordinator, no rule registry, no policy DSL and no index: `fertility` is an ordinary subsystem with
+its own id, its own `intervalTicks()` and its own place in the boundary, and it reaches the world
+through the seam like any other rule would. A world with no candidate pair still does a full population
+pass every thirty days and decides nothing.
 
 ### `subsistence-drift` — every ten in-game days
 
@@ -335,6 +326,64 @@ only — it creates nobody, forms no household, changes no population and record
 diagnostics print it beside food stress so an incomplete food model reads as incomplete rather than
 authoritative.
 
+### `fertility` — every thirty days
+
+The one registered rule that can make a person exist. On each 30-day boundary it walks the people in
+creation order, finds every **canonical pair**, judges it against a closed list of hard conditions,
+draws once per eligible pair, and **proposes** a birth for each draw that succeeds. The proposal is
+committed by the canonical birth transaction at the end of the same tick, in one batched commit.
+
+```java
+FertilityV1Policy.EVALUATION_WINDOW_DAYS      30      a cadence window, not a calendar month
+FertilityV1Policy.MINIMUM_FERTILE_AGE_YEARS   16      inclusive
+FertilityV1Policy.MAXIMUM_FERTILE_AGE_YEARS   45      exclusive: ages 16..44
+FertilityV1Policy.MINIMUM_SPACING_DAYS        730     since the pair's most recent child
+FertilityV1Policy.BASE_HAZARD_NUMERATOR       50      in BASE_HAZARD_DENOMINATOR (1,000)
+```
+
+- **The candidate is an existing canonical pair**, and the pair's identity is the endpoint carrying the
+  canonical link — which is the lower id by construction, because `Person` refuses a link that is not a
+  higher id. A4 **forms no pairs**: household formation and splitting are Campaign B's, so a world
+  whose fixed pairs age out eventually stops producing children. That end state is specified and
+  asserted, not a bug.
+- **Eligibility is a closed list**: both alive, both with a known age inside `[16, 45)`, biology the
+  model can read as one `MALE` and one `FEMALE` in either order, one shared household, and no child
+  younger than 730 days. Not read: occupation, location, food, capacity, buildings, projection state,
+  chunk loadedness, player proximity, or any other person's opinion.
+- **The biology condition is about the model's knowledge, not about a person.** An unknown
+  classification and an `INTERSEX` one are both refused as *insufficient* — which reads "Fertility V1
+  cannot establish natural-conception eligibility from what this model records", and is **not** a
+  claim that either person is infertile ([Reproductive identity](#reproductive-identity)).
+- **The age window is A4's own constant.** It coincides with `LifeStage.ADULT`'s boundary at sixteen
+  by choice, and `ADULT` is never read as an eligibility flag.
+- **The newborn has no name and a stated biology.** The human name is `Optional.empty()` — a fertility
+  rule knows two people had a child, not what anybody is called — and the coarse classification comes
+  from its **own** draw on its own stream, addressed by the pair and the window rather than by the
+  newborn, whose id does not exist yet. The split is even; `INTERSEX` is never produced, because V1
+  has not modelled a frequency for it, which is a stated limitation rather than a claim that it cannot
+  occur.
+- **Two streams, because a draw is a pure function of its coordinates.** `FERTILITY_STREAM` asks
+  whether the pair conceives; `NEWBORN_SEX_STREAM` asks the child's classification. Both are
+  addressed by the persisted seed, the stream, the boundary tick and the pair's canonical owner id —
+  never by a traversal index, so the order pairs are visited in cannot reach an outcome.
+- **Spacing is derived, and it is the rule's idempotence.** The pair's most recent child is found by
+  aggregating the parent links in the same pass; nothing about a cooldown is stored. **The committed
+  child is the memory**, which is why a restart at a boundary cannot double-birth a pair and a window
+  can be re-evaluated harmlessly.
+- **The hazard is one flat number with no modifiers** — no age curve, no scarcity, no crowding, no
+  occupation, no health, no settlement, and deliberately no child-count modifier. It is a City States
+  model parameter, not a demographic statistic, chosen by a measured sweep
+  ([ADR-0043](adr/0043-fertility-v1-policy.md)).
+- **The rule stores and persists nothing.** No cooldown, no candidate list, no counter, no refusal
+  reason, no schema change. A committed child earns exactly the one canonical `PersonBorn` fact; an
+  eligibility check, a failed draw and a refused proposal record nothing at all.
+- **It asks the physical world nothing.** No chunk, no entity, no player, no distance: the seam offers
+  no way to express any of them, and a world produces the same children whether or not anyone is
+  watching.
+- **One window costs 265 ms at a million identities** — 398 births, 69 ms of discovery and decision,
+  196 ms of commit — and it runs **once every ten real hours**. See
+  [PERFORMANCE.md](PERFORMANCE.md#measured-one-complete-fertility-window-end-to-end).
+
 That leaves the question the view was built to raise: whether every human should have an identity, and
 what one costs. It was measured before it was answered: one identity costs about 420 bytes of heap,
 contributes nothing to a tick on which no subsystem is due, and the first thing that breaks at a
@@ -403,8 +452,9 @@ creating people: a cohort is bounded identity creation by an operator who assert
 is not a reconciliation. It adds no second stored count: `population` travels with the settlement record
 exactly as it did before, so the file's shape, name and meaning are unchanged. It reconciles nothing
 except at load, and nothing else moves the count any more: the one rule that used to — the legacy daily
-`population` step — was retired in E4.3 ([ADR-0035](adr/0035-demographic-authority.md)), so a running
-world has no demographic writer left but the identity commits.
+`population` step — was retired in E4.3 ([ADR-0035](adr/0035-demographic-authority.md)). A running
+world may now *create* people, because `fertility` proposes births on its own cadence, but the identity
+commits remain the only thing that ever moves a count: a rule proposes, and the commit writes.
 
 ## Settlement
 
@@ -797,9 +847,11 @@ returns one outcome per proposal in proposal order — committed, or refused wit
   inside a snapshot that was already there and cannot disagree with the record.
 - **The developer path is unchanged.** `createPerson` still makes a birth-unknown person and records
   nothing, so a test or an operator can make an abstract adult without pretending a birth happened.
-- **No growth rule.** Nothing calls a birth on a cadence: pregnancy, conception, fertility, who may
-  have children and when, age stages and infant mortality are all absent, and the first rule that
-  creates people by itself owes its own decision ([ADR-0017](adr/0017-birth-transaction.md)).
+- **No pregnancy, no conception, and one rule that creates people.** Nothing calls a birth because a
+  pregnancy reached a term: V1 has no pregnancy, no gestation, no maternal state and no maternal
+  consequence, and a successful fertility draw is a birth dated at the commit's tick. `fertility` is
+  the first rule that creates people by itself, and it does so through this transaction
+  ([ADR-0043](adr/0043-fertility-v1-policy.md)).
 
 One birth is O(people + households) because the collections are copy-on-write, in the same shape as
 founding a settlement and creating a household; the newborn's record is constructed once, already

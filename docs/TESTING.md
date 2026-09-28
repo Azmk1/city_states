@@ -97,8 +97,10 @@ was nonzero.
 | `MeasureCohortCreationCostTest` | every identity of every measured cohort exists, in request order, with contiguous ids above the population that was already there, in the settlement it was drafted for and with no birth time | `PersonCohortTest` — order, uniqueness, refusal and non-fabrication are asserted in the correctness suite, and the harness asserts the same shape on the larger fixture it times |
 | `MeasurePopulationDerivationCostTest` | the two derivation shapes agree settlement by settlement, their counts equal the settlements' own stored populations, and the living identities are all accounted for with none of the dead counted | `PopulationReconciliationTest`, `SettlementPopulationAuthorityTest` — the production pass is the grouped shape this harness prices, and both suites assert the count it produces equals the living identities |
 | `MeasurePopulationReconciliationCostTest` | the loaded world's stored population equals its living identities settlement by settlement, exactly one correction is reported per settlement that disagreed with both numbers, no identity is created or removed and every record comes back in order with its own id, and the corrected world retains the same number of settlement, person, household and history records as the one that needed no correction | `PopulationReconciliationTest`, `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` — the harness runs the production constructor, so it cannot drift from what it claims to measure |
-| `MeasureIdentityDailyCostTest` | the five production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
-| `MeasureFertilityCandidateCostTest` | every shape's candidate is a live person with a known age inside the window and a live paired partner; the spacing aggregation changes who is a candidate not at all; household-first finds a **subset** of the person pass's pairs, because sharing a household is an extra condition; and a pair is proposed at most once in a window | characterization only — **no production code implements a fertility rule**, so there is nothing here to be the only check of. It exists to price the shapes A4 must choose between, and its own assertions are what stop it measuring an empty candidate list ([ADR-0039](adr/0039-fertility-v1.md)) |
+| `MeasureIdentityDailyCostTest` | **the production subsystem set is registered by id and no subset is measured** — six, and the assertion is what stops that from drifting into a lie; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest`, `WorldCompositionTest` |
+| `MeasureFertilityCandidateCostTest` | every shape's candidate is a live person with a known age inside the window and a live paired partner; the spacing aggregation changes who is a candidate not at all; household-first finds a **subset** of the person pass's pairs, because sharing a household is an extra condition; and a pair is proposed at most once in a window | characterization only — it was written when **no production code implemented a fertility rule**, and the assertions here are what stopped it measuring an empty candidate list. A4.6 has since written the rule, and its behaviour is checked by `FertilityV1Test` and `FertilityLongRunTest`; what remains this harness's own is the pricing of the traversal shapes ([ADR-0039](adr/0039-fertility-v1.md), [ADR-0043](adr/0043-fertility-v1-policy.md)) |
+| `MeasureFertilityHazardTest` | every candidate hazard produces children over a 24-year in-window span, and a lifetime-spanning cohort both **produces** births and then **stops** producing them, with the last ten years empty — so the sweep cannot quietly measure a rule that never fires, nor a run that never ends | characterization only — it runs the **production** `FertilitySubsystem` over the real collections and the real commit, one build per candidate hazard, so there is no mirrored traversal that could drift from the rule. `FertilityLongRunTest` owns the same end state as a correctness assertion ([ADR-0043](adr/0043-fertility-v1-policy.md)) |
+| `MeasureFertilityWindowCostTest` | the no-pairs world holds no pairs and proposes nothing; the intersex world holds pairs and **none** of them is eligible, so the biology condition is exercised rather than skipped; the realistic world holds eligible pairs and the frozen hazard conceives at all three scales; **every proposal commits** — a rule proposing something the canonical transaction refuses fails here; and the count moves by exactly the number of committed children and then equals the living identities | the rule's own behaviour is `FertilityV1Test`'s and the commit's is `BirthTest`'s and `BatchedBirthCommitTest`'s. This harness exists because **a number assembled from two earlier measurements is not a measurement**: it prices one whole window, and the count-equals-the-identities assertion is what makes that number mean anything |
 | `MeasureBirthWindowCostTest` | every proposal in a window commits, each newborn carries the window's own birth tick, both parents in the proposal's order and the household the proposal named; one `PersonBorn` fact is appended per birth and none for a window that only decided; and every settlement still counts exactly its living identities afterwards | the transaction's own correctness is `BirthTest`'s and the seam's is `DemographicSeamTest`'s — this harness changes no production code and times the unchanged canonical transaction, so it cannot weaken either |
 | `MeasureReproductiveIdentityCostTest` | the vocabulary a record reaches is a constant pool rather than a per-person copy — a million records may reach the three shared constants and never a copy of one — and each shape reaches exactly the part of the vocabulary its own generator produces, so a class that could not be represented at all, or a value that was lost, fails the run | characterization only — it varies a **synthetic** record that reproduces `Person`'s component list rather than driving the real one, so it is not the only check of the production field; that is `ReproductiveIdentityTest`. It prices a representation [ADR-0040](adr/0040-reproductive-identity.md) decided and A4.3 built, and the record-shape anchor it varies from is `Person`'s own component list, so a change to that list has to be reflected here or the increment stops meaning the attribute |
 | `MeasureOptionalPersonNameCostTest` | each row reaches **exactly** the number of distinct name objects it claims — one per person for the two per-name rows, none for the unnamed row, one for the shared row — so a generator that started interning, a value that was lost, or a row that stopped paying for a string fails the run instead of quietly under-reporting what a name costs | characterization only — it prices a representation [ADR-0041](adr/0041-name-and-identity-label-semantics.md) decided, and **A4.4.2 has since built it**, so the real field is exercised elsewhere: `OptionalPersonNameTest` for behaviour and `PersonNameRepresentationShapeTest` for the shape correspondence this harness's figures depend on. It anchors on `Person`'s component list, so a change to that list has to be reflected here or the increment stops meaning the name |
@@ -360,6 +362,24 @@ Each of these has at least one test that fails if the property is broken.
 | A committed window survives save and restart with **no demographic reconciliation** afterwards | `BatchedBirthCommitTest` |
 | **A3's mixed-window ordering survives batching**: `death(P)` then `birth(P)` still refuses the birth, `birth(P)` then `death(P)` still commits both, and a death between two runs decides the second run and not the first | `BatchedBirthCommitTest` |
 | The batch pays **one rebuild per owning collection per window**, not one per child — asserted as an allocation ratio against *k*, so a refactor returning to k rebuilds fails a measurement rather than passing silently | `MeasureBirthWindowCostTest` |
+| A pair is eligible only when **every** hard condition holds, and each condition has a case that fails only it: alive, known age, inside `[16, 45)`, biology the model can read, one shared household, and 730 days since the last child | `FertilityV1Test` |
+| The age window is A4's own constant, **not** `LifeStage.ADULT`: they coincide at sixteen, and the test pins both the coincidence and the fact that adulthood ends at 60 while fertility ends at 45, so coupling the two would fail | `FertilityV1Test` |
+| `INTERSEX` and an unknown classification are both refused as **`BIOLOGY_INSUFFICIENT`** — a statement about what the model records, never a claim that a person cannot reproduce — and the enum's own name is asserted, because a value called `INFERTILE` would have asserted the thing the model does not know | `FertilityV1Test` |
+| An unknown age or an unknown biology is **never turned into a value** by an eligibility decision; the record still says unknown afterwards | `FertilityV1Test` |
+| A birth dated after the window is refused by name rather than clamped into a newborn or turned into an arithmetic failure | `FertilityV1Test` |
+| A pair is evaluated **once** per window even though both endpoints are visited, and the model refuses to store the link on the higher id — the invariant that makes "carries a link" mean "is the owner" | `FertilityV1Test` |
+| **Two** pairs in one window each get one opportunity and neither reaches the other: the test recomputes both pairs' decisions from their own coordinates, so a rule that asked a pair twice, or let one pair's position in the pass change another's answer, would fail on the count | `FertilityV1Test` |
+| The draw is addressed by the pair, the window and the seed and **nothing else**: the test recomputes both draws from their coordinates and asserts the proposal matches value for value, so an address that leaked a traversal index, a hash order or a counter would fail | `FertilityV1Test` |
+| A person's **name** changes neither eligibility nor the draw, and unnamed parents are candidates like any other | `FertilityV1Test` |
+| A committed child is a real **unnamed** `Person` with two parents, a stated biology of its own, exactly one `PersonBorn` fact, a household membership, and a count that moved by one — and the newborn's classification over a spread of seeds takes **both** values of the two-way split and never the third | `FertilityV1Test` |
+| Eligibility writes **no history** whatever it refuses, and an ineligible pair, a failed draw and an evaluation itself each change nothing at all | `FertilityV1Test` |
+| Cadence is a boundary, not a rate: two ordinary ticks run no pass, the boundary runs exactly one and the same tick commits it, and the child is dated at the boundary | `FertilityV1Test` |
+| The next opportunity is the **first** window past the spacing interval, and a restart at a committed boundary does not repeat it | `FertilityV1Test` |
+| The rule leaves **no** fertility index, age bucket or candidate list in the world, and asks the physical world nothing at all | `FertilityV1Test` |
+| The **production subsystem set is what the harnesses and the composition test register** — a month of composed days containing a real demographic rule still invents nobody, because no identity in that world is dated, paired or biologically described | `WorldCompositionTest`, `MeasureIdentityDailyCostTest`, `MeasureDirtyStateCostTest` |
+| Over thirty years and four seeds, checked on **every window**: the count equals the living identities, one `PersonBorn` fact per two-parented person and no other birth record, no child in a household that is gone, and no dangling parent edge | `FertilityLongRunTest` |
+| **No pair ever produces two children inside the spacing interval**, checked over every pair in a thirty-year run rather than on the boundary a short test would look at | `FertilityLongRunTest` |
+| A restart twelve years into a thirty-year run lands on the **uninterrupted world exactly** — same identities and ids, same memberships in order, same count, same facts in the same order | `FertilityLongRunTest` |
 | A settlement is state, not a system: it receives no per-tick work | `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | Time passing moves no population: a year of logical days leaves the count at the identities | `SettlementPopulationAuthorityTest`, `SimulationDataRoundTripTest` |
@@ -1951,6 +1971,80 @@ biology came back identical, including the one recorded as `unknown`.
 E4.3, F5, A1, A2, A4.3 and A4.4.2 runs left their own; the pre-run file is beside it as
 `simulation.dat.a4.5-backup`; `server.properties` was left as found; the server was stopped cleanly.
 
+### A4.6 fertility V1 — a real-server run was declined, and the refusal is the evidence
+
+**No dedicated-server run was made for this slice, deliberately.** A4.5 could not demonstrate a
+*window* of births on a live server and said so; A4.6 closes that gap by supplying the caller, and the
+honest reason it still does not run on a live world is not a gap in evidence but a property of the
+model:
+
+- **The long-lived development world has zero candidates, and would have zero after any amount of
+  setting it up honestly.** A fertility candidate needs a known birth time, a known biological
+  classification, a canonical spouse link and a shared household. Every identity `person create` and
+  `person cohort` makes has **no stored birth time** — A4.1 measured this before the rule existed — so
+  no pair in that world can ever be eligible. Getting a demonstration would have meant writing birth
+  times, classifications and spouse links into a long-lived canonical save **by hand**, which is
+  fabricating a population the model has no operation for.
+- **That fabrication is exactly what this repository refuses to do for a demonstration.** Every prior
+  slice's real-server section exists to check that a real file round-trips through a real boot. Here
+  there is nothing to round-trip: no schema changed, no migration ran, no codec field was added, and
+  `FertilityV1` persists **nothing at all** — no cooldown, no candidate list, no counter, no refusal
+  reason. A restart cannot lose fertility state, because there is none to lose.
+- **What the live server could not have shown anyway.** That a child's id, parents, household, count
+  and fact commit together is the A4.5 run above, already done on this world. That the rule is
+  *registered* and fires on its cadence is a two-line assertion in `WorldSimulationTest` and a
+  registered-id check in `ServerSimulation`, and it is exercised by every core test that builds a
+  world with the subsystem in it.
+
+**So the evidence is where it is stronger.** `FertilityV1Test` (38 tests) pins every hard condition,
+the candidate identity, the randomness address and the cadence against a real `WorldSimulation` over
+real restored collections; `FertilityLongRunTest` runs four seeds for thirty years, checks the
+canonical invariants on **every window**, and proves a mid-run restart lands on the uninterrupted
+world exactly; `MeasureFertilityHazardTest` and `MeasureFertilityWindowCostTest` price the policy and
+the whole window at the capacity target. A real server would have added a boot log and nothing else.
+
+### The falsification pass found a lie in a harness, and it was the day's real finding
+
+Registering a sixth subsystem in the server silently falsified a claim two measurement harnesses and
+one correctness test were making. All three listed the production set, `MeasureIdentityDailyCostTest`
+and `MeasureDirtyStateCostTest` **asserted** their list against the world's registered ids, and
+`WorldCompositionTest` called its fixture `productionWorld()` — and none of them gained `fertility`,
+because nothing failed: the assertion compared a list with itself, and the list was the stale copy.
+
+This is the failure mode the assertion was written to prevent, arriving through the assertion itself,
+and it is worth stating plainly what it cost. The id check answers "does this harness measure the set
+I wrote down?"; it cannot answer "is the set I wrote down the set the server runs?" — only one source
+can. The fix here is the smallest of the three the pass considered: **the harnesses were corrected to
+the production set**, not weakened, and not replaced by a shared registration source, because a
+harness that constructs the subsystems it measures is the thing that keeps a measurement honest, and a
+shared list would have made the same question unanswerable at the point it matters.
+
+What it changes, and what it does not:
+
+- **The measurement was silently understating a day.** A full in-game day is 24,000 ticks and a
+  fertility window is 7,200, so a day contains **3.33 windows**. `MeasureIdentityDailyCostTest` was
+  measuring a day without them. `IdentityScaleFixture` holds no canonical pair, so the sixth subsystem
+  contributes its floor there — 3.33 × the measured 19.8 ms empty-world pass at a million identities,
+  ≈ 66 ms — and the [re-run](PERFORMANCE.md#the-a46-re-run-a-day-that-includes-a-demographic-rule) is
+  recorded beside the five-subsystem figures rather than over them.
+- **`MeasureDirtyStateCostTest` gains the same sixth subsystem and the same reason.** It counts records
+  that differ between saves, and fertility in a pairless fixture changes no record — which is itself
+  the assertion worth having: a rule that runs and decides nothing dirties nothing.
+- **`WorldCompositionTest`'s month of composed days now contains a demographic rule** and still asserts
+  that nobody is invented. That assertion changed meaning: a world whose people are all undated and
+  unpaired *has* a rule and still creates nobody, which is a different claim from a world with no rule
+  in it, and it is the first of the two to be tested.
+- **What was not done.** No shared subsystem registry, and no second use case for one: there are three
+  call sites and they construct their own worlds for three different fixtures, so the "duplication" is
+  three tests each needing their own list, and a registry would have coupled a measurement fixture to
+  production wiring for no gain. The next slice that adds a seventh subsystem must add it to all three
+  lists in the same change — which is a rule a person keeps, not one the build keeps, and is recorded
+  here rather than in a comment.
+
+**A6 owns the world this rule will actually run in.** A coherent starting population — dated, paired,
+househeld and biologically described — is its subject, and until it exists there is deliberately
+nothing for fertility to do in a live world.
+
 ## What these layers have already caught
 
 **A thirteenth dedicated-server pass on 2026-09-26 covered the shortage episode**, again on a copy of
@@ -2058,6 +2152,14 @@ pass by accident, and the suite is worth re-running — a cache makes it cheap, 
 the one place a flake hides.
 
 ## Scale measurements
+
+The fertility window's cost is measured in
+[PERFORMANCE.md § Measured: one complete fertility window, end to end](PERFORMANCE.md#measured-one-complete-fertility-window-end-to-end)
+and recorded in [ADR-0043](adr/0043-fertility-v1-policy.md); the two harnesses that produce it are
+`MeasureFertilityHazardTest` (the hazard sweep that chose the constant) and
+`MeasureFertilityWindowCostTest` (one whole window at 10k, 100k and 1M, split into discovery, decision
+and commit, against a world with no pairs and a world whose pairs are all ineligible).
+
 
 **These are observations, not assertions.** There is no timing threshold, no JMH harness and no CI
 timing budget, and adding one is not justified until there is a regression that a threshold
@@ -2805,21 +2907,22 @@ tested" from "not testable yet"; this section is the former.
   tie-break is on `HouseholdId` and is asserted through the allocations it produces rather than
   through the ranking itself, which is a private detail of one method
   ([ADR-0025](adr/0025-household-food-allocation.md));
-- no test for *which classification a newborn should get*, for *whether a given pair could conceive*, or
-  for *correcting a recorded classification*, because none of the three exists. The value is stated by
-  a caller and never generated, so there is no distribution to test and no frequency to defend; the
-  compatibility predicate belongs to a fertility rule that has not been written; and the field is
-  immutable by decision, so a wrong value in a file stays wrong until a slice with a caller decides
-  what repair means. What *is* tested is that the value is stored, stated, carried, round-tripped,
-  refused when malformed, and never inferred
-  ([ADR-0040](adr/0040-reproductive-identity.md));
-- no test for *a person a rule creates*, because no rule creates one. There is no demographic rule, no
-  naming policy and no name generator, and **the model still requires a name for every person it holds**,
-  so the honest-unknown case [ADR-0041](adr/0041-name-and-identity-label-semantics.md) decided is not
-  built and cannot be exercised: there is no absent name to assert on, no schema-22 file to migrate and no
-  command that produces one. What *is* tested is every property the decision rests on and that already
-  holds — a name is a label, `PersonId` is the identity, names are not unique, nothing addresses a person
-  by one, no transition revises one, and history carries it only inside the snapshot
-  (`PersonNameSemanticsTest`). A4.4.2 is where the absent case gets its own tests, in the core and in the
-  codec;
+- no test for *correcting a recorded classification*, because nothing repairs one. A fertility birth
+  states its newborn's classification from the newborn stream's own draw and a cohort states one
+  directly, so there **is** now a distribution to test and a compatibility predicate to test, and
+  `FertilityV1Test` asserts both. What does not exist is repair: the field is immutable by decision, so
+  a wrong value in a file stays wrong until a slice with a caller decides what repair means. What is
+  tested besides that is that the value is stored, stated, carried, round-tripped, refused when
+  malformed, never inferred, and never read as a claim about a person's capability
+  ([ADR-0040](adr/0040-reproductive-identity.md), [0043](adr/0043-fertility-v1-policy.md));
+- no test for *a name a rule invents*, because no rule invents one. Fertility is the first rule that
+  creates a person, and it creates one with `Optional.empty()`: the honest unknown
+  [ADR-0041](adr/0041-name-and-identity-label-semantics.md) decided is now load-bearing in production
+  rather than only in a fixture, and `FertilityV1Test` asserts the newborn stays unnamed through commit,
+  reload and a 30-year run. Still untested, because unauthorized, are cultural naming — any source of
+  names, rules for them, or who may give one — and any command that would supply one. What *is* tested
+  is every property the decision rests on — a name is a label, `PersonId` is the identity, names are not
+  unique, nothing addresses a person by one, no transition revises one, and history carries it only
+  inside the snapshot (`PersonNameSemanticsTest`), and the absent case in the core and the codec
+  (`OptionalPersonNameTest`, `PersonNameRepresentationShapeTest`);
 

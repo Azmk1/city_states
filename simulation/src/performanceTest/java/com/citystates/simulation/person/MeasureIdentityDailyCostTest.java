@@ -7,6 +7,7 @@ import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.building.ConstructionSubsystem;
+import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
@@ -24,6 +25,14 @@ import org.junit.jupiter.api.Test;
  * six the server registers, asserted by id below — and measures the tick that does nothing, the day
  * boundary that does everything, the work boundary that moves the population, a complete in-game day,
  * and a save-and-load.
+ *
+ * <p><b>The sixth is {@code fertility}, and its absence would have made "a day" a smaller number
+ * than any day the server now runs.</b> It is due every thirty <i>logical</i> days — 7,200 ticks,
+ * which is 3.33 windows per in-game day — so a day that does not contain it is not a production day.
+ * {@code IdentityScaleFixture} holds no canonical pair, so what it adds here is the honest floor: a
+ * whole-population discovery pass that finds nothing and proposes nothing, three or four times per
+ * day. The same pass with pairs and with births is
+ * {@code MeasureFertilityWindowCostTest}'s job, and the two together are what say a day costs.
  *
  * <p><b>Why the three variants of the last measurement matter.</b> The same identity count is run
  * with households and occupations, with occupations but no households, and with neither. Each pass
@@ -43,7 +52,7 @@ class MeasureIdentityDailyCostTest {
     /** The production set, in dispatch order: the same list {@code ServerSimulation} registers. */
     private static final List<String> PRODUCTION_SUBSYSTEMS = List.of(
             "subsistence-drift", "building-construction", "work-routine", "food-production",
-            "household-consumption");
+            "household-consumption", FertilitySubsystem.ID);
 
     /**
      * A quiet round must not cross a cadence boundary, or it stops being quiet: the construction
@@ -224,7 +233,8 @@ class MeasureIdentityDailyCostTest {
         WorldSimulation simulation = new WorldSimulation(context(world, tick), List.of(
                 new SubsistenceDriftSubsystem(),
                 new ConstructionSubsystem(), new WorkRoutineSubsystem(),
-                new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem()));
+                new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem(),
+                new FertilitySubsystem()));
         assertEquals(PRODUCTION_SUBSYSTEMS, simulation.subsystemIds(),
                 "the harness measures the production subsystem set, not a subset of it");
         simulation.restoreTick(tick);

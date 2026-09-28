@@ -10,6 +10,7 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.resource.ResourceKind;
@@ -33,9 +34,10 @@ import org.junit.jupiter.api.Test;
  * between two autosaves. If a save interval changes one person, then a format that rewrites the whole
  * world pays for one person's worth of truth with a million people's worth of bytes, and the
  * amplification is the whole architecture. So this harness registers the same six subsystems the
- * server registers, restores one realistic fixture per size, and for each workload counts how many
- * <i>records</i> differ by family afterwards — persons, households, buildings, settlements and
- * appended history facts.
+ * server registers — the five daily ones plus {@code fertility}, which finds no candidate in this
+ * fixture and therefore changes no record — restores one realistic fixture per size, and for each
+ * workload counts how many <i>records</i> differ by family afterwards — persons, households,
+ * buildings, settlements and appended history facts.
  *
  * <p><b>What is counted, and why by index.</b> Every collection is creation-ordered and append-only
  * for new identities, so a workload's before/after lists are compared element by element over their
@@ -233,7 +235,8 @@ class MeasureDirtyStateCostTest {
                 world.households());
         WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(), new WorkRoutineSubsystem(),
-                new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem()));
+                new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem(),
+                new FertilitySubsystem()));
         simulation.restoreTick(tick);
         return simulation;
     }

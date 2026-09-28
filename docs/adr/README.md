@@ -5,7 +5,7 @@ When a decision is overturned or narrowed, the record stays and gains a note say
 when — because the *reasoning that was wrong* is as valuable as the reasoning that survived.
 
 This index exists for routing: find the decision that constrains the thing you are about to change,
-without reading 39 records. It does not restate any of them.
+without reading 40 records. It does not restate any of them.
 
 **Where an ADR sits next to the other documents.** An ADR answers *why*, and as of *when*. It is not a
 description of current behaviour — that is [SIMULATION.md](../SIMULATION.md) — and it is not the boundary
@@ -59,8 +59,9 @@ the ADR is authoritative and the code is wrong.
 | [0040](0040-reproductive-identity.md) | Reproductive biology is canonical `Person` truth as one `Optional` whose absence is unknown, over a three-value vocabulary that admits an atypical development — and whether two people can conceive is fertility's predicate, not an invariant of the birth transaction | accepted (implemented by A4.3; no generation, no policy) | Persons and identity | **II / A** |
 | [0041](0041-name-and-identity-label-semantics.md) | A person's name is a human label that may be **unknown** and `PersonId` is the whole of machine identity — so no technical label is stored, no id is reserved to build one, and canonical birth accepts a person nobody can name | accepted (R&D + implemented) — semantics decided, then built as `Optional<String> name` at schema 22; no generator, no stored label, no rename. See [A4.4.2 as built](0041-name-and-identity-label-semantics.md#a442-as-built) | Persons and identity | **II / A** |
 | [0042](0042-batched-canonical-birth.md) | A window of births is **one** canonical commit, not *k*: one rule with two entry shapes, staged then all-or-nothing publication, ids contiguous over the accepted subset, one rebuild per owning collection, and A3's proposal-order contract preserved by batching only contiguous birth runs | accepted (implemented by A4.5; mechanism only — no fertility policy, no subsystem) | Demographics | **II / A** |
+| [0043](0043-fertility-v1-policy.md) | Fertility V1 is one flat 50-in-1,000 hazard over an existing canonical pair on a 30-day window: the pair is the candidate and forms none, biology incompatibility means *the model cannot say*, spacing is derived from the children, the newborn has no name and its own draw, and the whole window costs 265 ms at a million identities | accepted (implemented by A4.6 — the first registered demographic rule; hazard measured by a four-build sweep, and the snapshot rebuild judged acceptable debt with a named trigger) | Demographics | **II / A** |
 
-**All 42 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 43 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -115,9 +116,15 @@ that decision changed. **A4.5 is the first slice this era whose mechanism needed
 [ADR-0042](0042-batched-canonical-birth.md) is not a re-decision of what a birth is but a decision about how
 many may commit at once, and it carries the measurement that chose it — a 1,000-birth window at a
 hundred-thousand identities from 44.4 seconds to 51.0 milliseconds, and a hundred births at a million
-from 48.9 seconds to 650. The era's remaining
-slices owe a decision each in the same way — demographic policy, labour allocation and migration are all
-authorized but undecided — so a reader
+from 48.9 seconds to 650. **A4.6 is the first slice this era whose <i>policy</i> needed a record**, and it
+needed one for the reason the mechanism did not: [ADR-0043](0043-fertility-v1-policy.md) is a set of
+constants, and a set of constants chosen by taste is indistinguishable from a set of constants chosen by
+reasoning until the reasoning is written down. It carries the four-build hazard sweep that chose the number,
+the window cost that the next campaign has to design around, and — recorded rather than overwritten — a
+re-measurement of A4.5's own figure that came out faster on the same machine, with the note that no
+conclusion in either record turns on the difference. The era's remaining
+slices owe a decision each in the same way — mortality, a founding population, labour allocation and
+migration are all authorized but undecided — so a reader
 looking for how Roadmap II does something should expect the answer to be in
 [ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR.
 

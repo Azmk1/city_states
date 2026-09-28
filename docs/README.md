@@ -55,8 +55,8 @@ tests pass.
 [§Temporal identity](SIMULATION.md#temporal-identity) ·
 [§Identity and labels](OWNERSHIP.md#identity-and-labels) (**a name is a label, not identity** — it is
 not unique, nothing looks a person up by one, and the model has no source of names) ·
-[§No demographic subsystem](SIMULATION.md#no-demographic-subsystem) (where a rule now decides, and
-why no rule is registered) · contracts in
+[§The seam, and what is registered on it](SIMULATION.md#the-seam-and-what-is-registered-on-it) (where a
+rule decides without owning mutation, and what is on the seam today) · contracts in
 [OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) and
 [demographic policy ↔ canonical transactions](OWNERSHIP.md#demographic-policy--canonical-person-transactions) ·
 [ADR-0006](adr/0006-world-history.md) (which occurrences may be facts),
@@ -67,7 +67,7 @@ why no rule is registered) · contracts in
 [0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean),
 [0038](adr/0038-demographic-seam.md) (how a rule decides a birth or a death without owning mutation),
 [0039](adr/0039-fertility-v1.md) (what fertility V1 would be, and the two prerequisites its own research
-earned — **no fertility policy exists or may be written yet**),
+earned — **both now built**),
 [0040](adr/0040-reproductive-identity.md) (why a person's reproductive biology is stored truth whose
 absence is unknown, and why whether two people can conceive is fertility's predicate rather than an
 invariant of the birth transaction — **decided and implemented; nothing generates one yet**),
@@ -76,16 +76,22 @@ invariant of the birth transaction — **decided and implemented; nothing genera
 or reserved — **decided and implemented; a rule-created person's name may be unknown today**),
 [0042](adr/0042-batched-canonical-birth.md) (why a window of births is **one** canonical commit with
 staged publication and one rebuild per owning collection, and how A3's proposal-order contract survives
-it — **implemented; mechanism only, no fertility policy exists**) · the
+it — **implemented**) ·
+[0043](adr/0043-fertility-v1-policy.md) (**the first autonomous demographic rule**: the candidate is an
+existing canonical pair, the biology refusal means *the model cannot say* rather than *a person cannot
+reproduce*, the age window is A4's own constant, spacing is derived from the children, a rule-created
+child has **no name**, and the whole window costs 265 ms at a million identities — **implemented and
+registered**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`,
-`ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`;
-the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`,
-and the two per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `FertilityV1Test`,
+`FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`;
+the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
+`MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, and the two
+per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 `MeasureOptionalPersonNameCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
@@ -157,13 +163,12 @@ F ownership and exchange, G growth and construction — and a rule outside them,
 [§11](ROADMAP-II.md#11-not-authorized-by-roadmap-ii-absent-evidence)) · then
 [ROADMAP-II.md](ROADMAP-II.md) §5 laws 2, 8 and 11 — a new rule states its cadence and granularity
 before it is written, and must not scan all identities · the existing subsystems as the pattern
-(a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) · **if the
-rule decides a birth or a death**, [ADR-0038](adr/0038-demographic-seam.md): it observes and proposes
+(a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) · **if the rule decides a birth or a death**, [ADR-0038](adr/0038-demographic-seam.md): it observes and proposes
 through `SimulationContext.demography()` and the canonical transaction commits, so it never touches a
 person, a count, a household or the history directly — and if it is a **fertility** rule,
-[ADR-0039](adr/0039-fertility-v1.md) says what it may read and which prerequisites are still outstanding,
-with [ADR-0040](adr/0040-reproductive-identity.md) adding the one fact a person will carry and the one
-predicate the rule will have to add for itself · [PERFORMANCE.md](PERFORMANCE.md) ·
+[ADR-0043](adr/0043-fertility-v1-policy.md) is the one to read, because `fertility` is the only such
+rule that exists and it is an ordinary subsystem with no coordinator or registry around it ·
+[PERFORMANCE.md](PERFORMANCE.md) ·
 [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
 
 **Working on history.**
