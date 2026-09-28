@@ -750,6 +750,20 @@ count unchanged, the person retained at the same size, no projection involved (e
 unknown-birth person still unknown. A timing harness that silently measured a refusal would be worse
 than no harness.
 
+**2026-09-28 — the demographic seam changed nothing about the cost.** It is recorded here because the
+sentences above are what it was built on, and because a reader of them should know who owns the trigger
+they name. The seam adds one list to a context, one drain at the end of a tick and a loop around the two
+transactions measured above: with no rule registered and no proposal made, the drain returns an empty
+list before it allocates, so a tick costs exactly what it cost before this slice, and a proposal that is
+refused costs the canonical transaction's own pre-write checks and writes nothing. A window of *k*
+committed transitions therefore costs *k* times the 8.7 ms birth or the 7.9 ms death, which is linear in
+the window and linear in the world — so no batch primitive, no cohort list and no index was added, and
+**the trigger for one is now recorded with an owner** rather than left as an expectation in a
+measurement note: a rule whose cadence requires more than a few hundred transitions in one window earns
+it, with a measurement of that run ([ADR-0038](adr/0038-demographic-seam.md)). No new figure was taken
+here, because no new code runs; the property that matters — evaluating a rule writes nothing, and a
+world with no rule is unchanged — is asserted in `DemographicSeamTest` rather than benchmarked.
+
 ## Measured: a semantic location is a field read and a three-hop resolve
 
 2026-09-26, same environment and the same committed-harness rule as the figures above:

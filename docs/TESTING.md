@@ -307,6 +307,11 @@ Each of these has at least one test that fails if the property is broken.
 | Death preserves the birth time, and a dead person still has an age at any past tick | `TemporalIdentityTest` |
 | Human time is one conversion — a human day is the clock's day, a year is 365 of them, an age is completed days and years, an unknown birth is never zero, and a query before a known birth is refused while advancing past a birthday rewrites nobody | `HumanTimeTest` |
 | A life stage is a derived reading of that age — `CHILD`/`ADULT`/`ELDER` on exact whole-year boundaries at 16 and 60, unknown is never `CHILD` and is never inferred from household, kinship or occupation, an elder is not dependent, and crossing a boundary rewrites nobody, records no fact, dirties no saved byte and registers no subsystem | `LifeStageTest` |
+| A demographic rule decides and only a canonical transaction commits: a proposal changes nothing until a tick commits it, a committed birth or death is exactly the canonical transaction and nothing else, and the seam hands a rule immutable records rather than the mutable collections | `DemographicSeamTest` |
+| A refused demographic proposal leaves the world exactly as it was — no identity allocated, no count moved, no membership changed, no fact appended — and an invariant violation from the population contract is not swallowed as a refusal | `DemographicSeamTest` |
+| A demographic window is settled by proposal order and never double-applied: a death proposed before a birth naming the dying parent refuses that birth, and the same proposals in the opposite order both commit | `DemographicSeamTest` |
+| A demographic draw is addressed by subject, so the order a rule visits people in cannot change a number, and a reload at the same tick draws the same values | `DemographicSeamTest` |
+| The demographic seam asks the physical world nothing and needs no subsystem: a world with none registered runs, and nothing a rule is handed can reach a chunk, an entity, a player, a persons list or a count | `DemographicSeamTest` |
 | A schema 12 file loads with unknown birth times, and a known birth later than the document's clock is rejected | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A birth commits one identity, an exact birth time, both parent links, a household membership and exactly one fact — or changes nothing at all | `BirthTest`, `SimulationCommandsTest` |
 | A refused birth consumes no identity, writes no relation, moves no membership and appends no fact | `BirthTest` |
@@ -342,6 +347,13 @@ collections — and by the boundary check on its one implementation using `hasCh
 subsystem calls `WorldView` at all. The separate V1 interest adapter uses `getChunkNow` plus explicit
 FULL/entity-ticking/primed-heightmap checks; its no-force-load behavior is exercised on the real dev
 server rather than mocked as a core result.
+
+**A3 has no live-server subsection, and that is its result rather than an omission.** The demographic
+seam changed no command, no diagnostic and no registered subsystem, so a dedicated server run would
+print the same lines A2's run printed and claim nothing new. What the seam needed proved — that a
+rule-shaped caller can decide without mutating, that a refusal writes nothing, that a committed
+transition is exactly the canonical transaction, that proposing costs nothing — is asserted at the
+fixture layer, against the same `WorldSimulation` transactions the live server calls.
 
 ### Not yet enforceable
 

@@ -51,20 +51,24 @@ tests pass.
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign A (this is where such work is authorized) ·
 [SIMULATION.md](SIMULATION.md#the-authoritative-population) · [SIMULATION.md](SIMULATION.md#person) ·
 [§Birth](SIMULATION.md#birth) · [§Logical death](SIMULATION.md#logical-death) ·
-[§Temporal identity](SIMULATION.md#temporal-identity) · contracts in
-[OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) ·
+[§Temporal identity](SIMULATION.md#temporal-identity) ·
+[§No demographic subsystem](SIMULATION.md#no-demographic-subsystem) (where a rule now decides, and
+why no rule is registered) · contracts in
+[OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) and
+[demographic policy ↔ canonical transactions](OWNERSHIP.md#demographic-policy--canonical-person-transactions) ·
 [ADR-0006](adr/0006-world-history.md) (which occurrences may be facts),
 [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md),
 [0018](adr/0018-logical-death.md), [0030](adr/0030-identity-scale-and-demographic-authority.md),
 [0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md),
 [0036](adr/0036-human-time.md) (what a day, a year and an age are),
-[0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean) · the
+[0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean),
+[0038](adr/0038-demographic-seam.md) (how a rule decides a birth or a death without owning mutation) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`.
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`.
 
 **Working on households, families and kinship.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign B — household formation, splitting and dissolution are its
@@ -134,7 +138,10 @@ F ownership and exchange, G growth and construction — and a rule outside them,
 [§11](ROADMAP-II.md#11-not-authorized-by-roadmap-ii-absent-evidence)) · then
 [ROADMAP-II.md](ROADMAP-II.md) §5 laws 2, 8 and 11 — a new rule states its cadence and granularity
 before it is written, and must not scan all identities · the existing subsystems as the pattern
-(a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) ·
+(a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) · **if the
+rule decides a birth or a death**, [ADR-0038](adr/0038-demographic-seam.md): it observes and proposes
+through `SimulationContext.demography()` and the canonical transaction commits, so it never touches a
+person, a count, a household or the history directly ·
 [PERFORMANCE.md](PERFORMANCE.md) · [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
 
 **Working on history.**

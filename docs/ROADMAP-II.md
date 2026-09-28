@@ -1,10 +1,11 @@
 # Roadmap II — Living Civilization
 
-**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and three of its slices are done: **A0** (the
-repository knowledge architecture), **A1** (human time, [ADR-0036](adr/0036-human-time.md)) and **A2**
-(derived life stages, [ADR-0037](adr/0037-life-stages.md)). Everything
+**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and four of its slices are done: **A0** (the
+repository knowledge architecture), **A1** (human time, [ADR-0036](adr/0036-human-time.md)), **A2**
+(derived life stages, [ADR-0037](adr/0037-life-stages.md)) and **A3** (the demographic seam,
+[ADR-0038](adr/0038-demographic-seam.md)). Everything
 else this file describes is designed and **not built** — the era is authorized, its decisions are taken
-one slice at a time, and none of the three that exist adds gameplay behaviour.
+one slice at a time, and none of the four that exist adds gameplay behaviour.
 
 This is the canonical source of truth for **Roadmap II**. It records what this era exists to make
 true, which campaigns compose it, what is current, what each campaign has to prove before it may be
@@ -279,7 +280,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0, A1 and A2 `COMPLETE / FROZEN`; A3 is the frontier.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0, A1, A2 and A3 `COMPLETE / FROZEN`; A4 is the frontier.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -297,7 +298,7 @@ need, and the substrate they all read.
 | A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | `COMPLETE / FROZEN` — documentation only; [§12](#12-repository-knowledge-architecture-v1) records what it built and what it refused to |
 | A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | `COMPLETE / FROZEN` — [ADR-0036](adr/0036-human-time.md) |
 | A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | `COMPLETE / FROZEN` — [ADR-0037](adr/0037-life-stages.md) |
-| A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT |
+| A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
@@ -369,6 +370,50 @@ is deliberately the smallest possible one: two constants, three names and two pr
 occupational, military, legal, educational, health, retirement and leadership eligibility and age-based
 mortality are the policy of the slices that own them, and `ADULT` is not a permission flag
 ([ADR-0037](adr/0037-life-stages.md)).
+
+### A3 as built
+
+`COMPLETE / FROZEN`. **What it delivered is a channel and no policy**: a rule can look at the world and
+ask for a birth or a death, and only the canonical transactions can carry one out. No demographic rule
+was registered, so a world that runs today behaves exactly as it did before this slice.
+
+| | |
+| --- | --- |
+| **The decision** | [ADR-0038](adr/0038-demographic-seam.md) — a demographic rule decides; a canonical transaction commits. Policy is separated from mutation structurally, not by convention |
+| **The seam** | `SimulationContext.demography()` — `DemographicSeam`, which exposes the world only as immutable records, plus the current time, one addressed draw and `propose`. No `Persons`, no `Settlements`, no `Households`, no `WorldHistory`, no `WorldView`, no `WorldSimulation`, so a rule written against it cannot edit a person, a count, a household or the history |
+| **The vocabulary** | `DemographicTransition` (`Birth(name, firstParentId, secondParentId, householdId)` or `Death(personId)`) — the canonical transactions' own arguments and nothing else — and `DemographicOutcome` (`Committed` or `Refused` with the transaction's own reason). Both are ephemeral values; neither is persisted |
+| **The commit** | `WorldSimulation.commitDemographicTransitions(list)`, plus a drain of the proposals a tick's passes made, committed at the end of that tick in proposal order. Each entry goes through `birthPerson` or `recordLogicalDeath`; there is no second way to change who exists |
+| **The randomness** | `DemographicSeam.draw(bound, stream, subjectId)` at the current tick — `SimulationRandom`'s existing stateless address, so no cursor, no global stream and no dependence on visit order. `SimulationRandom` itself was not extended |
+| **What it did not add** | no registered subsystem, no `DemographicSubsystem`, no coordinator, no rule engine or registry, no batch primitive, no index or cohort, no persisted proposal or outcome, no history for an evaluation or a refusal, no thread, and no schema change |
+
+**The properties it was judged on.** A proposed transition changes nothing until a tick commits it; a
+committed birth or death is exactly the canonical transaction and nothing else; a refused proposal
+leaves no identity allocated, no count moved, no membership changed and no fact appended; two
+proposals that conflict are settled by proposal order and never double-applied, and reversing the order
+commits both; the commit order is the proposal order rather than any hash order; a draw depends on the
+subject and not on the order the subjects were visited; a reload at the same tick draws the same
+numbers; facts are appended only for committed transitions; the count never moves without an identity
+behind it; a world runs with no subsystem registered at all; and the seam asks the physical world
+nothing (`DemographicSeamTest`).
+
+**The audit it started with answered the two questions the slice existed to ask.** Does demographic
+policy fit the existing subsystem abstraction? Yes — cadence, `order()`, the shared boundary, the
+stateless randomness and the atomic transactions all already exist, so the missing mechanism was one
+channel rather than a framework. And is a batch primitive already required? No — a window of *k*
+transitions costs *k* canonical transactions (8.7 ms a birth, 7.9 ms a death at 100,000 identities),
+which is affordable for the rules A4 and A5 are authorized to be, so no bulk operation was invented and
+the trigger that would earn one is recorded in the ADR instead.
+
+**Routed, not researched.** A3 was the second slice to start at [docs/README.md](README.md) and follow
+the demographic/lifecycle route. The route carried it: the execution model, the five subsystems, the
+birth and death transactions, the demographic-authority contract and the randomness law were all named
+where it sent the reader, and no route defect was found.
+
+**One thing this slice deliberately does not close.** A subsystem can still reach `context.persons()`
+and write through it — that is Roadmap I's contract for the five subsystems whose job is to write, and
+A3 did not reopen it. What A3 did is make the demographic path structurally narrow and give the
+canonical one a name, so that a demographic rule mutating people directly is visible in a diff rather
+than a count that quietly drifts.
 
 **Exit gate.** With no operator, no player and nothing loaded: a settlement's population changes over
 simulated years, every change reaches the model as a `Person` transition through the existing
@@ -973,7 +1018,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 1 | `6a9ba4a` | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
 | 2 | `e5a7a03` | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
 | 3 | `a914949` | Human time: the one definition of a human day, year and age, plus the derived query every later life rule reads — Roadmap II's first ADR | A1 |
-| 4 | *(stamped by the next revision that touches this file)* | Life stages: `CHILD`/`ADULT`/`ELDER` as a derived reading of an age, with the model's one age dependency — no stored stage, no subsystem, no schema change | A2 |
+| 4 | `106bbfd` | Life stages: `CHILD`/`ADULT`/`ELDER` as a derived reading of an age, with the model's one age dependency — no stored stage, no subsystem, no schema change | A2 |
+| 5 | *(stamped by the next revision that touches this file)* | The demographic seam: a rule decides and a canonical transaction commits, with no rule registered, no batch primitive, no index and no schema change | A3 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

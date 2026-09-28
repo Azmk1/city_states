@@ -49,6 +49,10 @@ has an argument attached.
                 ├── Households / Household           state, never ticked; members + optional home
                 ├── WorldHistory / HistoricalFact    record, never replayed
                 ├── SimulationRandom                 stateless, seeded
+                ├── DemographicSeam                  the seam a demographic rule decides through:
+                │                                     reads as records, one addressed draw, and
+                │                                     proposals only the canonical birth and death
+                │                                     transactions can commit (no rule registered)
                 ├── SimulationSnapshot               one frozen generation: the clock, the seed and
                 │                                     the list instances, validated nowhere
                 └── SimulationData + migrations      the persisted projection

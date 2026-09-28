@@ -1,0 +1,69 @@
+package com.citystates.simulation.demography;
+
+import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.PersonId;
+import java.util.Objects;
+
+/**
+ * One demographic transition a rule has decided should happen, and that has <b>not happened yet</b>.
+ *
+ * <p>This is a proposal, not a fact and not a state. It exists because the model has exactly two
+ * canonical ways a human appears or disappears — the birth transaction and the logical-death
+ * transaction on {@code WorldSimulation} — and a demographic rule must be able to ask for one without
+ * being able to perform it. A rule decides; the transaction commits. Nothing here can be persisted,
+ * because a decision nobody committed is not something the world knows.
+ *
+ * <p><b>It carries the canonical transaction's own arguments and nothing else.</b> A {@link Birth}
+ * holds the four things {@code WorldSimulation.birthPerson} takes — a name, two parent ids and a
+ * household — and a {@link Death} holds the one thing {@code recordLogicalDeath} takes. That is
+ * deliberate on both sides: no settlement is carried because the birth transaction derives it from the
+ * household, and no birth time is carried because the transaction dates the birth at the current tick
+ * rather than at a time a caller chooses. A proposal that carried more would be a second, softer
+ * definition of what a birth is.
+ *
+ * <p><b>Why a name is in here, and who owns choosing one.</b> The canonical birth transaction needs a
+ * name, so a birth proposal carries one — this seam does not invent names, and it deliberately does not
+ * generate them, because a naming policy is not a decision this era has taken. Choosing the name is the
+ * business of the rule that proposes the birth, and a slice that wants a rule to be able to name
+ * people has to decide what that means. The seam's job is only to make sure the name reaches the
+ * canonical transaction instead of being manufactured by the mechanism.
+ */
+public sealed interface DemographicTransition
+        permits DemographicTransition.Birth, DemographicTransition.Death {
+
+    /**
+     * A person should be born.
+     *
+     * <p>The same four arguments the birth transaction takes, because it is the same transaction. Every
+     * condition it checks still applies when this is committed: the household and both named parents
+     * must exist, the parents must be distinct and alive, the name must be one the model accepts, and
+     * history must be able to accept a fact dated now. A proposal that fails any of them is refused at
+     * commit time and writes nothing — there is no partial birth and no consumed identity.
+     */
+    record Birth(String name, PersonId firstParentId, PersonId secondParentId, HouseholdId householdId)
+            implements DemographicTransition {
+
+        public Birth {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(firstParentId, "firstParentId");
+            Objects.requireNonNull(secondParentId, "secondParentId");
+            Objects.requireNonNull(householdId, "householdId");
+        }
+    }
+
+    /**
+     * A person's life should end.
+     *
+     * <p>The logical-death transaction, addressed by id: nothing about a cause, an age, a cause-of-death
+     * vocabulary or a lifespan appears here, because the transaction this becomes has none of those and
+     * a mortality rule is where such a thing would have to be decided. A person who is already dead is
+     * not an error the world has to repair — the transaction reports that it recorded nothing, and the
+     * proposal is refused.
+     */
+    record Death(PersonId personId) implements DemographicTransition {
+
+        public Death {
+            Objects.requireNonNull(personId, "personId");
+        }
+    }
+}

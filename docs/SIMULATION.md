@@ -51,8 +51,9 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Four exist. Each is a deterministic function of state, seed and tick, and each declares its own
-cadence. There is deliberately no demographic subsystem; see immediately below.
+Five exist — the ones below and the daily `work-routine`, which is described with the person it moves.
+Each is a deterministic function of state, seed and tick, and each declares its own cadence. There is
+deliberately no demographic subsystem; see immediately below.
 
 ### No demographic subsystem
 
@@ -72,6 +73,30 @@ it describes how many people the conditions could sustain, and nothing follows i
 Ownership: `Settlement.withPopulation(...)` remains package-private and is reached only by the identity
 commits and the load reconciliation; no public setter exists. The count cannot be moved without the
 identities moving with it.
+
+**What does exist is a seam, and it carries no policy.** A demographic rule will need to look at the
+world and decide that somebody is born or dies; the way it does that is
+`SimulationContext.demography()` — a `DemographicSeam` exposing the world as immutable records, the
+current time, one addressed draw and `propose`. It offers no mutable collection, no history and no
+`WorldView`, so a rule written against it *cannot* move a count, edit a person, touch a household or
+record a fact; that is a property of what it is handed rather than a rule to remember. What it records
+is a `DemographicTransition` — a `Birth` carrying exactly the birth transaction's arguments, or a
+`Death` carrying a person id — which changes nothing by itself: `WorldSimulation` drains the proposals
+its passes made at the end of the same tick and runs each one through `birthPerson` or
+`recordLogicalDeath`, reporting `Committed` or `Refused` with the transaction's own reason. A refusal
+is an outcome rather than a crash and leaves nothing behind, an `IllegalStateException` from the
+population contract is not caught, and a rule that needs to see its own refusals calls
+`commitDemographicTransitions` directly. Randomness is `draw(bound, stream, subjectId)` at the current
+tick — `SimulationRandom`'s existing address, so no cursor exists to restart and the order a rule
+visits people in cannot reach a number.
+
+**No rule is registered, and nothing was added to make one possible.** The registered set is still the
+five subsystems above, a world with no demographic rule does zero demographic work on every tick, and
+there is no `DemographicSubsystem`, no coordinator, no rule registry, no batch primitive and no index:
+a demographic rule, when A4 writes one, will be an ordinary subsystem with its own id, its own
+`intervalTicks()` and its own place in the boundary. Every consequence — who is eligible, how often,
+how likely, what a newborn is named — is policy this era has not decided
+([ADR-0038](adr/0038-demographic-seam.md)).
 
 ### `subsistence-drift` — every ten in-game days
 
@@ -947,7 +972,7 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
 buildings, households, history. It is deliberately not the live model — a projection is a stable
-contract, the model is free to refactor. Schema is at version 18. See [PERSISTENCE.md](PERSISTENCE.md)
+contract, the model is free to refactor. Schema is at version 20. See [PERSISTENCE.md](PERSISTENCE.md)
 and [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
@@ -956,7 +981,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own, and what an age *means* is one coarse derived stage nothing acts on: there are no aging effects, no lifespan or mortality cadence, no causes of death, no pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own — the seam a rule will decide through exists and carries no policy ([ADR-0038](adr/0038-demographic-seam.md)) — and what an age *means* is one coarse derived stage nothing acts on: there are no aging effects, no lifespan or mortality cadence, no causes of death, no pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |
 | Hunger, starvation, nutrition, health, mortality from shortage | Consumption exists and a shortfall is computed, so a settlement can end a day at zero food — and then nothing happens. There is no shortage counter, no hunger state, no health effect and no effect on population, birth or death, and no history fact records that a settlement was short. The gap is the *consequence* of running out, not the accounting of it, and it is a modelling decision about people ([ADR-0024](adr/0024-household-consumption.md)). |
 | Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement. A shortage is now *divided* in proportion to household size, so the model can say **which** households went without and by how much — but it still cannot say who inside a household ate, because the split is not modelled. No ration, no priority, no eligibility test and no social order exist: proportionality is the one rule that needed no judgement about who to favour, and choosing a different one is a decision about what the model optimises ([ADR-0025](adr/0025-household-food-allocation.md)). |
@@ -1008,13 +1033,17 @@ Recorded so they stay decisions:
   calls it on a cadence; since E4.3 retired the legacy aggregate writer, nothing else creates a person
   either, and an unattended world simply keeps the people it has. The first rule that creates people by
   itself — a fertility model, a founding rule that populates households, an immigration story — has to
-  decide who, how often and when, and gets its own decision
-  ([ADR-0017](adr/0017-birth-transaction.md), [ADR-0035](adr/0035-demographic-authority.md)).
+  decide who, how often and when, and gets its own decision. What is no longer open is *how* such a rule
+  reaches the world: it observes and proposes through the demographic seam, and the birth transaction
+  commits ([ADR-0017](adr/0017-birth-transaction.md), [ADR-0035](adr/0035-demographic-authority.md),
+  [ADR-0038](adr/0038-demographic-seam.md)).
 - **What kills a person, and when?** A logical death is one deliberate operation and nothing calls
   it on a cadence: there is no lifespan distribution, aging threshold, disease, injury, starvation,
   accident or cause-of-death taxonomy. The first rule that decides a death by itself — a mortality
-  model, a war, a famine — owns that decision, and the operation it would call already exists
-  ([ADR-0018](adr/0018-logical-death.md)). So do the effects of a death: widowhood, household
+  model, a war, a famine — owns that decision, and the operation it would call already exists, reached
+  the same way a birth is: propose through the demographic seam, let the logical-death transaction
+  commit ([ADR-0018](adr/0018-logical-death.md), [ADR-0038](adr/0038-demographic-seam.md)). So do the
+  effects of a death: widowhood, household
   restructuring, inheritance and succession are all still undecided.
 - **What should `WorldPosition` represent as the world grows?** It is still only a dimension and
   horizontal anchor, without height or extent; a semantic location does not change that.

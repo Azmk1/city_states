@@ -94,13 +94,15 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
   .../building/     Building, BuildingId, Buildings, blueprints, construction and projection
   .../household/    Household, HouseholdId, Households (members and an optional home)
   .../resource/     ResourceKind, ResourceLedger (a settlement's accounted quantities)
+  .../demography/   DemographicSeam, DemographicTransition, DemographicOutcome (the seam a
+                    demographic rule decides through; the canonical transactions commit)
   .../history/      HistoricalFact, SettlementFounded, PersonDied, PersonBorn, WorldHistory
   .../data/         SimulationData, PersistedFields, migration chain
   SimulationRandom, SimulationContext, WorldSimulation at the root
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
               commands, bounded person-interest policy, one person-projection adapter/entity
               and its renderer.
-docs/adr/     architecture decision records 0001–0036 (the platform, module boundaries and
+docs/adr/     architecture decision records 0001–0038 (the platform, module boundaries and
               persistence first, then one record per decision since) — every record is
               authoritative, never rewritten, and routed by docs/adr/README.md, which indexes all
               36 in one line each and maps who superseded whom
@@ -318,6 +320,15 @@ expensive to retrofit later.
     household going from 2 to 128 households per settlement at constant world size, so no index, cache
     or partial selection was added. See
     [docs/adr/0025-household-food-allocation.md](docs/adr/0025-household-food-allocation.md).
+24. **A demographic rule decides and the canonical transaction commits, and nothing else may move who
+    exists.** A rule observes through a derived, read-only seam — immutable records, the current time,
+    one addressed draw — and records a proposal that changes nothing by itself; the world runs each
+    proposal through the birth transaction or the logical-death transaction in proposal order and
+    reports it committed or refused, and a refusal leaves no identity allocated, no count moved, no
+    membership changed and no fact appended. A proposal is never persisted, an evaluation records no
+    history, and no rule is registered yet — so nothing in a running world is born or dies on a cadence,
+    and no subsystem exists to make it so. See
+    [docs/adr/0038-demographic-seam.md](docs/adr/0038-demographic-seam.md).
 
 A household now **remembers** what it was given. The daily pass hands it the allocation it already
 computed for it — one calculation, so the number debited and the number remembered cannot disagree —
@@ -602,12 +613,14 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   a future story asks for exactly that; nothing calls it on a cadence, and since the legacy daily
   growth step was retired the population changes through *nothing else at all* — a settlement with no
   birth and no death simply keeps the people it has. What may grow a population on its own
-  — pregnancy as a duration, fertility, who may have children and when, naming and surnames, age
-  stages, infant mortality — is a set of rules nobody has decided, and the first feature that needs
-  one owns it ([ADR-0017](docs/adr/0017-birth-transaction.md)). Nor is elapsed time given a meaning:
-  whether a tick is a second, a day is a year, or an age band exists at all is a policy decision
-  that would rewrite no person when it is made, because only ticks are stored
-  ([ADR-0016](docs/adr/0016-temporal-identity.md)).
+  — pregnancy as a duration, fertility, who may have children and when, naming and surnames, infant
+  mortality — is a set of rules nobody has decided, and the first feature that needs
+  one owns it ([ADR-0017](docs/adr/0017-birth-transaction.md)). Elapsed time, though, now has one
+  meaning — a human day, a year of 365 of them, an age derived on demand and one coarse stage read from
+  it ([ADR-0036](docs/adr/0036-human-time.md), [ADR-0037](docs/adr/0037-life-stages.md)) — and what
+  such a feature will reach the world through is the demographic seam: a rule observes and proposes,
+  and only the canonical birth and death transactions commit
+  ([ADR-0038](docs/adr/0038-demographic-seam.md)).
 - **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
   terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
   a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging

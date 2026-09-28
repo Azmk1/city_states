@@ -7,6 +7,8 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.data.SimulationSnapshot;
+import com.citystates.simulation.demography.DemographicOutcome;
+import com.citystates.simulation.demography.DemographicTransition;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
@@ -1386,7 +1388,18 @@ public final class WorldSimulation {
                 buildings().all(), households().all(), history().all());
     }
 
-    /** Advances the simulation by exactly one tick. */
+    /**
+     * Advances the simulation by exactly one tick: the clock, then every subsystem due at this tick,
+     * then whatever they proposed about who exists.
+     *
+     * <p>The last step is what makes the demographic seam work, and it is deliberately the <i>last</i>
+     * one. A pass decides; this method is the only thing that commits, through the canonical birth and
+     * logical-death transactions and nothing else. Committing at the end rather than inside a pass means
+     * every subsystem in a tick observes one consistent world: nobody sees a person created halfway
+     * through the tick that created them, and the newborn is visible from the next tick. When nothing
+     * proposed — which is every tick until a demographic rule is registered, and most ticks after that —
+     * this drains an empty list and costs nothing.
+     */
     public void tick() {
         context.setTime(context.time().advance());
         long currentTick = context.time().tick();
@@ -1394,6 +1407,99 @@ public final class WorldSimulation {
             if (currentTick % subsystem.intervalTicks() == 0L) {
                 subsystem.tick(context);
             }
+        }
+        commitProposedTransitions();
+    }
+
+    /**
+     * Commits the transitions this tick's passes proposed, in the order they were proposed.
+     *
+     * <p><b>Policy decides; only canonical transactions mutate.</b> Every proposal becomes one call to
+     * {@link #birthPerson} or {@link #recordLogicalDeath} — the same transaction an operator command
+     * calls — so a demographic birth is a real birth (identity, birth time, both parents, household
+     * membership, the settlement's count and one {@code PersonBorn} fact, committed together) and a
+     * demographic death is a real death (the terminal record, the count and one {@code PersonDied} fact).
+     * Nothing here writes to a collection itself, and nothing here can leave a half-applied transition,
+     * because the transactions already check every condition before their first write.
+     *
+     * <p><b>A refusal is an outcome, not an exception and not a rollback of the whole window.</b> Each
+     * transition is committed on its own and reported as committed or refused; one impossible proposal
+     * does not cancel a dozen legitimate ones. That is a decision rather than an accident: births and
+     * deaths are independent facts, so an all-or-none window would make a population's day's outcome
+     * depend on its least plausible proposal. The price is that this window is not one atomic
+     * transaction — each entry in it is.
+     *
+     * <p><b>Ordering is the proposal order, and that is the only ordering there is.</b> Proposals are
+     * appended by the pass that made them, and a pass visits people in creation order, so the outcome is
+     * a pure function of canonical state, the rule and the tick — never of a hash map's iteration order.
+     * Order is also what settles a conflict inside one window: a death proposed before a birth that names
+     * the dying person refuses that birth, and a policy that needs the opposite ordering proposes in the
+     * opposite order. Nothing is silently applied twice: a second death for one person, or a birth naming
+     * an already-dead parent, is refused and reported.
+     *
+     * <p>There is no batch primitive here, and that is deliberate rather than unfinished. Each
+     * transition pays the canonical transaction's copy-on-write cost — measured at 8.7 ms for a birth and
+     * 7.9 ms for a death in a hundred-thousand-person world
+     * ([PERFORMANCE.md](../PERFORMANCE.md#measured-a-birth-is-one-transaction)) — so a window of <i>k</i>
+     * transitions costs <i>k</i> of those, which is linear in the window and linear in the world. That is
+     * affordable for a rule that proposes a handful of transitions and is exactly the second use case
+     * {@code docs/adr/0017-birth-transaction.md} recorded as earning a bulk operation. This slice
+     * registers no rule, so no such caller exists yet and no batch was invented for one; the method takes
+     * a list and returns one outcome per entry so that a rule can, and the trigger is recorded in
+     * {@code docs/adr/0038-demographic-seam.md}.
+     *
+     * @param transitions the proposed transitions, in the order they should be attempted
+     * @return one outcome per proposal, in that same order
+     */
+    public List<DemographicOutcome> commitDemographicTransitions(List<DemographicTransition> transitions) {
+        Objects.requireNonNull(transitions, "transitions");
+        if (transitions.isEmpty()) {
+            return List.of();
+        }
+        List<DemographicOutcome> outcomes = new ArrayList<>(transitions.size());
+        for (DemographicTransition transition : transitions) {
+            outcomes.add(commitDemographicTransition(Objects.requireNonNull(transition, "transition")));
+        }
+        return List.copyOf(outcomes);
+    }
+
+    /**
+     * One transition through its canonical transaction. Returns a refusal rather than throwing one.
+     *
+     * <p>Only {@link IllegalArgumentException} is treated as a refusal, because that is the shape every
+     * canonical transaction refuses in: an unknown household, an unknown or dead parent, two identical
+     * parents, a name the model rejects, a birth history cannot accept, a death of somebody who is not
+     * there. An {@link IllegalStateException} from the population contract — a change that would take a
+     * count below zero — is deliberately <b>not</b> caught: that is an invariant violation rather than a
+     * policy disagreement, and swallowing it would hide exactly the divergence
+     * {@code docs/adr/0035-demographic-authority.md} exists to make impossible.
+     */
+    private DemographicOutcome commitDemographicTransition(DemographicTransition transition) {
+        try {
+            return switch (transition) {
+                case DemographicTransition.Birth birth -> new DemographicOutcome.Committed(birth,
+                        birthPerson(birth.name(), birth.firstParentId(), birth.secondParentId(),
+                                birth.householdId()));
+                case DemographicTransition.Death death -> {
+                    if (!recordLogicalDeath(death.personId())) {
+                        yield new DemographicOutcome.Refused(death, "person " + death.personId().value()
+                                + " is already dead, so this death recorded nothing");
+                    }
+                    yield new DemographicOutcome.Committed(death,
+                            context.persons().find(death.personId()).orElseThrow());
+                }
+            };
+        } catch (IllegalArgumentException refused) {
+            return new DemographicOutcome.Refused(transition,
+                    refused.getMessage() == null ? refused.getClass().getSimpleName() : refused.getMessage());
+        }
+    }
+
+    /** Commits whatever this tick's passes proposed, and does nothing at all when they proposed nothing. */
+    private void commitProposedTransitions() {
+        List<DemographicTransition> proposed = context.drainDemographicProposals();
+        if (!proposed.isEmpty()) {
+            commitDemographicTransitions(proposed);
         }
     }
 

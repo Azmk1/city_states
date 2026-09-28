@@ -1,10 +1,14 @@
 package com.citystates.simulation;
 
 import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.demography.DemographicSeam;
+import com.citystates.simulation.demography.DemographicTransition;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlements;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -20,6 +24,14 @@ import java.util.Objects;
  *
  * <p>Future shared services (id allocator, persistence handles) belong here too, so that they gain a
  * single documented home instead of being passed around ad hoc.
+ *
+ * <p><b>One part of this context is not for every subsystem.</b> {@link #demography()} is the seam a
+ * demographic rule reaches the world through: it exposes the same world as immutable records, a
+ * deterministic draw, and a proposal sink, and it exposes no mutable collection at all. The
+ * collections above stay reachable from a subsystem because the routines that already exist write
+ * through them; a rule that decides who is born or dies must not, and
+ * {@code docs/adr/0038-demographic-seam.md} states why. A proposal recorded here changes nothing
+ * until a {@link WorldSimulation} tick commits it.
  */
 public final class SimulationContext {
 
@@ -30,6 +42,8 @@ public final class SimulationContext {
     private final Households households;
     private final WorldHistory history;
     private final SimulationRandom random;
+    private final List<DemographicTransition> demographicProposals = new ArrayList<>();
+    private final DemographicSeam demography;
     private SimulationTime time;
 
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
@@ -42,6 +56,11 @@ public final class SimulationContext {
         this.households = Objects.requireNonNull(households, "households");
         this.history = Objects.requireNonNull(history, "history");
         this.random = Objects.requireNonNull(random, "random");
+        // The seam reads this context and appends to its proposal buffer, and it reads time through the
+        // context rather than caching it, so a commit after the clock moved is dated at the new tick.
+        // Handing `this` to it during construction is safe precisely because this class is final,
+        // single-threaded and server-thread-only, and the seam does nothing until it is called.
+        this.demography = new DemographicSeam(this, demographicProposals::add);
     }
 
     /** Compatibility constructor for simulations that do not own households. */
@@ -132,6 +151,36 @@ public final class SimulationContext {
      */
     public WorldHistory history() {
         return history;
+    }
+
+    /**
+     * The seam a demographic rule observes and decides through.
+     *
+     * <p>Offers the world as immutable records, a deterministic draw and a proposal sink, and offers no
+     * mutable collection: a rule holding this cannot create a person, kill one, move a population count,
+     * change a household or append a fact. Reading it is always safe, and proposing through it changes
+     * nothing until a tick commits. See
+     * {@code docs/adr/0038-demographic-seam.md} for why demography is deliberately given less of the
+     * world than the routines that came before it.
+     */
+    public DemographicSeam demography() {
+        return demography;
+    }
+
+    /**
+     * Takes the transitions proposed since the last drain, in proposal order, and forgets them.
+     *
+     * <p>Package-private because {@link WorldSimulation} is the only thing that commits, and this is how
+     * it learns what a pass decided. A rule can propose but cannot drain, so it cannot consume another
+     * rule's decision or observe one it did not make.
+     */
+    List<DemographicTransition> drainDemographicProposals() {
+        if (demographicProposals.isEmpty()) {
+            return List.of();
+        }
+        List<DemographicTransition> proposed = List.copyOf(demographicProposals);
+        demographicProposals.clear();
+        return proposed;
     }
 
     /**
