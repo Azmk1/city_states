@@ -91,10 +91,12 @@ final class SimulationDataCodec {
      * A settlement's current population, always written and tolerated as absent.
      *
      * <p>Absent means "the build that wrote this file had no population", which has only one
-     * sensible reading: the settlement was never modelled demographically and takes the founding
-     * baseline. That is a stated modelling decision rather than a fact recovered from the file —
-     * see {@code docs/adr/0007-population.md} — and it is the same shape of default as the
-     * dimension: absence has a single meaning, so one decoder for every schema is still correct.
+     * sensible reading: the settlement predates the field and takes the legacy schema's baseline of
+     * {@link Settlement#INITIAL_POPULATION}. That is a stated modelling decision rather than a fact
+     * recovered from the file — see {@code docs/adr/0007-population.md} — and the loaded world then
+     * reconciles the count to the living identities, so the default is never believed for long. It is
+     * the same shape of default as the dimension: absence has a single meaning, so one decoder for
+     * every schema is still correct.
      */
     private static final MapCodec<Long> POPULATION_CODEC = Codec.LONG
             .optionalFieldOf(PersistedFields.SETTLEMENT_POPULATION)
@@ -106,7 +108,7 @@ final class SimulationDataCodec {
      *
      * <p>Absent means "the build that wrote this file had no capacity", which has only one sensible
      * reading: the settlement takes the founding capacity, exactly as an absent population takes the
-     * founding population. That is a stated modelling decision, not a fact recovered from the file —
+     * legacy baseline. That is a stated modelling decision, not a fact recovered from the file —
      * see {@code docs/adr/0009-subsistence-capacity.md}.
      */
     private static final MapCodec<Long> CAPACITY_CODEC = Codec.LONG

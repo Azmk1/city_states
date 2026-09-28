@@ -44,13 +44,13 @@ import org.junit.jupiter.api.Test;
  * point of the slice: the query reports a disagreement between the count and the identities rather
  * than reconciling it.
  *
- * <p><b>Where a disagreement can still come from.</b> Since the authority transition
+ * <p><b>Where a disagreement can still come from.</b> Since the authority decision
  * ({@code docs/adr/0035-demographic-authority.md}) a loaded world's count <i>is</i> its living
- * identities, so the fixtures here start at zero gap and the signed-gap tests produce one the only
- * way a running world still can: the reserved legacy daily step, which moves the count with nobody
- * behind the movement. A reconciled world reads zero; one that has been ticking reads the step's
- * drift, which is exactly the staleness this view exists to expose. What did not change is the
- * view's own rule — it reports, and it reconciles nothing.
+ * identities, every demographic operation keeps them equal, and the legacy daily step that could move
+ * the count with nobody behind it has been retired — so a running world reaches this view already
+ * agreeing and reads zero. The signed-gap shapes are still pinned, against the record itself, because
+ * a projection can be stale in a file written by an older build and the view is built to report that
+ * rather than hide it. What the view never does is reconcile: it reports.
  */
 class DemographicCoverageTest {
 
@@ -239,33 +239,30 @@ class DemographicCoverageTest {
     // ----------------------------------------------------------------------------------------
 
     /**
-     * A count below the identities is reported with its sign and removes nobody.
+     * A count below the identities is reported with its sign, and the view removes nobody.
      *
-     * <p>The count cannot be below the identities in a world that has just loaded — that is what the
-     * reconciliation is for — so the gap is produced the only way a running world can produce one:
-     * the reserved legacy step, moving the count towards a capacity that is now below the number of
-     * people who actually live there. The identities are untouched by it, which is the point: the
-     * count is the stale thing, and the next load recomputes it upward.
+     * <p>This shape can no longer come out of a running world: the count follows the identities and a
+     * decrement with nobody behind it is refused, so the reading is defensive — for a file written by
+     * an older build, or a projection not yet recomputed. It is pinned against the record: five
+     * identities, an aggregate of two, a gap of minus three, and not one identity touched.
      */
     @Test
     void moreIdentitiesThanTheCountIsANegativeGapAndRemovesNobody() {
-        WorldSimulation world = world(settlement(1L, 5L, 2L));
-        for (int index = 1; index <= 5; index++) {
-            world.createPerson("P" + index, SettlementId.of(1L));
-        }
-        while (world.settlements().find(SettlementId.of(1L)).orElseThrow().population() > 2L) {
-            world.settlements().applyDailyPopulationStep();
+        SettlementId settlementId = SettlementId.of(1L);
+        List<Person> people = new ArrayList<>();
+        for (long index = 1L; index <= 5L; index++) {
+            people.add(person(index, "P" + index, settlementId, true));
         }
 
-        DemographicCoverage coverage = coverage(world, 1L);
+        DemographicCoverage coverage = DemographicCoverage.of(settlementId, 2L, people, List.of());
 
-        assertEquals(2L, coverage.aggregatePopulation(), "the step walked the count down to capacity");
+        assertEquals(2L, coverage.aggregatePopulation());
         assertEquals(5L, coverage.livingPersonRecords());
         assertEquals(-3L, coverage.representationGap(),
                 "the gap keeps its sign and is never clamped at zero");
         assertEquals(-3L, coverage.aggregatePopulation() - coverage.livingPersonRecords());
-        assertEquals(5, world.persons().size(), "and not one identity was deleted to close it");
-        assertEquals(5L, world.livingPopulationOf(SettlementId.of(1L)),
+        assertEquals(5, people.size(), "and not one identity was deleted to close it");
+        assertEquals(5L, coverage.unhouseholdedLiving(),
                 "the identities still say five, whatever the count says");
     }
 
@@ -285,38 +282,34 @@ class DemographicCoverageTest {
 
     /**
      * The explicit proof that this view observes a disagreement and does not attempt to reconcile it:
-     * a count that has drifted away from the identities by 93 is reported as a gap of 93, both
-     * canonical values stay exactly what they were, and nothing is created to close the difference.
+     * a count 93 above the identities is reported as a gap of 93, both values stay exactly what they
+     * were, and nothing is created to close the difference.
      *
-     * <p>The 93 is produced by the reserved legacy step rather than by a stored number, because a
-     * world reaching this view has already been reconciled. Reconciling it is the load's job, not the
-     * query's — the query is how an operator finds out that a running world's count has drifted.
+     * <p>The count is what the view is built from, so a view cannot move it: it reports, and it
+     * reconciles nothing. Reconciling a stale count is the load's job, not the query's — and under the
+     * single authority a running world reaches this view already agreeing.
      */
     @Test
     void theQueryReportsAStaleCountWithoutReconcilingIt() {
-        WorldSimulation world = world(settlement(1L, 7L, 100L));
         SettlementId settlementId = SettlementId.of(1L);
-        for (int index = 1; index <= 7; index++) {
-            world.createPerson("P" + index, settlementId);
+        List<Person> people = new ArrayList<>();
+        for (long index = 1L; index <= 7L; index++) {
+            people.add(person(index, "P" + index, settlementId, true));
         }
-        while (world.settlements().find(settlementId).orElseThrow().population() < 100L) {
-            world.settlements().applyDailyPopulationStep();
-        }
+        List<Person> before = List.copyOf(people);
 
-        DemographicCoverage coverage = coverage(world, 1L);
+        DemographicCoverage coverage = DemographicCoverage.of(settlementId, 100L, people, List.of());
 
         assertEquals(100L, coverage.aggregatePopulation());
         assertEquals(7L, coverage.livingPersonRecords());
         assertEquals(93L, coverage.representationGap());
 
-        // Both canonical values remain exactly as they were afterward, and no household was
-        // fabricated to hold the identities nor any identity spawned to fill the count.
-        assertEquals(100L, world.settlements().find(settlementId).orElseThrow().population());
-        assertEquals(7L, world.persons().all().size());
-        assertEquals(0, world.households().size());
+        // Both canonical values remain exactly as they were afterward: no identity spawned to fill
+        // the count and no household fabricated to hold the identities.
+        assertEquals(before, people, "deriving the view changed no canonical value");
         assertEquals(7L, coverage.unhouseholdedLiving(),
                 "every identity is unhouseholded, exactly as the canonical state says");
-        assertEquals(0, world.history().size(), "worth nothing yet: nobody was born or died");
+        assertEquals(0L, coverage.deadPersonRecords(), "worth nothing yet: nobody was born or died");
     }
 
     // ----------------------------------------------------------------------------------------

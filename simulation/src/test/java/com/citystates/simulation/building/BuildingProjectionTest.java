@@ -17,7 +17,6 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.Persons;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -522,7 +521,7 @@ class BuildingProjectionTest {
                 new SimulationContext(
                         SimulationTime.ZERO, NO_WORLD, Settlements.empty(), WorldHistory.empty(),
                         new SimulationRandom(SimulationData.DEFAULT_SEED), people, buildings),
-                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
+                List.of(new ConstructionSubsystem()));
     }
 
     /** The save/load round trip, through the persisted shape and the real migration chain. */
@@ -540,6 +539,6 @@ class BuildingProjectionTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings())),
-                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
+                List.of(new ConstructionSubsystem()));
     }
 }

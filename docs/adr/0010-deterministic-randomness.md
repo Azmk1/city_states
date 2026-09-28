@@ -121,7 +121,9 @@ model legible rather than to add a way to edit it.
 
 Population continues to react only through `PopulationSubsystem`. A capacity change is felt only
 because the existing daily rule moves people towards the new number; the drift subsystem never
-touches population itself.
+touches population itself. *(E4.3, 2026-09-27: the daily rule is retired
+([ADR-0035](0035-demographic-authority.md)). A capacity change is now felt by nothing at all, and the
+drift subsystem still never touches population — the determinism argument above is unaffected.)*
 
 ### Ordinary fluctuations are not history
 

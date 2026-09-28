@@ -13,12 +13,15 @@ import java.util.Set;
  * between the two.
  *
  * <p>The model grew two independently built statements about who is here. {@link Settlement#population()}
- * is the older aggregate demographic count — one number per settlement, moved by
- * {@code PopulationSubsystem}. {@link Person} records are the persistent identities that households,
- * occupations, food demand, kinship and routines actually use. Nothing has ever reconciled them, and
- * this view is the smallest thing that makes their disagreement visible. It is a <b>view, not
- * state</b>: a pure function of canonical records, computed on demand, persisted nowhere, cached
- * nowhere and never written to a save file.
+ * is the older aggregate demographic count — one number per settlement — and {@link Person} records are
+ * the persistent identities that households, occupations, food demand, kinship and routines actually
+ * use. Since {@code docs/adr/0035-demographic-authority.md} the identities are the authority and the
+ * aggregate is a compatibility projection of them, reconciled at every load and kept equal inside every
+ * relationship-moving commit, so the two now agree after any completed demographic operation. This view
+ * keeps both numbers visible anyway, because a projection can still be <i>stale</i> — a world that has
+ * not been loaded since a change should be able to show it. It is a <b>view, not state</b>: a pure
+ * function of canonical records, computed on demand, persisted nowhere, cached nowhere and never
+ * written to a save file.
  *
  * <h2>It observes the gap, it does not close it</h2>
  *
@@ -40,9 +43,10 @@ import java.util.Set;
  * <p>The value is never clamped to zero, the direction is never flipped to read as a shortfall, and
  * nothing on either side is adjusted so the two agree. <b>Reading this view changes no canonical
  * state and decides no policy.</b> It does not create, delete or rewrite a person, does not form or
- * empty a household, does not touch the settlement's population, and records no history fact. No
- * rule reads it; it exists so that a later decision — which representation becomes authoritative —
- * can be made against a number rather than a guess.
+ * empty a household, does not touch the settlement's population, and records no history fact. No rule
+ * reads it: the authority decision it was built to inform has been made, and the identities won
+ * ({@code docs/adr/0035-demographic-authority.md}), so the view survives as the way an operator and a
+ * test sees that the compatibility projection still agrees with the identities.
  *
  * <h2>Household coverage partitions the living identities</h2>
  *
@@ -64,10 +68,9 @@ import java.util.Set;
  * <p>The Household Food Consumption V0 rule gives one unit of daily demand per <i>living household
  * member</i> and nothing to anybody else. So the population the food model reaches is exactly
  * {@link #householdFoodConsumers()} — this is a name for {@link #householdedLiving()} rather than a
- * second number, so the two cannot drift apart. An unhouseholded living person and the aggregate
- * population no identity represents both demand nothing yet, and this view does not invent demand
- * for them. That is what lets an operator read the settlement's food stress beside its coverage and
- * see that the food model is incomplete rather than authoritative.
+ * second number, so the two cannot drift apart. An unhouseholded living person demands nothing yet, and
+ * this view does not invent demand for them. That is what lets an operator read the settlement's food
+ * stress beside its coverage and see that the food model is incomplete rather than authoritative.
  *
  * @param settlementId the settlement this view describes; always present, because the aggregate
  *     population it is built from only exists on a real settlement record

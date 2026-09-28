@@ -17,7 +17,6 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.nio.file.Path;
@@ -139,18 +138,20 @@ public final class ServerSimulation {
                 persons, buildings, households);
 
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
-        // coarse cadence: population once per simulated day, subsistence drift once every ten days,
-        // building construction once per in-game hour, the work routine once per daily phase
-        // boundary, and food production once per simulated day. No player action, no per-tick cost,
-        // and settlements, buildings and people themselves remain state that nothing ticks. Order is
-        // the order listed: population reacts to the capacity as of the previous drift on a shared
-        // boundary, and food production reads the capacity as of the same boundary, which is a
-        // fixed, documented rule rather than an accident.
+        // coarse cadence: subsistence drift once every ten days, building construction once per
+        // in-game hour, the work routine once per daily phase boundary, and food production and
+        // household consumption once per simulated day. No player action, no per-tick cost, and
+        // settlements, buildings and people themselves remain state that nothing ticks. Order is the
+        // order listed: food production reads the capacity as of the last drift on the same boundary
+        // that consumption spends on, which is a fixed, documented rule rather than an accident.
+        // There is deliberately no demographic subsystem: a settlement's population is a projection
+        // of the living identities and moves only when an identity operation moves it, so no cadence
+        // can manufacture or erase a human with time alone. See docs/adr/0035-demographic-authority.md.
         // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md,
         // docs/adr/0012-logical-construction.md, docs/adr/0021-work-routine.md and
         // docs/adr/0023-food-production.md.
         WorldSimulation simulation = new WorldSimulation(context, List.of(
-                new PopulationSubsystem(), new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
+                new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
                 new HouseholdConsumptionSubsystem()));
         // The load-time authority transition, reported rather than silent. A settlement's stored

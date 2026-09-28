@@ -528,7 +528,7 @@ class HouseholdFoodSecurityTest {
         // No production pass runs, so the workers cannot harvest; the only thing that could change
         // these numbers is the demand or the recording rule.
         WorldSimulation world = world(1, List.of(
-                new PopulationSubsystem(), new WorkRoutineSubsystem(),
+                new WorkRoutineSubsystem(),
                 new HouseholdConsumptionSubsystem()));
         Household household = household(world, 1, 4);
         var building = world.createBuilding(BuildingType.HALL, SettlementId.of(1L), ANCHOR, 64);
@@ -891,7 +891,7 @@ class HouseholdFoodSecurityTest {
 
     private static List<Subsystem> dailySubsystems() {
         return List.of(
-                new PopulationSubsystem(), new WorkRoutineSubsystem(),
+                new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem());
     }
 

@@ -36,7 +36,6 @@ import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -182,8 +181,7 @@ class PreparedSaveFileTest {
                 SimulationTime.of(boundary - 1L), NO_WORLD, Settlements.restore(world.settlements()),
                 WorldHistory.restore(world.history()), new SimulationRandom(SimulationData.DEFAULT_SEED),
                 Persons.restore(world.people()), Buildings.restore(world.buildings()),
-                Households.restore(world.households())), List.of(new PopulationSubsystem(),
-                        new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
+                Households.restore(world.households())), List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                         new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
                         new HouseholdConsumptionSubsystem()));
         simulation.restoreTick(boundary - 1L);

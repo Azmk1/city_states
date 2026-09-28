@@ -9,7 +9,6 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
 import java.util.Locale;
@@ -42,7 +41,7 @@ class MeasureIdentityDailyCostTest {
     private static final int[] SIZES = {10_000, 100_000, 1_000_000};
 
     /** The production set, in dispatch order: the same list {@code ServerSimulation} registers. */
-    private static final List<String> PRODUCTION_SUBSYSTEMS = List.of("population",
+    private static final List<String> PRODUCTION_SUBSYSTEMS = List.of(
             "subsistence-drift", "building-construction", "work-routine", "food-production",
             "household-consumption");
 
@@ -223,7 +222,7 @@ class MeasureIdentityDailyCostTest {
 
     private static WorldSimulation simulation(IdentityScaleFixture.World world, long tick) {
         WorldSimulation simulation = new WorldSimulation(context(world, tick), List.of(
-                new PopulationSubsystem(), new SubsistenceDriftSubsystem(),
+                new SubsistenceDriftSubsystem(),
                 new ConstructionSubsystem(), new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem()));
         assertEquals(PRODUCTION_SUBSYSTEMS, simulation.subsystemIds(),

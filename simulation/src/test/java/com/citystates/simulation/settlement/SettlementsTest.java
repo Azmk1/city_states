@@ -13,6 +13,7 @@ import com.citystates.simulation.WorldPosition;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class SettlementsTest {
@@ -198,40 +199,52 @@ class SettlementsTest {
     }
 
     /**
-     * A reloaded world resumes from the population that was saved, rather than restarting at the
-     * founding baseline: population is accumulated state, and a save/reload cycle must not silently
-     * undo simulated time.
+     * A restored record keeps the count the file stored until the load reconciles it, and then it is
+     * the living identities and nothing else. Population is not accumulated state a save has to carry
+     * forward; it is a projection, and recomputing it from the identities beside it is the whole of
+     * the load-time transition.
      */
     @Test
-    void aReloadedWorldResumesFromItsSavedPopulation() {
+    void aRestoredCountIsReplacedByTheLivingIdentities() {
         Settlement founded = new Settlement(SettlementId.of(1L), "Aquileia", FOUNDED_AT, LOCATION, 150L, 500L);
 
         Settlements restored = Settlements.restore(List.of(founded));
-        restored.applyDailyPopulationStep();
-        restored.applyDailyPopulationStep();
+        assertEquals(150L, restored.find(SettlementId.of(1L)).orElseThrow().population(),
+                "the file's number is carried across a restore untouched");
 
-        assertEquals(152L, restored.find(SettlementId.of(1L)).orElseThrow().population());
+        List<Settlements.PopulationCorrection> corrections =
+                restored.reconcileLivingPopulations(Map.of(SettlementId.of(1L), 0L));
+
+        assertEquals(0L, restored.find(SettlementId.of(1L)).orElseThrow().population(),
+                "a settlement with no identities reads zero, whatever the file stored");
+        assertEquals(1, corrections.size());
+        assertEquals(150L, corrections.get(0).storedPopulation());
+        assertEquals(0L, corrections.get(0).livingIdentities());
     }
 
-    /** The daily step moves every settlement and leaves creation order intact. */
+    /** Reconciliation rebuilds both snapshots once, in creation order, and touches only the rows that disagree. */
     @Test
-    void theDailyStepMovesEverySettlementAndPreservesOrder() {
+    void reconciliationPreservesCreationOrderAndTouchesOnlyDisagreeingSettlements() {
         Settlements settlements = world();
 
         // A founded settlement holds nobody: its population is a projection of the living identities
-        // and founding creates none. So the first daily step takes every one of them from zero to
-        // one, towards the capacity it was founded with.
+        // and founding creates none, so the world already agrees and nothing is rebuilt.
         for (Settlement settlement : settlements.all()) {
             assertEquals(0L, settlement.population());
         }
+        List<Settlement> before = settlements.all();
+        assertTrue(settlements.reconcileLivingPopulations(Map.of()).isEmpty());
+        assertSame(before, settlements.all(), "a world that already agrees keeps its snapshots");
 
-        settlements.applyDailyPopulationStep();
+        List<Settlements.PopulationCorrection> corrections =
+                settlements.reconcileLivingPopulations(Map.of(SettlementId.of(1L), 7L));
 
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
-                settlements.all().stream().map(Settlement::name).toList());
-        for (Settlement settlement : settlements.all()) {
-            assertEquals(1L, settlement.population());
-        }
+                settlements.all().stream().map(Settlement::name).toList(),
+                "reconciliation rebuilds both snapshots in creation order");
+        assertEquals(7L, settlements.find(SettlementId.of(1L)).orElseThrow().population());
+        assertEquals(0L, settlements.find(SettlementId.of(2L)).orElseThrow().population());
+        assertEquals(1, corrections.size());
     }
 
     private static Settlements world() {

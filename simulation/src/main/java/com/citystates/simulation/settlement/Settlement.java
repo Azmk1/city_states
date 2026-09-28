@@ -13,12 +13,13 @@ import java.util.Objects;
  * {@link SubsistenceDriftSubsystem} nudges it now and then as conditions change. See
  * {@code docs/adr/0009-subsistence-capacity.md} and {@code docs/adr/0010-deterministic-randomness.md}.
  *
- * <p><b>Population is not capacity's partner any more.</b> It is a compatibility projection of the
- * persistent identities that belong here — see {@link #population()} — and the only rule that still
- * moves it without an identity behind the movement is the legacy daily step in
- * {@link PopulationSubsystem}, which is a known contradiction with its own slice
- * ({@code docs/adr/0035-demographic-authority.md} §Falsification pass, item 7). Nothing in the model
- * decides an outcome from the count.
+ * <p><b>Population is not capacity's partner.</b> It is a compatibility projection of the persistent
+ * identities that belong here — see {@link #population()} — and nothing moves it without an identity
+ * moving with it: the legacy daily step that used to walk the count towards capacity one person a day
+ * was retired, so capacity now only describes how many people the conditions could sustain and no
+ * longer decides how many there are. A settlement with nobody playing does not grow on its own; people
+ * arrive only through the identity operations that create them. Nothing in the model decides an
+ * outcome from the count. See {@code docs/adr/0035-demographic-authority.md}.
  *
  * <p>A settlement does not tick. It is state that other systems read and update at their own coarse
  * cadence; nothing iterates settlements per Minecraft tick merely because they exist. See
@@ -32,7 +33,7 @@ import java.util.Objects;
  * <p>The resource ledger is the settlement's own account of what it holds. It is a different kind of
  * statement from subsistence capacity and the two are deliberately not reconciled here: capacity is
  * an abstract limit on how many people current conditions sustain, a number the drift subsystem
- * moves slowly and the population step follows, while a ledger is a count of things the settlement
+ * moves slowly and independently of who is present, while a ledger is a count of things the settlement
  * is credited and debited, which no subsystem moves and no rule about people consults. A ledger of
  * food is not a food supply, and food is not what capacity is made of. See
  * {@code docs/adr/0009-subsistence-capacity.md} and {@code docs/adr/0022-resource-ledger.md}.
@@ -68,8 +69,9 @@ public record Settlement(
     /**
      * Capacity assigned to a new settlement and to a legacy save with no capacity field.
      *
-     * <p>The founding default is greater than {@link #INITIAL_POPULATION} so a new settlement has
-     * room for autonomous growth to be observed.
+     * <p>It carries no demographic meaning: capacity describes what the settlement's conditions could
+     * sustain, while founding creates no people at all, so a new settlement reads a population of zero
+     * and a capacity of {@code INITIAL_CAPACITY} that nobody has to satisfy.
      */
     public static final long INITIAL_CAPACITY = 200L;
 

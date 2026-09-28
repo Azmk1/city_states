@@ -143,7 +143,7 @@ class HouseholdConsumptionTest {
         // No production pass runs here, so the laborer at work cannot harvest anything and the
         // only thing that can change this number is the demand rule.
         WorldSimulation world = world(1, List.of(
-                new PopulationSubsystem(), new WorkRoutineSubsystem(),
+                new WorkRoutineSubsystem(),
                 new HouseholdConsumptionSubsystem()));
         household(world, 1, 4);
         var building = world.createBuilding(BuildingType.HALL, SettlementId.of(1L), ANCHOR, 64);
@@ -307,15 +307,15 @@ class HouseholdConsumptionTest {
                         new HouseholdConsumptionSubsystem(), new FoodProductionSubsystem())),
                 "consumption before production is refused rather than quietly accepted");
         assertThrows(IllegalArgumentException.class, () -> new WorldSimulation(context, List.of(
-                        new PopulationSubsystem(), new WorkRoutineSubsystem(),
+                        new WorkRoutineSubsystem(),
                         new FoodProductionSubsystem(), new TooEarlySubsystem(),
                         new HouseholdConsumptionSubsystem())),
                 "and so is any pair registered against the declared order");
 
         WorldSimulation accepted = new WorldSimulation(context, List.of(
-                new PopulationSubsystem(), new FoodProductionSubsystem(),
+                new FoodProductionSubsystem(),
                 new HouseholdConsumptionSubsystem()));
-        assertEquals(List.of("0:population", "0:food-production", "1:household-consumption"),
+        assertEquals(List.of("0:food-production", "1:household-consumption"),
                 accepted.subsystemOrder(),
                 "the enforced order is readable rather than inferred");
     }
@@ -730,7 +730,7 @@ class HouseholdConsumptionTest {
 
     private static List<Subsystem> dailySubsystems() {
         return List.of(
-                new PopulationSubsystem(), new WorkRoutineSubsystem(),
+                new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem());
     }
 

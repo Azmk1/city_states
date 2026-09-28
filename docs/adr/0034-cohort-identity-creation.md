@@ -67,7 +67,9 @@ the position of deciding birth semantics. It is left exactly as it was, and it s
 clock's time, the real parents, the real household and the real fact.
 
 **Creation does not check settlement capacity, deliberately.** `createPerson` never has, capacity is
-moved by `SubsistenceCapacity`/`PopulationSubsystem` and has a subsistent rule of its own, and a batch
+moved by `SubsistenceDriftSubsystem` and has a subsistent rule of its own (the legacy
+`PopulationSubsystem` that used to read it was retired in E4.3 — see
+[ADR-0035](0035-demographic-authority.md)), and a batch
 that refused at `MAX_CAPACITY` while the single path did not would be two different operations wearing
 one name. Whatever rule capacity needs belongs in the settlement subsystem where the aggregate
 population already lives.

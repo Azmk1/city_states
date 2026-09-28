@@ -21,6 +21,7 @@ import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonDraft;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
@@ -32,7 +33,6 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -237,95 +237,80 @@ class SimulationDataRoundTripTest {
     }
 
     /**
-     * Population and capacity are accumulated state, so the projection has to carry both: save,
-     * reload, and the settlement is the settlement that was saved, mid-growth, several simulated
-     * days on. The days chosen here stay below the capacity, so a regression that drops capacity
-     * from the projection shows up as a different population, not just a different value.
+     * Population and capacity are both fields of the projection, so the document carries them
+     * exactly — and the next load recomputes the count from the identities beside it, which is what
+     * makes it a projection rather than an input.
      */
     @Test
     void theStoredPopulationAndCapacityAreProjectedExactlyAndTheNextLoadReconcilesThem() {
-        Settlements settlements = Settlements.empty();
-        WorldHistory history = WorldHistory.empty();
-        WorldSimulation simulation = new WorldSimulation(
-                new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
-                List.of(new PopulationSubsystem()));
-        simulation.restoreTick(0L);
-        simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        advanceDays(simulation, 37L);
+        // A record as an older build might have written it: a stored count that does not match the
+        // identities beside it, which is exactly what the load-time reconciliation exists for.
+        Settlement stored = new Settlement(SettlementId.of(1L), "Aquileia", SimulationTime.of(1200L),
+                WorldPosition.overworld(64, -32), 37L, Settlement.INITIAL_CAPACITY);
+        Settlements settlements = Settlements.restore(List.of(stored));
 
         SimulationData saved = new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all());
-
+                SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(), List.of());
         SimulationData loaded = SimulationDataMigrations.migrate(saved);
         Settlements reloaded = Settlements.restore(loaded.settlements());
 
-        // Whatever the document holds is carried across a save and a reload exactly: capacity is the
-        // founding capacity, and the population is the thirty-seven the legacy step reached from the
-        // zero a founded settlement now starts at.
-        assertEquals(settlements.all(), reloaded.all());
+        assertEquals(settlements.all(), reloaded.all(), "both fields survive a projection exactly");
         assertEquals(37L, reloaded.all().get(0).population());
         assertEquals(Settlement.INITIAL_CAPACITY, reloaded.all().get(0).subsistenceCapacity());
-        // The founding fact still holds the values the settlement was founded with, and founding is
-        // not a demographic act: it is a settlement with nobody in it.
-        SettlementFounded foundingFact = (SettlementFounded) history.all().get(0);
-        assertEquals(0L, foundingFact.settlement().population());
-        assertEquals(Settlement.INITIAL_CAPACITY, foundingFact.settlement().subsistenceCapacity());
 
-        // And the world built from that document does not keep the number: the count is a projection
-        // of the living identities, and there are none. This is the reserved contradiction in
-        // PopulationSubsystem, made visible — the aggregate step is the one rule that can still move
-        // the count with nobody behind the movement, and its movement cannot survive a load. See
-        // docs/adr/0035-demographic-authority.md §Falsification pass, item 7.
+        // The world built from that document does not keep the number: with no identities the count is
+        // zero, and the correction names both numbers rather than quietly lowering it.
         WorldSimulation resumed = new WorldSimulation(
                 new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
                         Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
-                List.of(new PopulationSubsystem()));
+                List.of());
 
         assertEquals(0L, resumed.settlements().all().get(0).population(),
-                "the identities are the population and there are none, so the step's 37 did not survive");
+                "the identities are the population and there are none, so the stored 37 did not survive");
         assertEquals(1, resumed.populationCorrections().size());
-        assertEquals(37L, resumed.populationCorrections().get(0).storedPopulation());
-        assertEquals(0L, resumed.populationCorrections().get(0).livingIdentities());
-
-        // The step resumes from the reconciled value, one person a day, as it always did.
-        advanceDays(resumed, 3L);
-        assertEquals(3L, resumed.settlements().all().get(0).population());
+        assertEquals(new Settlements.PopulationCorrection(SettlementId.of(1L), "Aquileia", 37L, 0L),
+                resumed.populationCorrections().get(0));
     }
 
     /**
-     * A world that reached equilibrium and saved there reloads at equilibrium, and a resumed world
-     * stays there instead of resuming its old growth: the daily step is a function of the saved
-     * population and capacity, not of a counter the projection forgot.
+     * A world that ran for a simulated year with identities in it saves and reloads with no correction
+     * at all: the count and the identities never disagreed, because time moves neither.
      */
     @Test
-    void aWorldAtTheLegacyStepsCeilingReloadsAtItsIdentityCount() {
+    void aYearOfRunningLeavesNothingForTheNextLoadToReconcile() {
         Settlements settlements = Settlements.empty();
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
-                List.of(new PopulationSubsystem()));
+                List.of());
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        List<Person> people = simulation.createPeople(List.of(
+                new PersonDraft("Aulus", SettlementId.of(1L)),
+                new PersonDraft("Berta", SettlementId.of(1L)),
+                new PersonDraft("Corvus", SettlementId.of(1L))));
         advanceDays(simulation, 365L);
-        // The legacy step takes a settlement with nobody in it up to its capacity and holds it there.
-        assertEquals(Settlement.INITIAL_CAPACITY, settlements.all().get(0).population());
 
+        assertEquals(3L, settlements.all().get(0).population(),
+                "a year of logical time moved no population");
         SimulationData loaded = SimulationDataMigrations.migrate(new SimulationData(
-                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(), history.all()));
-        assertEquals(Settlement.INITIAL_CAPACITY, loaded.settlements().get(0).population(),
-                "the document carries the number the step reached");
+                SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED, settlements.all(),
+                simulation.persons().all(), simulation.buildings().all(),
+                simulation.households().all(), history.all()));
 
         WorldSimulation resumed = new WorldSimulation(
                 new SimulationContext(SimulationTime.of(loaded.tick()), NO_WORLD,
-                        Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history())),
-                List.of(new PopulationSubsystem()));
+                        Settlements.restore(loaded.settlements()), WorldHistory.restore(loaded.history()),
+                        new SimulationRandom(loaded.seed()), Persons.restore(loaded.people()),
+                        Buildings.restore(loaded.buildings()), Households.restore(loaded.households())),
+                List.of());
 
-        // The world that comes back holds no identities, so that is its population — an equilibrium
-        // the aggregate reached by itself is not durable, which is the same contradiction as above.
-        assertEquals(0L, resumed.settlements().all().get(0).population());
-
-        advanceDays(resumed, 30L);
-        assertEquals(30L, resumed.settlements().all().get(0).population());
+        assertTrue(resumed.populationCorrections().isEmpty(),
+                "the two statements never disagreed, so the load has nothing to correct");
+        assertEquals(3L, resumed.settlements().all().get(0).population());
+        assertEquals(people.stream().map(Person::id).toList(),
+                resumed.persons().all().stream().map(Person::id).toList(),
+                "the same identities, in the same order, through a save and a reload");
     }
 
     /**
@@ -392,7 +377,7 @@ class SimulationDataRoundTripTest {
                 new SimulationContext(SimulationTime.of(reloaded.tick()), NO_WORLD,
                         Settlements.restore(reloaded.settlements()), WorldHistory.restore(reloaded.history()),
                         new SimulationRandom(reloaded.seed())),
-                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+                List.of(new SubsistenceDriftSubsystem()));
 
         // Finish both worlds over the same remaining span and compare.
         long driftRunsLeft = 60L - 30L;
@@ -410,7 +395,7 @@ class SimulationDataRoundTripTest {
         return new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, WorldHistory.empty(),
                         new SimulationRandom(seed)),
-                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+                List.of(new SubsistenceDriftSubsystem()));
     }
 
     private static void advanceToDriftBoundary(WorldSimulation simulation, long run) {
@@ -450,7 +435,7 @@ class SimulationDataRoundTripTest {
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
-                List.of(new PopulationSubsystem()));
+                List.of());
         simulation.restoreTick(1200L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         advanceDays(simulation, 40L);

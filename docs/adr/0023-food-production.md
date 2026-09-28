@@ -174,9 +174,14 @@ FOOD can now be produced and stored, but nobody consumes it yet. Specifically, i
 - zero FOOD **does not** reduce population;
 - `PopulationSubsystem` and `SubsistenceDriftSubsystem` are **not** deleted, changed or re-tuned.
 
+*(Later note, E4.3 2026-09-27: `PopulationSubsystem` has since been retired — see
+[ADR-0035](0035-demographic-authority.md). The property this bullet protected still holds and is
+stronger now: a harvest is not a demographic event, and nothing a harvest does moves a Person or the
+count. The test named below was replaced by one that pins the same thing without a growth rule.)*
+
 A settlement with a million stored food and a settlement with none grow at exactly the same rate, and
 a settlement fills its store until the numbers are absurd. Two tests pin this
-(`populationIsStillGovernedByThePopulationSubsystemAlone`, and the
+(`storedFoodDoesNotFeedOrGrowAnybodyAndTimeMovesNoPopulation`, and the
 `theHarvestRecordsNoHistoryFact` boundary) so that changing it later is a deliberate act that also
 revisits this ADR rather than a drive-by fix.
 

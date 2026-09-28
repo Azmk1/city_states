@@ -1,7 +1,8 @@
 # 0035 — Demographic authority: the identities are the population
 
-Status: accepted — **implemented** by E4.2 (2026-09-27); E4.3 open. The decision and its contract are
-unchanged below; what the implementation did with them is recorded in [E4.2 as built](#e42-as-built).
+Status: accepted — **implemented** by E4.2 (2026-09-27) and **complete** as of E4.3 (2026-09-27). The
+decision and its contract are unchanged below; what the implementation did with them is recorded in
+[E4.2 as built](#e42-as-built) and [E4.3 as built](#e43-as-built).
 
 This is Roadmap I / Campaign E, slice **E4.1**. It decides which of two statements about who is present
 is authoritative, and it writes the implementation contract for the transition that follows. It changes
@@ -9,7 +10,9 @@ no production behaviour, no schema, no command and no test that the model alread
 
 ## Why this exists
 
-The model carries two statements about who is present and has never had to say which one is true:
+The model carries two statements about who is present and has never had to say which one is true. This
+is the inventory as E4.1 found it, kept as written; what became of the first statement is
+[E4.2](#e42-as-built) and [E4.3](#e43-as-built).
 
 - `Settlement.population` — a `long` on the settlement record, moved by `PopulationSubsystem` one person
   per simulated day towards subsistence capacity;
@@ -173,6 +176,7 @@ Two consequences are accepted rather than hidden:
    people — or replaced by an explicit operation that *creates* identities and records what it knows. Not
    decided here; both need their own evidence, and the second is close to the fertility policy
    [§11 of the roadmap](../ROADMAP.md#11-what-roadmap-i-does-not-authorize) does not authorize.
+   *(E4.3 decided it: retired, for the reason the audit gives. See [E4.3 as built](#e43-as-built).)*
 2. **A live world's count will visibly change at the transition** and its settlements will stop growing on
    their own. Both must be reported, not silent.
 
@@ -389,7 +393,8 @@ rather than tidy.
    honest reading is that the authority decision is sound but **incomplete without E4.3**: the exit
    criterion "one authoritative human-population model exists" cannot be `MET` while any rule moves the
    aggregate without an identity. E4.3 is therefore compulsory, not optional, and E4.2 must either retire
-   the step itself or say in its checkpoint that it did not.
+   the step itself or say in its checkpoint that it did not. *(E4.3 answered it: the step is retired, so
+   no production path can drive the two apart any more. See [E4.3 as built](#e43-as-built).)*
 
 The first six are recorded above in the design; the seventh is recorded here so that no later reader can
 mistake "decided" for "done".
@@ -420,7 +425,8 @@ asserted; the decision above is not restated or revised by it.
   move now moves it inside the commit that also moved the identities. Cohort creation, `createPerson`,
   birth, logical death and the fenced physical-death handoff each apply their own delta in
   `Settlements.applyLivingPopulationChanges`, which rebuilds both snapshots once. There is still exactly
-  one commit shape for all of them, and `PopulationSubsystem` is the single writer outside it.
+  one commit shape for all of them, and `PopulationSubsystem` is the single writer outside it. *(That
+  last clause is the E4.2 record: the subsystem was retired in E4.3 — see [E4.3 as built](#e43-as-built).)*
 - **Wrong-way cases recompute rather than clamp** (point 6): a positive gap is lowered and creates
   nobody, a negative one is raised and deletes nobody, and an identity naming an absent settlement
   throws before any count is touched. On a real save this was observed in **both directions at once**:
@@ -431,7 +437,8 @@ asserted; the decision above is not restated or revised by it.
   population field decodes to, and the load immediately replaces it. Manufacture a hundred founding
   identities was rejected as the alternative: it would have been a demographic policy chosen by a
   constructor.
-- **Point 8 is *not* done, and this is the checkpoint saying so.** `PopulationSubsystem` is untouched:
+- **Point 8 is *not* done, and this is the checkpoint saying so** *(kept as the E4.2 record; E4.3 then
+  did it — see [E4.3 as built](#e43-as-built))*. `PopulationSubsystem` is untouched:
   its daily ±1 step still moves the count with no identity behind the movement. E4.2 did not need to
   retire it to be coherent — everything else that could diverge is closed — so retiring it stays E4.3's
   decision, and the falsification pass's item 7 stands exactly as written. The exit criterion it blocks
@@ -457,6 +464,62 @@ in the flush budget.
 built.** The transition is one grouped pass at load and not a per-day workload, so it does not fire the
 recorded trigger for a settlement-to-person index; the trigger stands unchanged in
 [ROADMAP.md](../ROADMAP.md#11-what-roadmap-i-does-not-authorize).
+
+## E4.3 as built
+
+Contract point 8 — `PopulationSubsystem`'s fate — is the whole of this slice, and the E4.2 audit above
+says what it should be: the subsystem had no remaining legitimate outcome-authoritative role, so it is
+**retired**, not preserved.
+
+- **The subsystem, the daily step and its rule are gone.** `PopulationSubsystem`,
+  `Settlements.applyDailyPopulationStep()` and `Settlements.nextPopulation(...)` no longer exist, and
+  nothing registers a demographic subsystem on the server. A settlement with no demographic event now
+  has no population change at all: time passing cannot manufacture or erase a human, because the only
+  writer left is a Person transition inside the commit that moves it.
+- **The behavioural consequence is stated, not hidden.** An unattended world no longer grows. That is
+  the honest reading of the authority decision, which already said a world with nobody playing has
+  exactly its identities. Growth and decline need a real demographic policy — fertility, mortality,
+  migration — and Roadmap I does not authorize one; it would arrive as one transaction per human
+  transition, which the commit shape below already enforces.
+- **The clamp became a refusal.** `applyLivingPopulationChanges` used to clamp a change at zero,
+  because the legacy step could already have walked a count below the identities living there. With
+  that writer gone, a negative result can only mean a caller is decrementing a settlement that holds
+  nobody — an invariant violation, not a state to repair. It now throws `IllegalStateException`
+  instead of clamping. The load-time reconciliation stays the one explicit compatibility boundary and
+  is unchanged: a stale stored count is still recomputed, nobody is created or deleted, a gap in
+  either direction is handled, a missing settlement refuses, and a corrected world reloads with no
+  correction at all.
+- **The commit boundary is documented and pinned.** A demographic transaction is one of `createPerson`,
+  `createPeople`, `birthPerson`, `recordLogicalDeath` and the fenced physical-death handoff. Each
+  publishes by replacing whole collection snapshots, and each moves the count inside the same
+  operation that moved the identity, through one `applyLivingPopulationChanges` call. There is no
+  separate increment to half-succeed, so no exception or refusal can leave a Person added with an old
+  count, a count moved without a Person, or half a cohort reflected. `DemographicTransactionTest` now
+  pins the failure half of that contract beside the success half: a refused single creation, birth and
+  death each leave both truths exactly as they were, consuming no identity and appending no fact.
+- **The no-drift invariant is tested directly.** `SettlementPopulationAuthorityTest` runs seven living
+  identities through a whole simulated year of logical days with no demographic event, asserts the
+  count is still exactly seven and the identities unchanged, then saves and reloads and asserts the
+  load reports no correction at all. `SimulationDataRoundTripTest` pins the same property through a
+  real projection, and the suite that used to assert the contradiction — that the step *did* move the
+  count — is gone, replaced by the test that proves the opposite.
+- **`Settlement.population` is a compatibility projection and nothing else.** Its remaining readers
+  are the codec (field compatibility), the operator commands and the `DemographicCoverage` view
+  (diagnostics and invariant verification), and the load reconciliation. No gameplay rule reads it:
+  the harvest, demand, allocation, food security, labor and coverage buckets are unchanged by a stored
+  count that disagrees, which `SettlementPopulationAuthorityTest` still proves by injecting a
+  divergence through the only writer left and comparing every outcome.
+- **What did not change.** The reconciliation, the schema (`CURRENT_VERSION` did not move and no
+  migration step was added or needed), the founded settlement (nobody), the compatibility field and
+  its codec, the coverage view, and the operator surface are all as E4.2 left them. No new index was
+  built and its trigger is unchanged: this slice removed a per-day whole-world pass rather than adding
+  one.
+
+**Cost: the slice removes work rather than adding it.** The daily pass it deletes is the
+O(settlements) rebuild `MeasureResourceLedgerCostTest` and the E2 measurements describe, and nothing
+replaces it; the reconciliation remains the one grouped pass at load measured in
+[E4.2 as built](#e42-as-built). No new benchmark was run because nothing new runs, and this note says
+that rather than dressing a microbenchmark up as evidence.
 
 ## What is explicitly deferred
 

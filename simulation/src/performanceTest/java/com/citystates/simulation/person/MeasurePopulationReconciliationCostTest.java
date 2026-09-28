@@ -131,8 +131,9 @@ class MeasurePopulationReconciliationCostTest {
 
     /**
      * The same world, with every settlement claiming its full capacity instead of the number of
-     * people it holds: the shape a file has when the count has been walked up by the legacy daily
-     * step and nobody has loaded it since.
+     * people it holds: the shape a file written by a pre-E4.3 build has, when the count had been
+     * walked up by the legacy daily step and nobody has loaded it since. Nothing in the current build
+     * can produce it — that is the point of the slice — so the mismatch is constructed directly here.
      */
     private static IdentityScaleFixture.Lists withStaleCounts(IdentityScaleFixture.Lists agreeing) {
         List<Settlement> stale = new ArrayList<>(agreeing.settlements().size());

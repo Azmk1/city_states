@@ -32,9 +32,11 @@ import java.util.Objects;
  * </ul>
  *
  * <p>Two things it deliberately does not do. It records no history fact, because an ordinary
- * fluctuation is state, not an event worth remembering. And it does not touch population: the only
- * thing that moves people is {@link PopulationSubsystem}, so a capacity change is felt through the
- * existing daily rule and never directly.
+ * fluctuation is state, not an event worth remembering. And it does not touch population: capacity
+ * describes how many people a settlement's conditions could sustain, and nothing follows it into the
+ * number of people who are there, because that number is a projection of the living identities and
+ * moves only when an identity operation moves it. Growth and decline are not modelled, so a drift in
+ * capacity is observed by diagnostics and changes no demographic outcome.
  */
 public final class SubsistenceDriftSubsystem implements Subsystem {
 

@@ -51,32 +51,27 @@ A restored clock never repeats or skips: `restoreTick(t)` means the next process
 
 ## Subsystems
 
-Five exist. Each is a deterministic function of state, seed and tick, and each declares its own
-cadence.
+Four exist. Each is a deterministic function of state, seed and tick, and each declares its own
+cadence. There is deliberately no demographic subsystem; see immediately below.
 
-### `population` — every in-game day
+### No demographic subsystem
 
-Each settlement moves one person towards its subsistence capacity: `+1` below, unchanged at, `−1`
-above, never below zero. A unit step cannot overshoot, so equilibrium is reached exactly and held
-from either side, and a settlement at capacity is not even replaced by a new value.
+There is none, and that is the decision rather than an omission. A settlement's `population` is a
+compatibility projection of the persistent living identities that belong to it: every operation that
+creates or kills a person moves the count inside the same commit, the load recomputes it from the
+identities beside it, and no cadence moves it at all
+([ADR-0035](adr/0035-demographic-authority.md)). The legacy daily step that used to walk the count
+towards subsistence capacity was retired in E4.3, so an unattended world's population is exactly its
+identities and time passing cannot manufacture or erase a human.
 
-The pass is one O(n) traversal that rebuilds the two immutable snapshots together, rather than n
-separate copy-on-write insertions. If nothing changed, the candidate snapshots are discarded.
+Growth and decline need a real demographic policy — fertility, mortality, migration — which this era
+does not authorize; when one arrives it is one transaction per human transition, never a number
+drifting on its own. Subsistence capacity is still drifted (below), but it no longer bounds population:
+it describes how many people the conditions could sustain, and nothing follows it into the count.
 
-Ownership: `Settlements.applyDailyPopulationStep()` and `Settlement.withPopulation(...)` are both
-package-private. No public setter exists. [ADR-0007](adr/0007-population.md),
-[ADR-0009](adr/0009-subsistence-capacity.md).
-
-**It is now the model's one remaining contradiction, and it is named rather than hidden.** Since
-[ADR-0035](adr/0035-demographic-authority.md) a settlement's `population` is a projection of the
-living identities that belong to it, kept equal by every operation that creates or kills a person and
-recomputed from them at every load. This step is the only writer left that moves the count with nobody
-behind the movement: a settlement that ticks for five days claims five people it has no record of, and
-the next load takes those five away again. Nothing decides an outcome from the count, so the effect is
-an honest measurement rather than a wrong world — `DemographicCoverage` reports the drift with its sign
-and the coverage block prints it — but the era's exit criterion "one authoritative human-population
-model exists" cannot be met while this rule exists. Retiring it, or replacing it with an explicit
-operation that *creates* identities and records what it knows, is the next slice.
+Ownership: `Settlement.withPopulation(...)` remains package-private and is reached only by the identity
+commits and the load reconciliation; no public setter exists. The count cannot be moved without the
+identities moving with it.
 
 ### `subsistence-drift` — every ten in-game days
 
@@ -381,10 +376,10 @@ replaces that with the identity count like any other stored value.
 **What it deliberately does not do.** It invents no biography and closes no representation gap by
 creating people: a cohort is bounded identity creation by an operator who asserts that people exist, it
 is not a reconciliation. It adds no second stored count: `population` travels with the settlement record
-exactly as it did before, so the file's shape, name and meaning are unchanged. It does not reconcile
-anything except at load, and it does not touch the one rule that
-can still move a count with nobody behind it — the legacy daily
-[`population` step](#population--every-in-game-day), which is the next slice.
+exactly as it did before, so the file's shape, name and meaning are unchanged. It reconciles nothing
+except at load, and nothing else moves the count any more: the one rule that used to — the legacy daily
+`population` step — was retired in E4.3 ([ADR-0035](adr/0035-demographic-authority.md)), so a running
+world has no demographic writer left but the identity commits.
 
 ## Settlement
 
@@ -978,10 +973,11 @@ Recorded so they stay decisions:
 - **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
   consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
 - **What grows a population, and by what rules?** A birth is one deliberate transaction and nothing
-  calls it on a cadence; `PopulationSubsystem` still only drifts a number towards capacity. The first
-  rule that creates people by itself — a fertility model, a founding rule that populates households,
-  an immigration story — has to decide who, how often and when, and gets its own decision
-  ([ADR-0017](adr/0017-birth-transaction.md)).
+  calls it on a cadence; since E4.3 retired the legacy aggregate writer, nothing else creates a person
+  either, and an unattended world simply keeps the people it has. The first rule that creates people by
+  itself — a fertility model, a founding rule that populates households, an immigration story — has to
+  decide who, how often and when, and gets its own decision
+  ([ADR-0017](adr/0017-birth-transaction.md), [ADR-0035](adr/0035-demographic-authority.md)).
 - **What kills a person, and when?** A logical death is one deliberate operation and nothing calls
   it on a cadence: there is no lifespan distribution, aging threshold, disease, injury, starvation,
   accident or cause-of-death taxonomy. The first rule that decides a death by itself — a mortality

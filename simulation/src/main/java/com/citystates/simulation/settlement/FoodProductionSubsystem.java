@@ -116,9 +116,9 @@ public final class FoodProductionSubsystem implements Subsystem {
     /**
      * Once per logical day, on the day boundary.
      *
-     * <p>The same cadence as {@link PopulationSubsystem}, and the same reason: a harvest is a coarse
-     * event, so between boundaries this subsystem performs no work at all and a world's settlement
-     * count contributes nothing to an ordinary Minecraft tick.
+     * <p>Once per logical day, on the day boundary, and for the same reason household consumption
+     * shares it: a harvest is a coarse event, so between boundaries this subsystem performs no work at
+     * all and a world's settlement count contributes nothing to an ordinary Minecraft tick.
      */
     @Override
     public long intervalTicks() {

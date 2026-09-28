@@ -43,7 +43,6 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.resource.ResourceLedger;
 import com.citystates.simulation.settlement.Settlement;
@@ -1077,7 +1076,7 @@ class SimulationDataCodecTest {
         WorldHistory history = WorldHistory.empty();
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, settlements, history),
-                List.of(new PopulationSubsystem()));
+                List.of());
         simulation.restoreTick(1200L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         for (int day = 0; day < 365; day++) {

@@ -58,12 +58,13 @@ import java.util.Set;
  * Founding a settlement and recording a person's death each create a state change and its
  * historical fact together, so no caller has to remember to do both.
  *
- * <p><b>And it is where the two statements about who is present are made to agree.</b> A settlement's
+ * <p><b>And it is where the one statement about who is present is kept singular.</b> A settlement's
  * stored population is a compatibility projection of the living identities that belong to it, so this
  * class reconciles the two at construction — a world that exists is a reconciled world — and keeps
- * them equal inside every operation that creates or kills a person. The one rule that can still move
- * the count with nobody behind the movement is the legacy {@code PopulationSubsystem} step, which is a
- * known contradiction with its own slice; see {@code docs/adr/0035-demographic-authority.md}.
+ * them equal inside every operation that creates or kills a person. There is no other writer: the
+ * legacy daily step that used to move the count with no identity behind the movement has been retired,
+ * so a settlement's count moves only when a Person moves with it, and time passing alone changes
+ * nothing. See {@code docs/adr/0035-demographic-authority.md}.
  */
 public final class WorldSimulation {
 
@@ -119,8 +120,8 @@ public final class WorldSimulation {
      * <p><b>This is the authoritative answer to the question</b> — the people are the population
      * ({@code docs/adr/0035-demographic-authority.md}) — and it costs one pass over the people, O(people),
      * allocating nothing. {@link Settlement#population()} is a compatibility projection of it and
-     * reads the same number for free, by construction, except across the one day after the reserved
-     * legacy step has moved it and before the next load reconciles it again.
+     * reads the same number by construction: every commit that changes the identities moves the count
+     * in the same operation, so the two agree after every completed demographic operation.
      *
      * <p>Asking this about many settlements in turn is the shape to avoid: it costs the world once per
      * settlement. A caller that needs every settlement's count uses

@@ -258,16 +258,17 @@ class SubsistenceDriftSubsystemTest {
         long interval = drift.intervalTicks();
 
         assertEquals(0L, interval % SimulationTime.TICKS_PER_DAY,
-                "drift must land on a day boundary so the two subsystems agree on when a day is");
-        assertTrue(drift.intervalTicks() > new PopulationSubsystem().intervalTicks(),
-                "drift must be rarer than the daily population step");
+                "drift must land on a day boundary so the subsystems agree on when a day is");
+        assertTrue(drift.intervalTicks() > SimulationTime.TICKS_PER_DAY,
+                "drift must be rarer than the daily food and consumption boundaries");
     }
 
-    /** The two subsystems run on their own cadences and do not interfere. */
+    /** The drift subsystem keeps a stable id, which dispatch and the status line depend on. */
     @Test
     void theDriftSubsystemHasItsOwnStableIdentity() {
         assertEquals("subsistence-drift", new SubsistenceDriftSubsystem().id());
-        assertNotEquals(new PopulationSubsystem().id(), new SubsistenceDriftSubsystem().id());
+        assertEquals("subsistence-drift", new SubsistenceDriftSubsystem().id(),
+                "the id is the same on every instance");
     }
 
     // ------------------------------------------------------------------------------------------
@@ -275,11 +276,11 @@ class SubsistenceDriftSubsystemTest {
     // ------------------------------------------------------------------------------------------
 
     /**
-     * Drift does not move people. Population changes only through {@link PopulationSubsystem}, so a
-     * world running drift alone must leave every population untouched — and since a settlement's
-     * count is a projection of the living identities that belong to it
-     * ({@code docs/adr/0035-demographic-authority.md}), a settlement founded with nobody in it has no
-     * people to move and reads zero however long drift runs.
+     * Drift does not move people. Capacity is a limit on how many the conditions could sustain, and
+     * nothing follows it into the number of people who are there — that count is a projection of the
+     * living identities ({@code docs/adr/0035-demographic-authority.md}). So a world running drift
+     * alone leaves every population untouched, and a settlement founded with nobody in it reads zero
+     * however long drift runs.
      */
     @Test
     void driftAloneDoesNotChangePopulation() {
@@ -296,7 +297,7 @@ class SubsistenceDriftSubsystemTest {
         }
 
         assertEquals(0L, populationOf(simulation, 1L),
-                "only PopulationSubsystem may move population, and founding created none");
+                "nothing moves population but a Person transition, and founding created none");
     }
 
     /** An ordinary fluctuation is not a historical fact, or history becomes a drift log. */
@@ -430,7 +431,7 @@ class SubsistenceDriftSubsystemTest {
         return new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD, Settlements.restore(settlements),
                         WorldHistory.empty(), new SimulationRandom(seed)),
-                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+                List.of(new SubsistenceDriftSubsystem()));
     }
 
     /**
@@ -464,14 +465,5 @@ class SubsistenceDriftSubsystemTest {
 
     private static long populationOf(WorldSimulation simulation, long id) {
         return simulation.settlements().find(SettlementId.of(id)).orElseThrow().population();
-    }
-
-    /** Guards the fixture: the two subsystems must not share an id, or dispatch would be ambiguous. */
-    @Test
-    void theFixtureSubsystemsAreDistinct() {
-        Set<String> ids = new HashSet<>();
-        for (Subsystem subsystem : List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem())) {
-            assertTrue(ids.add(subsystem.id()), "duplicate subsystem id in the fixture");
-        }
     }
 }

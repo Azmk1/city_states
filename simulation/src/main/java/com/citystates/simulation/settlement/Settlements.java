@@ -35,10 +35,13 @@ import java.util.Optional;
  *   <li><b>Deterministic ids.</b> The next id is always one past the highest id ever seen, so the
  *       same settlements created in the same order get the same ids in every run and every test.
  *   <li><b>Names are not identities.</b> Two settlements may share a name, intentionally.
- *   <li><b>Population is replaced as immutable state.</b> The only normal update is the
- *       package-private daily operation called by {@link PopulationSubsystem}, which moves each
- *       settlement one person towards its subsistence capacity; there is no public setter and
- *       callers holding a {@link Settlement} cannot mutate it.
+ *   <li><b>Population is a compatibility projection, replaced as immutable state.</b> It is moved
+ *       only by the demographic operations that also moved a Person identity —
+ *       {@link #applyLivingPopulationChanges} inside those commits — and by the one load-time
+ *       reconciliation, {@link #reconcileLivingPopulations}. There is no public setter, no daily
+ *       step and no autonomous writer of any kind, so callers holding a {@link Settlement} cannot
+ *       move a count without moving the identities it projects. See
+ *       {@code docs/adr/0035-demographic-authority.md}.
  *   <li><b>Capacity is replaced as immutable state too.</b> It changes only through the
  *       package-private drift operation called by {@link SubsistenceDriftSubsystem}. No public
  *       setter, and no admin command to set it: the simulation is the only writer.
@@ -152,56 +155,6 @@ public final class Settlements {
     }
 
     /**
-     * One deterministic population step for every settlement: each moves one person towards its
-     * subsistence capacity, and stops there. Package-private so population changes enter live state
-     * only through the simulation subsystem, not through an arbitrary caller or a public storage
-     * mutation API.
-     *
-     * <p>Called once per simulated day. One pass rebuilds the two immutable snapshots, O(n) total;
-     * it does not perform n separate copy-on-write insertions.
-     */
-    void applyDailyPopulationStep() {
-        if (ordered.isEmpty()) {
-            return;
-        }
-
-        Map<SettlementId, Settlement> updatedById = new LinkedHashMap<>();
-        List<Settlement> updatedInOrder = new ArrayList<>(ordered.size());
-        boolean changed = false;
-        for (Settlement settlement : ordered) {
-            Settlement updated = settlement.withPopulation(nextPopulation(settlement));
-            updatedById.put(updated.id(), updated);
-            updatedInOrder.add(updated);
-            changed |= updated != settlement;
-        }
-
-        if (changed) {
-            this.byId = Map.copyOf(updatedById);
-            this.ordered = List.copyOf(updatedInOrder);
-        }
-    }
-
-    /**
-     * The whole demographic rule, in one readable place: a settlement moves one person a day towards
-     * the number its conditions sustain, and a step of one cannot carry it past that number — so
-     * equilibrium is reached exactly and held, from either side.
-     */
-    private static long nextPopulation(Settlement settlement) {
-        long population = settlement.population();
-        long capacity = settlement.subsistenceCapacity();
-        if (population < capacity) {
-            return population + 1L;
-        }
-        if (population > capacity) {
-            // Population is validated non-negative, and capacity is too, so a settlement above zero
-            // has at least one person to lose; the floor is therefore unreachable and population can
-            // never cross it.
-            return population - 1L;
-        }
-        return population;
-    }
-
-    /**
      * Makes every settlement's stored population the number of living identities that belong to it,
      * and reports what changed.
      *
@@ -286,17 +239,19 @@ public final class Settlements {
      * mutation of its own, which is what keeps "the aggregate and the identities" from being two
      * statements that can succeed independently.
      *
-     * <p>A change cannot take a count below zero: the field cannot hold one, so a change that would is
-     * clamped at the floor. That clamp is deliberate and its only reachable cause is the reserved
-     * contradiction in {@link PopulationSubsystem}, which can already have moved a settlement's count
-     * below the identities that live there — a loss the model has recorded as a note rather than hidden
-     * (see {@code docs/adr/0035-demographic-authority.md} §Falsification pass, item 7). An earlier
-     * authority model could not reach it, and a world that reaches it is one where the count is already
-     * wrong on the other side.
+     * <p><b>A change that would take a count below zero is refused, not clamped.</b> Before the
+     * legacy daily step was retired the floor was reachable, because that step could already have
+     * moved a count below the identities living there; under the single authority there is no writer
+     * that can leave the count below them, so a negative result can only mean the caller is
+     * decrementing a settlement that holds nobody — an invariant violation, not a state to repair
+     * quietly. Clamping it would hide exactly the divergence this contract exists to remove, so it
+     * throws instead. See {@code docs/adr/0035-demographic-authority.md}.
      *
      * <p>An empty change set is a no-op that returns without rebuilding anything.
      *
      * @throws IllegalArgumentException if a change names a settlement that does not exist
+     * @throws IllegalStateException if a change would take a settlement's count below zero, which no
+     *     legitimate demographic operation can reach
      */
     public void applyLivingPopulationChanges(Map<SettlementId, Long> changes) {
         Objects.requireNonNull(changes, "changes");
@@ -321,7 +276,13 @@ public final class Settlements {
                 continue;
             }
             long moved = settlement.population() + delta;
-            Settlement updated = settlement.withPopulation(Math.max(0L, moved));
+            if (moved < 0L) {
+                throw new IllegalStateException("settlement " + settlement.id().value() + " holds "
+                        + settlement.population() + " living people, so a change of " + delta
+                        + " would take its population below zero; no legitimate demographic "
+                        + "operation can reach this");
+            }
+            Settlement updated = settlement.withPopulation(moved);
             updatedById.put(updated.id(), updated);
             updatedInOrder.add(updated);
             changed |= updated != settlement;
@@ -358,12 +319,12 @@ public final class Settlements {
 
     /**
      * One deterministic subsistence-drift step for every settlement: each may gain or lose a little
-     * capacity, clamped to the model's bounds, because its conditions changed. Package-private for
-     * the same reason as {@link #applyDailyPopulationStep()} — the simulation owns this mutation,
-     * not an arbitrary caller.
+     * capacity, clamped to the model's bounds, because its conditions changed. Package-private
+     * because the simulation owns this mutation, not an arbitrary caller — capacity has no public
+     * setter and no command that can choose it.
      *
      * <p>Called on a coarse cadence, not every tick. One pass rebuilds the two immutable snapshots,
-     * O(n) total, exactly as the population step does. Iteration is over the creation-ordered list,
+     * O(n) total, and only when something actually changed. Iteration is over the creation-ordered list,
      * never the lookup index, so the outcome cannot depend on a hash map's iteration order.
      */
     void applySubsistenceDrift(SimulationRandom random, long tick) {

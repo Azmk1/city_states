@@ -8,9 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.Settlements;
+import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -135,34 +135,35 @@ class WorldSimulationTest {
     }
 
     /**
-     * Population moves because a subsystem was registered, not because settlements exist or because
-     * time passes. The same world, advanced the same number of days, diverges the moment the
-     * subsystem is absent — which is what makes "what is autonomous behaviour" a registration
-     * decision rather than an accident of the engine.
+     * Time passing moves no population. A founded settlement holds nobody, and no registration can
+     * grow one: the count is a projection of the living identities and the legacy daily step that once
+     * advanced it is retired ({@code docs/adr/0035-demographic-authority.md}). A hundred days leaves a
+     * world with no people exactly as it found it, with or without subsystems registered.
      */
     @Test
-    void populationOnlyMovesWhenASubsystemIsRegistered() {
-        Settlements autonomous = Settlements.empty();
-        WorldSimulation withPopulation = new WorldSimulation(
-                contextWith(autonomous, WorldHistory.empty()), List.of(new PopulationSubsystem()));
-        withPopulation.restoreTick(0L);
-        withPopulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+    void timePassingAloneNeverMovesPopulation() {
+        Settlements withSubsystems = Settlements.empty();
+        WorldSimulation ticking = new WorldSimulation(
+                contextWith(withSubsystems, WorldHistory.empty()),
+                List.of(new SubsistenceDriftSubsystem()));
+        ticking.restoreTick(0L);
+        ticking.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
 
         Settlements inert = Settlements.empty();
-        WorldSimulation withoutPopulation = new WorldSimulation(
+        WorldSimulation quiet = new WorldSimulation(
                 contextWith(inert, WorldHistory.empty()), List.of());
-        withoutPopulation.restoreTick(0L);
-        withoutPopulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
+        quiet.restoreTick(0L);
+        quiet.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
 
         for (int day = 0; day < 100; day++) {
-            advanceDays(withPopulation, 1L);
-            advanceDays(withoutPopulation, 1L);
+            advanceDays(ticking, 1L);
+            advanceDays(quiet, 1L);
         }
 
-        // A founded settlement holds nobody, so a hundred days of the autonomous rule takes it to a
-        // hundred people, and the same world with no subsystems registered leaves it at none.
-        assertEquals(100L, withPopulation.settlements().all().get(0).population());
-        assertEquals(0L, withoutPopulation.settlements().all().get(0).population());
+        assertEquals(0L, ticking.settlements().all().get(0).population(),
+                "a hundred days grows nobody; only a Person transition moves the count");
+        assertEquals(0L, quiet.settlements().all().get(0).population());
+        assertEquals(0L, ticking.livingPopulationOf(ticking.settlements().all().get(0).id()));
     }
 
     @Test

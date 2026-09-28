@@ -1920,10 +1920,10 @@ public final class SimulationCommands {
      * persistent identities it projects, and the signed gap between the two.
      *
      * <p>The identities are the population ({@code docs/adr/0035-demographic-authority.md}), so the
-     * block is a diagnostic of staleness rather than a comparison of two rival counts: the gap is
-     * zero in a world whose own operations ran, and it is nonzero only after the reserved legacy daily
-     * step has moved the count with nobody behind it — which the next load recomputes away. The block
-     * still refuses both readings the numbers do not support: the difference is never called a defect,
+     * block is a diagnostic of staleness rather than a comparison of two rival counts: the gap is zero
+     * in a world whose own operations ran, and it is nonzero only in a file written by an older build
+     * that has not been loaded yet — the load recomputes it away. The block still refuses both readings
+     * the numbers do not support: the difference is never called a defect,
      * and neither side is called a measured census. A missing settlement answers no lines, matching
      * {@code demographicCoverageOf}'s empty answer for one.
      */
@@ -1949,10 +1949,9 @@ public final class SimulationCommands {
                         + " demand nothing yet)",
                 "    the count is a projection of the living identities: every operation that creates"
                         + " or kills a person keeps the two equal, and the load recomputes it, so a"
-                        + " nonzero gap is a stale count — the one rule that can still move it without an"
-                        + " identity is the legacy daily population step, which is a known contradiction"
-                        + " with its own slice; no rule decides anything from either number, and neither"
-                        + " is a measured census.");
+                        + " nonzero gap can only be a stale count in a file that has not been loaded"
+                        + " yet; no rule decides anything from either number, and neither is a"
+                        + " measured census.");
     }
 
     /** A signed count as {@code +3}, {@code 0} or {@code -3}, because the gap's sign is the answer. */

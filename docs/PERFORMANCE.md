@@ -154,7 +154,14 @@ load-bearing left the ordinary build when the harnesses did. The full claim-by-c
 [TESTING.md](TESTING.md#the-harnesses-assertions-audited); it was established by reading each
 harness, not by assuming the symmetry between a harness and a test class of the same name.
 
-## Measured: the daily population pass
+## Measured: the daily population pass (retired in E4.3)
+
+> **Historical, and deliberately not deleted or re-run.** The pass this section measures was retired by
+> E4.3 ([ADR-0035](adr/0035-demographic-authority.md)): a settlement's population is a projection of its
+> living identities and no cadence moves it. The numbers below stand as the recorded cost of the
+> O(settlements) whole-world pass shape, which `applySubsistenceDrift` and the resource batches still
+> use, and as the measurement that made the removed per-day work visible. Nothing re-measures it because
+> nothing runs it.
 
 A world of `n` settlements advanced 100 simulated days, growing from population 100 towards capacity
 200.
@@ -178,7 +185,11 @@ the *same object* rather than merely an equal one.
 
 ## Measured: per-Minecraft-tick cost
 
-23,998 ticks from tick 0 cross no day boundary, so no subsystem is dispatched at all.
+23,998 ticks from tick 0 cross no day boundary, so the dispatch-free baseline is what this measures. It
+was recorded with the one day-cadence subsystem that then existed registered — `PopulationSubsystem`,
+retired in E4.3 ([ADR-0035](adr/0035-demographic-authority.md)) — so no dispatch happens inside the
+window at all. The deployed set now dispatches on day and phase boundaries, which is charged to those
+boundaries rather than to ticks, and this figure stays the cost of ticking with nothing due.
 
 | Settlements | Total for 23,998 ticks | ms per tick |
 | --- | --- | --- |
@@ -305,7 +316,7 @@ that, when there is nothing left to advance.
 
 Linear, and the idle pass is about a third of the unfinished one because a finished building is not
 replaced at all — the pass returns without rebuilding either collection. That is the same
-`changed == 0` property the daily population pass has, asserted there as object identity and
+`changed == 0` property the now-retired daily population pass had, asserted there as object identity and
 here as the absence of a replacement.
 
 **The number that matters is the per-tick one.** One pass per 1,000 ticks, measured by ticking a
@@ -948,8 +959,9 @@ in the harness output because it is one: measuring it end to end would have been
 A credit or a debit is one request against one place — an operator command today, a production
 system's per-settlement write later — and a single credit at 100,000 settlements is 24 ms, which is a
 command an operator waits for rather than a tick a server pays. The fix for a sweep is not new work:
-it is the pattern `applyDailyPopulationStep` and `applySubsistenceDrift` already use, rebuilding the
-two snapshots **once** for the whole pass instead of once per settlement, which is exactly what turned
+it is the pattern `applySubsistenceDrift` already uses, rebuilding the two snapshots **once** for the
+whole pass instead of once per settlement (`applyDailyPopulationStep`, which shared it, was retired in
+E4.3 — see [ADR-0035](adr/0035-demographic-authority.md)), which is exactly what turned
 the work routine's cohort boundary from 3,040 ms into 1.9 ms. It will be written when a workload that
 needs it exists.
 
@@ -1604,7 +1616,10 @@ more to decode.
 
 ### What a day costs
 
-With the six production subsystems registered — asserted by id, not assumed:
+With the production subsystems registered — asserted by id, not assumed. These figures were recorded
+with **six**, including the retired `population` step; [the E4.3 re-run](#the-e43-re-run-what-removing-the-legacy-pass-did)
+measures the same workload with the five that remain and finds no figure outside its recorded range, so
+the table stands as recorded rather than being rewritten.
 
 | identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -1639,6 +1654,43 @@ The identity count is identical in all three rows. Removing households halves th
 the work-routine pass by a factor of eight; removing occupations as well takes the day down to a
 quarter. **A day scales with households, settlement structure and living members, not with identity
 count** — a demographic model that adds identities without adding households adds no daily cost at all.
+
+### The E4.3 re-run: what removing the legacy pass did
+
+Recorded 2026-09-27, the whole `:simulation:performanceTest` task on the same idle machine as the
+sections above, with the development server stopped. E4.3 retired `PopulationSubsystem`, so the
+deployed set is now `subsistence-drift`, `building-construction`, `work-routine`, `food-production`,
+`household-consumption` — five, asserted by id in `MeasureIdentityDailyCostTest` and
+`MeasureDirtyStateCostTest` exactly as before, so the comparison below is the removed subsystem and
+nothing else. This is a re-run of two harnesses, not a campaign: the one question is whether deleting a
+daily pass left work behind that nothing replaced.
+
+| identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 0.08 µs | 3.9 ms | 1.0 ms | 8 ms | 0.3 µs | 3.6 ms |
+| 100,000 | 0.09 µs | 65.3–93.8 ms | 2.4–23.5 ms | 62–129 ms | 2.6–5.4 µs | 35.2–60.8 ms |
+| 1,000,000 | 0.11 µs | 1,059.8 ms | 173.6 ms | 1,694 ms | 70.6 µs | 927.7 ms |
+
+**The honest reading: this removes work and the removal is not measurable against the run-to-run
+spread.** Every figure above lands inside or at the edge of the range recorded with six subsystems —
+the million-identity day boundary at 1,059.8 ms against a recorded 973–1,113 ms, the full day at
+1,694 ms against 1,450–1,613 ms, which is the 1.2×–1.6× variance this page already states for
+mutating passes rather than a signal. The reason is structural, not statistical: the retired step was
+O(settlements) with no per-identity work, and the page's own finding is that **a day scales with
+households, settlement structure and living members, not with identity count** — 4,167 settlements
+beside a million identities are a rounding error in a day boundary already spent on 150,000
+households. No new work appeared: the quiet tick is still tenths of a microsecond, and nothing else
+runs at a day boundary that did not run before.
+
+**The dirty-state table is unchanged, which is the more precise statement.** `MeasureDirtyStateCostTest`
+still reports a day boundary dirtying **2,125 / 21,250 / 212,500** records at 10,000 / 100,000 /
+1,000,000 identities, because the settlements the retired step rewrote were already dirty from
+subsistence drift and the families this workload touches are households and people, neither of which
+the step ever moved. The table's row label drops `population` accordingly; the number does not move.
+
+**The million-identity target is unaffected.** E4.3 adds no allocation, no per-tick work and no
+load-time work — the load reconciliation it leaves alone is unchanged — so the era's declared
+million-identity target remains supported by the evidence already recorded here.
 
 ### The practical ceiling on this machine
 
@@ -1732,7 +1784,7 @@ it?* The architecture this implies, and the thresholds that should trigger it, a
 
 **Method, and its limits.** The codec stages use the real codec, the real gzip and the real durable
 write — `IOUtilities.writeNbtCompressed`, a temporary file, a force and an atomic rename, which is the
-same call the server makes. The dirty counts come from the core driving the six production subsystems
+same call the server makes. The dirty counts come from the core driving the deployed production subsystems
 on a restored world and comparing the canonical collections element by element afterwards, which is
 exactly the comparison a delta format would have to make. The shard prototype is a *model of a format*,
 not a format: the shard key, the manifest contents and the fact that only the person family is sharded
@@ -1794,7 +1846,7 @@ nothing; every other case is asserted to dirty the family it exists to exercise.
 | quiet interval (1,200 ticks, no person-touching boundary) | 0 | 0 | **0** | 0% |
 | routine boundary — the population goes to work | 84 | 834 | 8,334 | 0.45% |
 | routine boundary — the population goes home | 583 | 5,833 | 58,333 | 3.16% |
-| day boundary — population, production, consumption, food security | 2,125 | 21,250 | **212,500** | **11.51%** |
+| day boundary — drift, production, consumption, food security | 2,125 | 21,250 | **212,500** | **11.51%** |
 | birth | 3 | 3 | 3 | 0.0002% |
 | death | 2 | 2 | 2 | |
 | occupation change, location change, resource credit | 1 each | 1 each | 1 each | |

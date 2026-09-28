@@ -16,6 +16,7 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
+import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
@@ -36,16 +37,16 @@ import org.junit.jupiter.api.Test;
  * world. Each operation that creates, kills or fails to create a person is checked for the same
  * property — the settlement's count and the living identities agree afterwards — because that is the
  * invariant that makes the count a projection rather than a second statement
- * ({@code docs/adr/0035-demographic-authority.md}). The last test is the one exception, kept visible
- * on purpose: the reserved legacy daily step still moves the count with nobody behind the movement,
- * and it is what the next slice has to decide about.
+ * ({@code docs/adr/0035-demographic-authority.md}). The failure tests are here for the other half of
+ * the contract: a transaction that refuses must leave <i>both</i> truths exactly as they were, so no
+ * caller can observe a Person added without the count, a count moved without a Person, or a partly
+ * applied cohort.
  */
 class DemographicTransactionTest {
 
     private static final long SEED = 0xE4_2C02L;
     private static final SettlementId AQUILEIA = SettlementId.of(1L);
     private static final SettlementId RAVENNA = SettlementId.of(2L);
-    private static final long DAY = SimulationTime.TICKS_PER_DAY;
 
     private static final WorldView UNREADABLE_WORLD = new WorldView() {
         @Override
@@ -206,43 +207,73 @@ class DemographicTransactionTest {
     }
 
     /**
-     * The reserved contradiction, kept where a reader can see it: the legacy daily step still moves the
-     * settlement's count with no identity behind the movement, so a world that has been ticking can
-     * disagree with its own records — and the next load takes the movement away.
-     *
-     * <p>This is Campaign E's one remaining exit criterion and the subject of the next slice. It is
-     * asserted rather than hidden so that removing it is a decision with a failing test to update.
+     * A single creation that fails changes nothing at all — neither truth. The settlement is checked
+     * before the identity is allocated, so no id is consumed and the count does not move.
      */
     @Test
-    void theLegacyDailyStepStillMovesTheCountWithNobodyBehindIt() {
+    void aRefusedSingleCreationLeavesBothTruthsUnchanged() {
         WorldSimulation world = world();
-        world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA),
-                new PersonDraft("Berta", AQUILEIA)));
+        world.createPerson("Aulus", AQUILEIA);
+        Settlement before = world.settlements().find(AQUILEIA).orElseThrow();
 
-        for (long tick = 0L; tick < DAY * 5L; tick++) {
-            world.tick();
-        }
+        assertThrows(IllegalArgumentException.class,
+                () -> world.createPerson("Nobody", SettlementId.of(404L)));
 
-        assertEquals(7L, population(world, AQUILEIA),
-                "five days of the step, on top of the two identities it knows nothing about");
-        assertEquals(2L, world.livingPopulationOf(AQUILEIA), "and the identities never moved");
-        assertEquals(5L, world.demographicCoverageOf(AQUILEIA).orElseThrow().representationGap(),
-                "which the coverage view reports honestly, with its sign");
+        assertEquals(1L, population(world, AQUILEIA));
+        assertEquals(1, world.persons().size());
+        assertEquals(before, world.settlements().find(AQUILEIA).orElseThrow(),
+                "a refused creation leaves the settlement record the same value it was");
+        assertEquals(PersonId.of(2L), world.createPerson("Berta", AQUILEIA).id(),
+                "the refused id was not consumed");
+    }
 
-        WorldSimulation reloaded = new WorldSimulation(new SimulationContext(
-                SimulationTime.of(world.tickCount()), UNREADABLE_WORLD,
-                Settlements.restore(world.settlements().all()),
-                WorldHistory.restore(world.history().all()), new SimulationRandom(world.randomSeed()),
-                Persons.restore(world.persons().all()), Buildings.restore(world.buildings().all()),
-                Households.restore(world.households().all())), List.of(new PopulationSubsystem()));
+    /**
+     * A birth that fails one of its preconditions changes nothing: no identity, no membership, no
+     * fact and no count. Each case is a check the transaction makes before it commits, so a caller
+     * cannot get a half-born person out of any of them.
+     */
+    @Test
+    void aRefusedBirthLeavesBothTruthsUnchanged() {
+        WorldSimulation world = world();
+        Person lucia = world.createPerson("Lucia", AQUILEIA);
+        Person marco = world.createPerson("Marco", AQUILEIA);
+        Household household = world.createHousehold(AQUILEIA);
+        world.addHouseholdMember(household.id(), lucia.id());
+        world.addHouseholdMember(household.id(), marco.id());
+        int facts = world.history().size();
 
-        assertEquals(2L, population(reloaded, AQUILEIA),
-                "the step's five people do not survive a load: the identities are the population");
-        assertEquals(0L, population(reloaded, RAVENNA),
-                "and the settlement nobody lives in loses the five the step invented for it too");
-        assertEquals(2, reloaded.populationCorrections().size(), "one per settlement, in creation order");
-        assertEquals(new Settlements.PopulationCorrection(AQUILEIA, "Aquileia", 7L, 2L),
-                reloaded.populationCorrections().get(0));
+        // The same person named twice.
+        assertThrows(IllegalArgumentException.class,
+                () -> world.birthPerson("Self", lucia.id(), lucia.id(), household.id()));
+        // An unknown household.
+        assertThrows(IllegalArgumentException.class,
+                () -> world.birthPerson("Ghost", lucia.id(), marco.id(), HouseholdId.of(404L)));
+        // A dead parent.
+        assertTrue(world.recordLogicalDeath(marco.id()));
+        assertThrows(IllegalArgumentException.class,
+                () -> world.birthPerson("Orphan", lucia.id(), marco.id(), household.id()));
+
+        assertEquals(1L, population(world, AQUILEIA), "Lucia alone is the living population");
+        assertEquals(2, world.persons().size(), "no identity was born and none was consumed");
+        assertEquals(facts + 1, world.history().size(), "the only fact is Marco's death");
+    }
+
+    /**
+     * A refused death changes nothing: an already-dead person is reported as not transitioned, an
+     * unknown one is refused, and neither moves the count nor appends a second fact.
+     */
+    @Test
+    void aRefusedDeathLeavesBothTruthsUnchanged() {
+        WorldSimulation world = world();
+        Person aulus = world.createPerson("Aulus", AQUILEIA);
+        assertTrue(world.recordLogicalDeath(aulus.id()));
+        int facts = world.history().size();
+
+        assertFalse(world.recordLogicalDeath(aulus.id()), "a repeated death is not a second one");
+        assertThrows(IllegalArgumentException.class, () -> world.recordLogicalDeath(PersonId.of(404L)));
+
+        assertEquals(0L, population(world, AQUILEIA));
+        assertEquals(facts, world.history().size(), "no second death fact was appended");
     }
 
     private static WorldSimulation world() {
@@ -254,7 +285,7 @@ class DemographicTransactionTest {
         return new WorldSimulation(new SimulationContext(SimulationTime.ZERO, UNREADABLE_WORLD,
                 Settlements.restore(settlements), WorldHistory.empty(), new SimulationRandom(SEED),
                 Persons.empty(), Buildings.empty(), Households.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of());
     }
 
     private static long population(WorldSimulation world, SettlementId id) {

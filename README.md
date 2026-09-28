@@ -82,7 +82,7 @@ Reasoning, evidence and revisit triggers: [docs/adr/0001-target-platform.md](doc
 
 ```
 simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types, ever.
-  .../settlement/   Settlement, SettlementId, Settlements, PopulationSubsystem,
+  .../settlement/   Settlement, SettlementId, Settlements, DemographicCoverage,
                     SubsistenceDriftSubsystem, FoodProductionSubsystem,
                     WorldPosition, WorldDimension
   .../person/       Person, PersonId, PersonLocation, Occupation, OccupationKind, Persons,
@@ -477,6 +477,11 @@ from, and what it loaded:
 City States simulation started at tick 24000 (data schema v19, 2 settlement(s), 1 person(s), 2 building(s), 3 household(s), 4 historical fact(s), 6 subsystem(s), seed=485123594, persistent=true, invalidated projection(s)=0, building construction: 1 in progress, 1 complete, building projections: 1 in_progress, 1 complete, households: 1 with a home, 2 without, 3 member(s))
 ```
 
+That line is a recorded run from an earlier build and is kept as it was printed, which is why it reads a
+lower schema and one more subsystem than a current build does — the retired `population` step is not in
+the list any more ([ADR-0035](docs/adr/0035-demographic-authority.md)). The fields and their meaning are
+the part that matters here; the numbers and the count are what that run happened to have.
+
 The two building breakdowns are separate because they can legitimately disagree: a finished building
 whose projection has not been asked for, or whose chunk nobody is near, is the ordinary state of a
 city. Households are reported for a stronger reason: nothing in the game shows one, so a world whose
@@ -533,11 +538,13 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   awkward migration (it is not recoverable from an old file, so it would have to stay absent rather
   than defaulted). A spatial index remains deferred until repeated near-player queries are measured
   becoming a server-thread bottleneck.
-- **What owns settlement mutation.** Population has one owner already: `PopulationSubsystem`, through
-  a package-private operation with no public setter. Founding has another: `WorldSimulation`.
-  Subsistence capacity has **none at all** — nothing can change it yet, which is the point
-  ([ADR-0009](docs/adr/0009-subsistence-capacity.md)); the first system with a reason to move it gets
-  that job explicitly and narrowly. Everything else (rename, move, merge, destruction) still has
+- **What owns settlement mutation.** Population is a compatibility projection of the living
+  identities and has no writer of its own: it moves only inside the demographic commits and the
+  load reconciliation, through a package-private operation with no public setter
+  ([ADR-0035](docs/adr/0035-demographic-authority.md)). Founding has another owner: `WorldSimulation`.
+  Subsistence capacity is drifted by `SubsistenceDriftSubsystem` and has **no public setter**
+  ([ADR-0009](docs/adr/0009-subsistence-capacity.md)); a system with a reason to move it gets that job
+  explicitly and narrowly. Everything else (rename, move, merge, destruction) still has
   none, and the next subsystem or command surface will have to be given that job explicitly rather
   than by default.
 - **Id allocation before deletion exists.** Ids are currently `max(existing) + 1`, which is only

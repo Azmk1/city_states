@@ -108,9 +108,10 @@ household membership and exactly one historical fact together, or writes nothing
   (a duplicate-parent birth was refused over RCON with the population, household membership and fact
   count unchanged).
 - **The population path now exists without a growth policy.** `birthPerson` creates one person when
-  a deliberate caller asks for one; nothing calls it on a cadence, and `PopulationSubsystem` still
-  only drifts numbers. Automatic reproduction is a decision about who may have children, how often
-  and when, and it is not made here.
+  a deliberate caller asks for one; nothing calls it on a cadence, and the legacy `PopulationSubsystem`
+  it once coexisted with has since been retired, so nothing else moves the count at all
+  ([ADR-0035](0035-demographic-authority.md)). Automatic reproduction is a decision about who may have
+  children, how often and when, and it is not made here.
 - **History has three fact types and the compiler says so.** Every exhaustive switch over
   `HistoricalFact` had to decide what a birth means to it — settlement history includes it, the
   description names it — and an unrecognised `type` on disk is still an unreadable document rather

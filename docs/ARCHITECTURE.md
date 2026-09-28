@@ -29,7 +29,6 @@ has an argument attached.
               WorldSimulation ── owns clock + ordered subsystems
                 ├── Subsystem          declares its own cadence, and its place in a shared
                 │                     boundary: the world refuses to start if the order is wrong
-                │     ├── PopulationSubsystem         every in-game day
                 │     ├── SubsistenceDriftSubsystem  every ten in-game days
                 │     ├── ConstructionSubsystem      every in-game hour
                 │     ├── WorkRoutineSubsystem       twice a logical day, at the phase boundaries

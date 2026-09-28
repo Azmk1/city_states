@@ -20,7 +20,6 @@ import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.resource.ResourceKind;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
@@ -328,7 +327,7 @@ class MeasureSnapshotCaptureCostTest {
                 IdentityScaleFixture.NO_WORLD, world.settlements(), world.history(),
                 new SimulationRandom(IdentityScaleFixture.SEED), world.persons(), world.buildings(),
                 world.households());
-        WorldSimulation simulation = new WorldSimulation(context, List.of(new PopulationSubsystem(),
+        WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(), new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem()));
         simulation.restoreTick(tick);

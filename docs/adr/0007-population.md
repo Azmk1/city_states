@@ -9,8 +9,13 @@
 > drives it. Everything else in this record still holds: the daily cadence, absolute day boundary,
 > package-private ownership, snapshot immutability, per-tick cost of zero, and the decision to
 > record no history facts for ordinary population changes. The code examples below describing
-> `growPopulationByOnePerDay()` are historical; the current method is
-> `applyDailyPopulationStep()`.
+> `growPopulationByOnePerDay()` are historical; the method ADR-0009 renamed to
+> `applyDailyPopulationStep()` is itself now retired.
+>
+> **Further superseded (E4.3, 2026-09-27).** The daily step no longer exists. Population is a
+> compatibility projection of the persistent living identities, and no cadence moves it at all — see
+> [ADR-0035](0035-demographic-authority.md). The cadence, ownership, determinism and zero-per-tick
+> arguments below are kept as the record of what was decided, not as a description of the code.
 
 ## Context
 

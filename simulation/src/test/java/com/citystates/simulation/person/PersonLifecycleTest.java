@@ -16,7 +16,6 @@ import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.WorldHistory;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -187,7 +186,8 @@ class PersonLifecycleTest {
         advanceDays(simulation, 1L);
 
         Settlement after = simulation.settlements().all().get(0);
-        assertEquals(before.population() + 1L, after.population());
+        assertEquals(before.population(), after.population(),
+                "a day of logical time moves no population; the identity is the only thing created");
         assertEquals(List.of(person), simulation.persons().all());
         assertFalse(simulation.persons().find(person.id()).orElseThrow().projectionActive());
         assertSame(person, simulation.persons().find(person.id()).orElseThrow());
@@ -286,7 +286,7 @@ class PersonLifecycleTest {
                                 SimulationTime.ZERO, WorldPosition.overworld(0, 0)))),
                         WorldHistory.empty(),
                         new SimulationRandom(SimulationData.DEFAULT_SEED), people),
-                List.of(new PopulationSubsystem()));
+                List.of());
     }
 
     private static void advanceDays(WorldSimulation simulation, long days) {

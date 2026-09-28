@@ -1,6 +1,8 @@
 # 0029 — Demographic coverage view
 
-Status: accepted
+Status: accepted; the two-statement premise it made visible was later resolved by
+[ADR-0035](0035-demographic-authority.md), which made the identities authoritative and the aggregate
+a projection of them — the view itself stands, as the diagnostic that shows the two agreeing.
 
 ## The decision
 
@@ -8,9 +10,11 @@ A settlement's current demographic representation is a **derived value** — `De
 computed on demand from the settlement's own population count, its person records and its
 households' canonical member lists, persisted nowhere, cached nowhere and never written to a save
 file. It exists because the model grew two independently built statements about who is present and
-nothing has ever compared them: `Settlement.population`, the older aggregate count moved by
-`PopulationSubsystem`, and the persistent `Person` identities that households, occupations, food
-demand, kinship and routines actually use.
+nothing had ever compared them: `Settlement.population`, the older aggregate count that
+`PopulationSubsystem` moved at the time, and the persistent `Person` identities that households,
+occupations, food demand, kinship and routines actually use. *(The subsystem was retired in E4.3;
+the view is still computed from the same two numbers, which now agree by construction — see
+[ADR-0035](0035-demographic-authority.md).)*
 
 The view carries:
 

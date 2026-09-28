@@ -20,7 +20,6 @@ import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.Households;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -123,7 +122,7 @@ class TemporalIdentityTest {
         long ticks = 2L * SimulationTime.TICKS_PER_DAY + 7L;
         long startTick = 2_000L;
         WorldSimulation simulation = worldWith(population(size, 1_000L), startTick,
-                List.of(new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+                List.of(new SubsistenceDriftSubsystem()));
         PersonId id = PersonId.of(1L);
         List<Person> before = simulation.persons().all();
         long elapsedBefore = simulation.lifetimeAt(id, SimulationTime.of(startTick)).orElseThrow();

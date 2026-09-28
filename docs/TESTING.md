@@ -97,9 +97,9 @@ was nonzero.
 | `MeasureCohortCreationCostTest` | every identity of every measured cohort exists, in request order, with contiguous ids above the population that was already there, in the settlement it was drafted for and with no birth time | `PersonCohortTest` — order, uniqueness, refusal and non-fabrication are asserted in the correctness suite, and the harness asserts the same shape on the larger fixture it times |
 | `MeasurePopulationDerivationCostTest` | the two derivation shapes agree settlement by settlement, their counts equal the settlements' own stored populations, and the living identities are all accounted for with none of the dead counted | `PopulationReconciliationTest`, `SettlementPopulationAuthorityTest` — the production pass is the grouped shape this harness prices, and both suites assert the count it produces equals the living identities |
 | `MeasurePopulationReconciliationCostTest` | the loaded world's stored population equals its living identities settlement by settlement, exactly one correction is reported per settlement that disagreed with both numbers, no identity is created or removed and every record comes back in order with its own id, and the corrected world retains the same number of settlement, person, household and history records as the one that needed no correction | `PopulationReconciliationTest`, `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` — the harness runs the production constructor, so it cannot drift from what it claims to measure |
-| `MeasureIdentityDailyCostTest` | the six production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
+| `MeasureIdentityDailyCostTest` | the five production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
-| `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same six production subsystems by id |
+| `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same five production subsystems by id |
 | `MeasureSavePipelineCostTest` (adapter) | the file that was written decodes back to the world that wrote it, encoding the same document twice produces byte-identical output, and each marginal pair differs by exactly a thousand records of the family it measures and nothing else | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, `SimulationDataRoundTripTest` |
 | `MeasureShardedSnapshotCostTest` (adapter) | every record comes back out of the shard files, and sharding rewrites strictly less than the whole payload whenever any shard is untouched — the degenerate one-shard case is asserted to be the only exception | `SimulationDataCodecTest` — the shard payloads are the codec's own encoded output, so a meaningless shard cannot be written |
 | `MeasureSnapshotCaptureCostTest` | a capture hands over the very list instances the world holds rather than copies; a full day plus one of every domain change leaves the captured generation's fingerprint unchanged while a fresh capture differs and the person born after it is absent; the outer lists, nested parent and member lists and a settlement ledger all refuse mutation | `WorldSimulationTest`, `BirthTest`, `LogicalDeathTest`, `OccupationTest`, `SemanticLocationTest`, `ResourceAccountingTest` — the harness drives the same domain operations, so an unmodifiable container that could be written would fail here |
@@ -228,15 +228,15 @@ Each of these has at least one test that fails if the property is broken.
 | A living person raises the represented count; a dead person leaves it; a dead record remains a retained identity whether or not it is householded; householded plus unhouseholded equals the living identities, and a dead household member is never living coverage or a food consumer | `DemographicCoverageTest` |
 | Household membership is the households' own member lists: a living identity is householded exactly when one of the settlement's households lists them, and never because of a home, a location or kinship | `DemographicCoverageTest` |
 | The modelled household FOOD consumers equal the living householded identities and exactly the V0 demand population, and food stress's `affectedPeople` keeps its living-members-of-short-households meaning — strictly below the aggregate population when the two differ, and unchanged by deriving the coverage | `DemographicCoverageTest` |
-| A count that has drifted away from the identities is **observed and not reconciled by the query**: a legacy step walked to 100 against seven living identities reads a gap of `+93` with both canonical values untouched, and neither is clamped | `DemographicCoverageTest` |
+| A count that has drifted away from the identities is **observed and not reconciled by the query**: a stored count of 100 against seven living identities — the shape a pre-E4.3 file has — reads a gap of `+93` with both canonical values untouched, and neither is clamped | `DemographicCoverageTest` |
 | **The identities are the population**: after every operation that creates or kills a person — a single creation, a cohort into one or two settlements, a birth, a logical death, the fenced physical-death handoff — the settlement's count, `livingPopulationOf` and the coverage view's living count are the same number and the gap is zero; a repeated death subtracts nothing a second time | `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` |
 | **Nothing else moves the count**: a household, a membership, a home, an occupation, a location, a projection generation, a kinship link, a building and a resource movement each leave it exactly as it was, and a death touches only its own settlement | `SettlementPopulationAuthorityTest` |
 | **The load reconciles**: a stored count larger than the identities is recomputed downward and creates nobody, a smaller one upward and deletes nobody, the dead are never living population, an agreeing world is not even rebuilt (the snapshot instance is the one that was restored), and each settlement is corrected on its own in creation order while the others keep their records | `PopulationReconciliationTest` |
 | **The transition is idempotent, deterministic, order-independent and consumes no logical time or identity**: the same file gives the same corrections twice, a shuffled persisted order gives the same result, a corrected world's next load reports nothing, the tick and the next allocated id are exactly what the file implies, and an identity naming a settlement that is not in the file refuses the load rather than guessing a count for it | `PopulationReconciliationTest` |
 | **A save cannot capture a stale count**: the count in the document built from a loaded world is the recomputed one, and the transition runs inside the construction of `WorldSimulation`, before anything can hold a reference to the world | `PopulationReconciliationTest.persistenceCannotCaptureTheStaleCount` |
-| **Gameplay is independent of count drift**: two worlds with identical identities and counts 194 apart — produced by the reserved legacy step — produce identical harvests, demand, allocation, food security, food-stress counts, labor and coverage buckets, and only the number and the gap differ | `SettlementPopulationAuthorityTest.twoWorldsWhoseCountsAre194ApartProduceIdenticalOutcomes` |
-| **Founding is not a demographic act**: a founded settlement holds nobody and reads a population of zero, and the founding fact records the same; `INITIAL_POPULATION` survives only as what a file with no population field decodes to, and the load replaces it | `SettlementTest`, `PopulationSubsystemTest`, `SimulationDataRoundTripTest` |
-| **The legacy growth step is the one writer left, and it is asserted rather than hidden**: five days of it moves the count with no identity behind the movement, the coverage view reports the drift with its sign, a death in a settlement whose count the step has walked below its people clamps at zero instead of underflowing, and the next load recomputes both away | `DemographicTransactionTest`, `SettlementPopulationAuthorityTest` |
+| **Gameplay is independent of count drift**: two worlds with identical identities and counts 195 apart — injected through the reconciliation API, because no production path can produce a divergence any more — produce identical harvests, demand, allocation, food security, food-stress counts, labor and coverage buckets, and only the number and the gap differ | `SettlementPopulationAuthorityTest.twoWorldsWithDifferentCountsProduceIdenticalOutcomes` |
+| **Founding is not a demographic act**: a founded settlement holds nobody and reads a population of zero, and the founding fact records the same; `INITIAL_POPULATION` survives only as what a file with no population field decodes to, and the load replaces it | `SettlementTest`, `DemographicTransactionTest`, `SimulationDataRoundTripTest` |
+| **The legacy growth step is gone, and the count cannot move without a Person**: a year of logical days with no demographic event leaves `Settlement.population` exactly where it was and the identities unchanged, a save/reload of that world needs zero correction, and a change that would take a count below zero is refused rather than clamped | `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `SimulationDataRoundTripTest` |
 | A cohort raises its settlement's count by exactly its own size — and that is the whole of its demographic effect: the name, capacity and ledger are untouched, nobody is quietly householded, no home is invented, no fact is recorded, and a refused cohort moves no count and consumes no identity | `PersonCohortTest`, `DemographicTransactionTest` |
 | Creating a cohort is one bounded commit that allocates ids in request order and refuses the whole batch on an unknown settlement or an invalid name without consuming an identity or creating a member — and it creates identity and nothing else: no birth time, parent, spouse, household, home, occupation, projection or historical fact | `PersonCohortTest`, `MeasureCohortCreationCostTest` |
 | Settlements never mix identities or membership; insertion order and shuffled restore order produce equal coverage; a save and reload produce an identical view; deriving the view five times rewrites no settlement, person or household and records no fact | `DemographicCoverageTest` |
@@ -312,16 +312,16 @@ Each of these has at least one test that fails if the property is broken.
 | A schema 13 world gains no birth facts, even for a person whose birth time is known | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A person born through the transaction is exactly the person that comes back after a save, reload and restart | `BirthTest`, `SimulationDataCodecTest` |
 | A birth committed by the focused one-record path is canonically identical to the create-then-assign-then-join composition it replaced, down to the next allocated id | `BirthTest` |
-| A settlement is state, not a system: it receives no per-tick work | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
+| A settlement is state, not a system: it receives no per-tick work | `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
-| A daily step cannot overshoot its equilibrium, from either side | `PopulationSubsystemTest` |
+| Time passing moves no population: a year of logical days leaves the count at the identities | `SettlementPopulationAuthorityTest`, `SimulationDataRoundTripTest` |
 | Logical identity is deterministic and independent of any external source | `SettlementsTest` |
 | Migrations preserve identity, founding time and history | `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest` |
 | A migration never manufactures data or derives a value from the clock or contents | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
 | Save/reload without elapsed simulation preserves semantic state | `SimulationDataRoundTripTest`, `SimulationDataCodecTest` |
 | Defaultable fields are written explicitly, even when they hold the default | `SimulationDataCodecTest` |
 | Invalid data is rejected, never repaired into something plausible | `SettlementTest`, `SimulationDataCodecTest` |
-| Ordinary state movement records no history facts | `PopulationSubsystemTest`, `SubsistenceDriftSubsystemTest` |
+| Ordinary state movement records no history facts | `SubsistenceDriftSubsystemTest`, `WorldSimulationTest` |
 | The simulation owns its own mutation; no public setters | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | The core is free of Minecraft types | `:simulation:checkNoMinecraftReferences` |
 | The world port cannot force-load a chunk or express a global scan | interface shape, documented in [adr/0002](adr/0002-module-boundaries.md) |
@@ -362,7 +362,7 @@ See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
 The reason the core is a separate module: `SimulationTime`, `WorldSimulation`, `Settlements`,
 `Settlement`, `WorldPosition`, `WorldDimension`, `WorldHistory`, `SettlementFounded`,
-`PopulationSubsystem`, `SimulationData` and the migration chain are all tested with no Minecraft on
+`Settlements`, `SubsistenceDriftSubsystem`, `SimulationData` and the migration chain are all tested with no Minecraft on
 the classpath, in a couple of seconds. Anything that can be tested here must be, because this is
 the only layer that stays fast as the simulation grows.
 
@@ -473,8 +473,10 @@ because each test corresponds to a way a seeded source could plausibly go wrong:
 - **nothing happens between drift boundaries**, asserted by object identity rather than by value: a
   settlement is not merely unchanged, it is the same object, so it cannot have been rewritten
   every tick;
-- the drift interval is a whole number of days, and is rarer than the daily population step;
-- **drift alone changes no population**, because only `PopulationSubsystem` may move people;
+- the drift interval is a whole number of days, and is rarer than the daily food and consumption
+  boundaries;
+- **drift alone changes no population**, because nothing moves a settlement's count except a Person
+  transition;
 - **drift records no history facts** — 200 drift runs leave history empty;
 - an empty world drifts nothing and does not fail; a no-change draw does not replace the settlement;
 - an earlier snapshot is unaffected by a later drift run;
@@ -485,18 +487,18 @@ because each test corresponds to a way a seeded source could plausibly go wrong:
 The capacity rule ([ADR-0009](adr/0009-subsistence-capacity.md)) is pinned as a group, because
 its value is that the *whole* rule is one story rather than a set of independent numbers:
 
-- a newly founded settlement starts at 100 people with capacity 200, so growth is observable;
-- below capacity, population grows by one; at capacity it is stable, and the settlement value is not
-  even replaced (`assertSame`); above capacity, population declines by one;
-- a unit step cannot overshoot: a simulated year from either side reaches exactly 200 and holds;
-- population never becomes negative, including a settlement that declines to 0 against capacity 0;
-- two identical worlds advanced a year remain identical (populations and settlement lists);
-- save → reload resumes at the saved population and capacity, including a world already at
-  equilibrium, which stays there rather than resuming its old growth;
+- a newly founded settlement starts at **0** people with capacity 200: founding is not a demographic
+  act, and capacity is an abstract limit rather than a target anyone grows towards;
+- capacity moves by one, is clamped to its bounds rather than rejected, and a settlement at a bound
+  simply does not move, without re-rolling the draw;
+- population never becomes negative: the count is the living identities, and a decrement with no
+  identity behind it is refused rather than clamped;
+- two identical worlds advanced a year remain identical (populations, capacities and settlement lists);
+- save → reload carries the stored population and capacity exactly, and the next load reconciles the
+  count to the living identities;
 - the v4 → v5 upgrade keeps saved populations exactly and gives every settlement the founding
   capacity baseline;
-- the daily step preserves creation order, and a settlement at capacity is left untouched while its
-  neighbours are not.
+- drift preserves creation order, and a settlement whose capacity does not move is not even replaced.
 
 The household rules ([ADR-0014](adr/0014-households.md)) are pinned as a group, because the whole
 value of the slice is that a set of relations holds at once and independently of the world:
@@ -627,13 +629,12 @@ a history nobody wrote down:
 rather than restating it, on a world whose `WorldView` throws from both methods so nothing can be
 satisfied by a clock or a chunk:
 
-- **who moves the aggregate**: founding initializes it and the daily step moves it, while a cohort, a
-  single creation, a household, a membership, a birth, a logical death and a resource movement each
-  move it by exactly zero — so a later change that makes any of them move it fails the build and the
-  authority question has been answered by accident rather than by decision;
-- **each event moves exactly one of the two counts**, and the signed gap records which: a creation
-  narrows it, a birth narrows it, a death widens it, and the daily step widens it by growing the claim
-  while the living identities stand still;
+- **who moves the aggregate**: founding initializes it to zero and every demographic operation moves it
+  by exactly the identities it created or killed, while a household, a membership, an occupation, a
+  resource movement and a location change each move it by exactly zero — so a later change that makes
+  any of them move it fails the build;
+- **nothing else moves it at all**: the legacy daily step is retired, and a year of logical days leaves
+  the count exactly at the identities, with a save/reload that needs no correction;
 - **no gameplay outcome reads the aggregate**: two worlds with identical identities and aggregates
   195 apart produce identical harvests, demand, allocation, food security, food-stress counts, worker
   lists and coverage buckets, and differ only in the number;
@@ -1559,7 +1560,8 @@ caller of the new operation and the seam between a bounded domain operation and 
 
 Two server runs on the `world-coverage` development world copy, headless with nobody connected and
 driven over RCON. The file was backed up first (`e42-simulation.dat.before`) so the mismatch could be
-hand-built rather than hoped for: four settlements, `Aquileia` at the legacy daily step's 198 against
+hand-built rather than hoped for: four settlements, `Aquileia` at a stored 198 (the kind of stale
+count the retired legacy step produced) against
 its 34 living identities, `FarAnchor` at 104 against 20, `GapPositive` at 102 against **nobody**, and
 `GapEqual` at 102 against **108**. Both directions and both edges are in one file, and the whole
 run is the load path rather than a fixture.
@@ -1589,6 +1591,49 @@ is no window in which a preparation could have captured the 198.
 
 The `server.properties` selection was restored to `world` afterwards, which is the original state; the
 world copy, its corrected `simulation.dat` and both logs were left in place.
+
+### Campaign E freeze, on a real server (2026-09-27)
+
+Two consecutive runs on the same `world-coverage` copy, after the reconciliation above had already
+corrected it, headless with nobody connected and driven over RCON. The question is E4.3's, and it is the
+one a fixture cannot fully answer: with the legacy step gone, does anything in a running server move a
+count on its own?
+
+- **The server registers no demographic subsystem.** The startup line and `/citystates status` both list
+five — `subsistence-drift, building-construction, work-routine, food-production,
+household-consumption` — where a build before E4.3 listed six including `population`. The registered
+order is asserted by id in `MeasureIdentityDailyCostTest` and `MeasureDirtyStateCostTest`, so a
+subsystem reappearing silently fails the build.
+- **Every demographic transaction held the equality, live.** On `Aquileia` (34 people, 34 living
+identities) the operator created a cohort of five (ids 169–173), which reported `Population is now 39
+with 39 living identities recorded here (representation gap 0)`; added two of them to a household;
+recorded one birth (`Person 174 "Verifyborn"`, parents 170 and 171, household 3, at tick 593502); and
+recorded one logical death (person 169, at tick 593504). After all four, `/citystates info 1` still read
+`aggregate population: 39`, `living identities: 39`, `dead identities retained: 3`, `representation gap:
+0`, and the history held exactly the 12 facts it started with plus the birth and the death.
+- **An in-game day passed with no demographic event and nothing moved.** The world was then left running
+from tick 593504 (day 24) to tick 601512 — past the `600000` day boundary into day 25, about eight
+thousand ticks — with no command touching a person. The identity count read `168 → 174`, which is the
+five cohort identities and the one birth and nothing else (the death retains its record rather than
+removing one, so 174 is records and 173 is living); `Aquileia` was still `39 of 198 supported` with 39
+living identities and a gap of 0; the fact count was still 14. **Time alone manufactured nobody and erased nobody**, which is the exact
+behaviour the retired step used to have and the property this slice had to prove on a running server
+rather than in a test process.
+- **A restart needed zero correction.** The server was stopped after `save-all`, and came back at tick
+601521 with `... population correction(s)=0 ...`, `4 settlement(s), 174 person(s), 3 household(s), 14
+historical fact(s)`, and the same `39 of 198 supported` against 39 living identities. Every correction in
+the earlier pass was a load fixing a file; this one is a world whose own operations never let the two
+statements disagree.
+- **No schema change and no migration, again.** Both runs loaded and wrote `data schema v20`, and neither
+log contains an `Upgraded simulation data` line.
+- **Persistence stayed healthy and honest.** The long run reported `13 requested, 13 prepared, 11
+committed` with `1 promoted, 0 prepared on the flushing thread, 0 failed` and committed by promoting a
+prepared file at tick 599471 and again at 601519 — the production path, not a fallback. The stopped
+server's final `save-all` committed synchronously for the documented reason
+(`nothing fresh was prepared`), exactly as the reconciliation run above did.
+
+`world-coverage` was left in place with its prepared candidates and both logs; `server.properties` was
+restored to `world`.
 
 ## What these layers have already caught
 
@@ -1723,7 +1768,11 @@ Environment for the 2026-09-25 run:
 | OS | Windows 11 (build 26200), x64 |
 | Build | Gradle 9.2.1 |
 
-### The daily population pass
+### The daily population pass (retired in E4.3)
+
+> **Historical.** This pass was retired by E4.3 ([ADR-0035](adr/0035-demographic-authority.md)); the
+> numbers below are the recorded cost of the O(settlements) whole-world pass shape that
+> `applySubsistenceDrift` still uses, kept rather than deleted.
 
 A world of `n` settlements, bulk-loaded with `Settlements.restore` (the shape a real server load
 takes), advanced 100 simulated days, settlements growing from 100 toward their capacity of 200. Best
@@ -1745,12 +1794,13 @@ snapshots and allocates one new `Settlement` per changed settlement per day. A f
 versus 28.43 ms/day growing — because at capacity nothing is replaced, so no new records are
 allocated and the candidate snapshots are discarded. The pass is still O(n); it just stops paying
 for the copying it does not need. That difference is a direct consequence of the
-`changed |= updated != settlement` guard in `Settlements.applyDailyPopulationStep()`, and it is the
+`changed |= updated != settlement` guard in the now-retired `Settlements.applyDailyPopulationStep()`, and it is the
 reason an at-capacity settlement is asserted to be the *same object* rather than merely an equal one.
 
 ### Per-Minecraft-tick cost
 
-23,998 ticks from tick 0 cross no day boundary, so the population subsystem is never dispatched:
+23,998 ticks from tick 0 cross no day boundary, so the daily subsystem the measurement registered —
+the then-live `population` one, retired in E4.3 — is never dispatched:
 
 | Settlements | Total for 23,998 ticks | ms per tick |
 | --- | --- | --- |
@@ -1826,7 +1876,7 @@ registered. Best of three:
 | 100,000 | 6,793 ms | 9,151 ms | +35% |
 
 **A measurement trap worth recording.** The first version of this comparison showed drift costing
-2.4×, which was wrong. It started every settlement at its capacity, so the daily population pass
+2.4×, which was wrong. It started every settlement at its capacity, so the (then-live) daily population pass
 computed its snapshots and discarded them (`changed == false`), while a drifting world left
 equilibrium and made the daily pass do real work. The comparison was measuring "population at
 equilibrium" against "population not at equilibrium", not drift. Starting both cases below capacity
@@ -2208,7 +2258,7 @@ extrapolation in the harness, because measuring it would be a 35-minute test).
 
 It is not fixed because nothing in this slice sweeps settlements: a credit is one request against one
 place, and 24 ms for a single one at 100,000 settlements is a command an operator waits for. The fix
-for a sweep is the pattern `applyDailyPopulationStep` and `applySubsistenceDrift` already use — rebuild
+for a sweep is the pattern `applySubsistenceDrift` already uses — rebuild
 the snapshots once for the whole pass — and it will be written when a workload needs it. The harness
 asserts what it measures: that a lookup is a read, that a credit applies exactly once, that a debit
 removes exactly the amount asked, and that a credit/debit pass leaves every settlement holding what it
@@ -2240,8 +2290,8 @@ settlement, each rebuilding both immutable snapshots. It allocates 115 MiB at 1,
 **10.6 GiB** at 10,000, and at 100,000 it did not finish inside a ten-minute budget — reported as not
 measured, the same way the harvest harness reports the same shape at the same size.
 
-The batched column is what the subsystem does, and it is the second real caller of the commit
-`applyDailyPopulationStep` earned. `Settlements.applyResourceChanges` was generalized to take any
+The batched column is what the subsystem does, and it is the second real caller of the commit shape
+`applyDailyPopulationStep` (retired in E4.3) earned. `Settlements.applyResourceChanges` was generalized to take any
 change — increasing or decreasing — rather than a second batch architecture written beside it. The
 harness asserts both implementations leave identical ledgers, so the speedup is a real one rather
 than a difference in what was computed.

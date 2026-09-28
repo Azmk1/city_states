@@ -1,9 +1,10 @@
 # Roadmap I — Foundation of a Living World
 
-**Status: ACTIVE.** Thirteen of the fifteen exit-gate criteria are met and two are not, so this era
-may not freeze ([§9](#9-the-roadmap-i-exit-gate)). The current position is
-[Roadmap I / Campaign E](#campaign-e--demographic-truth-and-scale): E4.1 and E4.2 are complete,
-**E4.3 is open**, and the next architectural question is at
+**Status: ACTIVE — every exit-gate criterion is now met.** All fifteen are `MET`
+([§9](#9-the-roadmap-i-exit-gate)), so the era is eligible to freeze; freezing it is the next
+governance act and Roadmap II is not yet authorized. The current position is
+[Roadmap I / Campaign E](#campaign-e--demographic-truth-and-scale): **E4.3 is complete and Campaign E is
+`COMPLETE / FROZEN`**, and the next architectural question is at
 [§10](#10-current-position-2026-09-27). The era's **target scale is now declared**
 ([§9](#9-the-roadmap-i-exit-gate)): a million persistent identities, a 50 ms flush budget, and no
 physical-embodiment target.
@@ -201,12 +202,13 @@ D5–D7 is Food / Subsistence V1, which is not authorized by this era
 
 ### Campaign E — Demographic Truth and Scale
 
-**Status: ACTIVE — this is the current campaign.** *Thesis:* the model carries two statements about who
+**Status: COMPLETE / FROZEN.** *Thesis:* the model carries two statements about who
 is present, and it must be able to say which one is authoritative without inventing history to make
 them agree. E1–E3 made the disagreement visible, measured what an identity costs, and built the one
 mechanism a demographic model will need. E4.1 decided which statement is authoritative, E4.2 made that
-true in the model, and one rule — the growth step — is left as the slice that has to decide the
-foundation's demographic policy.
+true in the model, and E4.3 retired the last rule — the legacy daily growth step — that could move a
+count with no identity behind it. A settlement's population is now a projection of its living people,
+and nothing else moves it.
 
 | Slice | Delivered | Evidence | Status |
 | --- | --- | --- | --- |
@@ -215,10 +217,13 @@ foundation's demographic policy.
 | E3 — Identities at scale, now rather than later | `createPeople` / `Persons.createCohort`: one commit for a cohort, identities allocated in request order, all-or-none, and no invented history | [ADR-0034](adr/0034-cohort-identity-creation.md); `c60d355` | COMPLETE / FROZEN |
 | E4.1 — Demographic authority R&D | The audit of who reads and writes `Settlement.population` (six writers, four readers, and no outcome-deciding rule among them); the three conservation cases; models A, B and C compared; **Model A decided** — the living identities are the population and the aggregate becomes a derived count; the positive-gap distinction (creating identities for the 164 is fabrication, because no type, id or fact can refer to one); the load-time transition design that is deliberately not a migration; the era's declared target scale; and the E4.2 contract | [ADR-0035](adr/0035-demographic-authority.md); `SettlementPopulationAuthorityTest` | COMPLETE (research and decision) |
 | E4.2 — The authority transition | **The identities are the population in code.** `WorldSimulation.livingPopulationOf` is the authoritative query; cohort, `createPerson`, birth, logical death and the fenced physical-death handoff each move the settlement's count in the same commit; founding holds nobody (`population` reads 0); and `new WorldSimulation(...)` reconciles every count against its living identities before anything can observe the world, reporting each correction by settlement with both numbers — logged at startup and printed by `citystates status`. No schema change, no migration step, nothing created or deleted, idempotent, and one pass at load measured at 14.9–23.2 ns per identity (21 ns at the million-identity target) with the settlement side flat at ~1.6 kB per settlement touched | [ADR-0035](adr/0035-demographic-authority.md) §E4.2 as built; `PopulationReconciliationTest`, `DemographicTransactionTest`, `SettlementPopulationAuthorityTest`; [PERFORMANCE.md](PERFORMANCE.md#the-load-time-population-reconciliation) | COMPLETE |
-| E4.3 — The growth rule's fate | **Nothing yet, and compulsory — this is the next slice.** `PopulationSubsystem`'s ±1 step is the one remaining rule that moves the count with no identity behind it, so it is either retired — an unattended world's population is exactly its identities, and nothing invents people — or replaced by an explicit operation that creates identities and records what it knows, which is a demographic policy with its own ADR. It is now the *only* such writer: E4.2 closed every other divergence path, and a real save was observed being corrected in both directions | [ADR-0035](adr/0035-demographic-authority.md) §Falsification pass, item 7; `DemographicTransactionTest`; [TESTING.md](TESTING.md#the-population-reconciliation-on-a-real-server-2026-09-27) | NOT BEGUN — the era's current slice |
+| E4.3 — The growth rule's fate | **The legacy writer is gone.** `PopulationSubsystem`, `Settlements.applyDailyPopulationStep()` and `Settlements.nextPopulation(...)` were deleted, the server registers no demographic subsystem, and `applyLivingPopulationChanges` now **refuses** a change that would take a count below zero instead of clamping it. Founding still holds nobody, the load reconciliation is unchanged and the schema did not move. The consequence is stated rather than hidden: an unattended world no longer grows, because growth needs a demographic policy this era does not authorize. Pinned by a seven-identity, one-simulated-year no-drift test whose save/reload needs zero correction, by failure tests for creation, cohort, birth and death, and on a real dedicated server | [ADR-0035](adr/0035-demographic-authority.md) §E4.3 as built; `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `SimulationDataRoundTripTest`; [TESTING.md](TESTING.md#campaign-e-freeze-on-a-real-server-2026-09-27) | COMPLETE |
 
-**Not frozen, and deliberately so.** E4.3 is the era's remaining question and it gates two exit
-criteria; the campaign may not close while the growth step can still move the count on its own.
+**Frozen, on the evidence.** Every slice is complete and the invariants hold: no production path can
+move a settlement's count without a Person moving with it, a year of logical days changes nothing, a
+save and restart need no demographic correction, and a refused demographic operation leaves both truths
+exactly as they were. Growth and decline are explicitly not authorized by this era; when they arrive
+they arrive as one transaction per human transition, which the commit shape already enforces.
 
 ### Campaign F — Engine Scale and Durability
 
@@ -240,7 +245,7 @@ was measured before it was fixed, and where the next one is named before it is n
 The intended order is A → B → C → D → E → F, and **the record shows it was not followed literally**:
 
 ```
-A1 A2 A3 A4   B1 B2   C1 C2 C3   B3 B4 B5 B6   C4 C5   D1 D2 D3 D4 (F1) D5 D6 D7   E1 E2 (F2) (F3) (F4) E3 E4.1 E4.2
+A1 A2 A3 A4   B1 B2   C1 C2 C3   B3 B4 B5 B6   C4 C5   D1 D2 D3 D4 (F1) D5 D6 D7   E1 E2 (F2) (F3) (F4) E3 E4.1 E4.2 E4.3
 ```
 
 Read left to right; a bracketed slice is one that landed out of its campaign's intended order. Two
@@ -334,11 +339,11 @@ only when the repository *proves* it — a mechanism existing is not proof that 
 
 | # | Criterion | Status | Evidence, or the blocking question |
 | --- | --- | --- | --- |
-| 1 | One authoritative human-population model exists | **NOT MET** | The model is decided *and implemented*: the living identities are the population, the count is a projection of them, and every operation that creates or kills a person moves it ([ADR-0035](adr/0035-demographic-authority.md)). What remains is one writer: the legacy daily `population` step still moves the count with no identity behind it, so a running world can disagree with its own records until the next load recomputes it. Everything else that could diverge has been closed, and a real save was observed being corrected **in both directions**. **Blocking: E4.3, and nothing else.** |
-| 2 | Every persistent human has stable logical identity | **NOT MET — blocked by the same rule** | Identity rules are proven and scalable (E3), and a *file* can no longer assert humans without identities: a load recomputes every count, verified on a real save whose four settlements disagreed by +164, +84, +102 and −6 ([TESTING.md](TESTING.md#the-population-reconciliation-on-a-real-server-2026-09-27)). The running case is not closed, because between loads the growth step can still claim people no record stands behind. **Blocking: E4.3.** |
+| 1 | One authoritative human-population model exists | **MET** | The living identities are the population and the count is a projection of them, everywhere: `WorldSimulation.livingPopulationOf` is the authoritative query, every transaction that creates or kills a person moves the count in the same commit, the load recomputes it, and — since E4.3 — no other writer exists at all. The legacy daily step was retired, so no production path can move a count with no identity behind it; a stored count can only be stale in a file that has not been loaded, and the load fixes it ([ADR-0035](adr/0035-demographic-authority.md)). |
+| 2 | Any human who exists in canonical runtime truth exists as a persistent `Person` identity | **MET** | The invariant is that the model cannot assert a human it cannot name: identities are created only by the operations that create them (E3), the count is their projection, and E4.3 removed the last rule that could increment it without a record. What this does **not** claim is that historical aggregate-only counts were ever people — [ADR-0035](adr/0035-demographic-authority.md) established that those unnamed arithmetic gaps were stale aggregate claims, not Persons to backfill, so a *file* is corrected rather than populated and nothing is invented to close a gap (verified on a real save whose settlements disagreed by +164, +84, +102 and −6, and again on the E4.3 freeze run in [TESTING.md](TESTING.md#campaign-e-freeze-on-a-real-server-2026-09-27)). |
 | 3 | Bulk identity creation is scalable | MET | 1,000,000 identities in one commit, 383 / 246 ms in two runs, per-identity cost flat as the world grows; correctness and harness assertions; real-server cohort ([ADR-0034](adr/0034-cohort-identity-creation.md)) |
 | 4 | Birth, death and history semantics remain truthful | MET | [ADR-0006](adr/0006-world-history.md), [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0034](adr/0034-cohort-identity-creation.md); a cohort-created identity cannot carry a birth fact |
-| 5 | Demographic representation cannot **silently** diverge | MET | Two mechanisms, and neither is silent. Every operation that creates or kills a person moves the settlement's count in the same commit, so the count cannot drift from the identities unnoticed; and any count that is stale anyway — written by an older build, or moved by the reserved legacy step — is recomputed from the identities at the next load and reported per settlement, with both numbers, at startup and in `/citystates status` ([ADR-0035](adr/0035-demographic-authority.md), [ADR-0029](adr/0029-demographic-coverage.md)). What this criterion deliberately does **not** claim is that the two can never differ at all: the legacy step can still move the count between loads, which is criterion 1's open half and E4.3's question |
+| 5 | Demographic representation cannot **silently** diverge | MET | Two mechanisms, and neither is silent. Every operation that creates or kills a person moves the settlement's count in the same commit, so the count cannot drift from the identities unnoticed; and any count that is stale anyway — written by an older build, before E4.3 retired the last autonomous writer — is recomputed from the identities at the next load and reported per settlement, with both numbers, at startup and in `/citystates status` ([ADR-0035](adr/0035-demographic-authority.md), [ADR-0029](adr/0029-demographic-coverage.md)). What this criterion deliberately does **not** claim is that the two can never differ at all: a count can still be stale *in a file that has not been loaded*, and a change with no identity behind it is refused rather than clamped. Since E4.3 no legitimate runtime operation can produce the divergence in the first place |
 | 6 | Persistence preserves whole logical operations | MET | one compound file, one atomic rename, all-or-nothing reload tests including a birth and a day boundary; crash table in [PERSISTENCE.md](PERSISTENCE.md); prepared path is byte-compatible ([ADR-0033](adr/0033-prepared-monolithic-persistence.md)) |
 | 7 | Persistence creates no unacceptable server-thread stall **at the era's target scale** | **MET** | The target is declared ([§9a](#9a-the-target-scale-contract)): 1,000,000 persistent identities, a 50 ms server-thread flush budget. Measured at the target: 4.47 ms per flush (capture + handoff), 1.03 ms per promotion, write amplification off the thread by construction — 9% of the budget ([ADR-0035](adr/0035-demographic-authority.md), [0033](adr/0033-prepared-monolithic-persistence.md)). The one server-thread path that scales is the synchronous fallback, 10.9 s at the target, a degraded path whose frequency `/citystates status` reports rather than assumes away. Sharding stays deferred by its named trigger |
 | 8 | The simulation is correct with no chunks or entities present | MET | `WorldView` is collection-free and never loads; the harvest, consumption and allocation passes run on a server that loads nothing; the real-server runs in [TESTING.md](TESTING.md#dev-server-verification) |
@@ -350,12 +355,11 @@ only when the repository *proves* it — a mechanism existing is not proof that 
 | 14 | Foundation modules have clear ownership boundaries | MET | [ADR-0002](adr/0002-module-boundaries.md) enforced by the build; the persistence ownership table in [PERSISTENCE.md](PERSISTENCE.md#who-owns-what); "state is not a system" |
 | 15 | The foundation is navigable by a future coding agent | MET | the document hierarchy, the ADR index, and this roadmap with its index entries; the wider knowledge-architecture reorganisation remains deferred ([§12](#12-deferred-by-measurement-or-threshold)) |
 
-**Thirteen met, two open.** Declaring the target scale is what closed criterion 7 — the measurement was
-already recorded, and only the parameter it is judged against was missing. The two open criteria are now
-one question at two depths: E4.2 made the identities authoritative and closed every divergence path but
-one, and E4.3 has to decide what happens to the legacy growth rule that can still move the count without
-them. The era may not freeze, and it is closer than the count suggests: one slice, one rule, one
-behavioural consequence.
+**Fifteen met, none open.** Declaring the target scale closed criterion 7 — the measurement was already
+recorded, and only the parameter it is judged against was missing. E4.3 closed the two demographic
+criteria that were the era's last question: with no rule left that moves a count without an identity,
+criteria 1 and 2 are properties of the code rather than of the load path. The era's exit gate is fully
+satisfied; freezing the era is the next governance act, and Roadmap II is not yet authorized.
 
 ## 9a. The target-scale contract
 
@@ -378,14 +382,14 @@ million identities, so that world needs a multi-gigabyte heap even though the wo
 
 | | |
 | --- | --- |
-| **Roadmap** | Roadmap I — Foundation of a Living World (`ACTIVE`) |
-| **Campaign** | Roadmap I / Campaign E — Demographic Truth and Scale (`ACTIVE`) |
-| **Slice** | E4.2 — the authority transition: `COMPLETE` |
-| **Next slice** | E4.3 — the growth rule's fate: `NOT BEGUN`, and compulsory |
-| **Also open** | Roadmap I / Campaign F, slice F5 — durability at the era's target scale: `NOT BEGUN`, deferred by threshold, its declared target now in [§9a](#9a-the-target-scale-contract) |
-| **Last checkpoint** | `c455adf` — "Decide who is authoritative for population, and write the transition as a contract.", with this checkpoint's transition, tests, measurement and real-server record uncommitted at the time of writing |
+| **Roadmap** | Roadmap I — Foundation of a Living World (`ACTIVE`; every exit-gate criterion `MET`, era freeze pending as the next act) |
+| **Campaign** | Roadmap I / Campaign E — Demographic Truth and Scale (`COMPLETE / FROZEN`) |
+| **Slice** | E4.3 — the growth rule's fate: `COMPLETE` |
+| **Next slice** | Roadmap I / Campaign F, slice F5 — durability at the era's target scale: `NOT BEGUN`, deferred by threshold, its declared target in [§9a](#9a-the-target-scale-contract) |
+| **Also open** | nothing in Campaign E; the era's exit gate is fully satisfied ([§9](#9-the-roadmap-i-exit-gate)) |
+| **Last checkpoint** | `aaba705` — "Make the identities the population, and reconcile every count as the world loads." (E4.2), with this checkpoint's hardening, documentation and real-server record uncommitted at the time of writing |
 
-**The question E4.1 answered, and E4.2 has now made true:**
+**The question E4.1 answered, E4.2 made true, and E4.3 completed:**
 
 > What relationship should remain between `Settlement.population` and universal persistent Persons?
 
@@ -398,17 +402,21 @@ reconciliation. E4.2 then implemented it without a schema change: the count move
 create and kill people, founding stopped handing out a hundred people it had no records for, and the load
 reconciles every count from the identities beside it before anything can observe the world.
 
-**The exact next architectural question, and it is E4.3's:**
+**The question E4.3 answered:**
 
 > Now that the identities are the population everywhere else, what happens to the one rule that still
 > moves a settlement's count without an identity behind it — is the legacy growth step retired, so that
 > an unattended world's population is exactly its identities and nothing invents people, or is it
 > replaced by an explicit operation that creates identities and records what it knows?
 
-That is a demographic policy rather than a mechanism, and a policy needs its own ADR — see
-[§11](#11-what-roadmap-i-does-not-authorize). Its consequence is already visible and measurable in
-`DemographicTransactionTest`, which asserts the step's behaviour today so that removing it is a decision
-with a failing test to update rather than a quiet deletion.
+The audit answered it: the step had no remaining legitimate outcome-authoritative role, so it was
+**retired**, not replaced. An unattended world's population is now exactly its identities, and growth
+would need a demographic policy this era does not authorize — see [§11](#11-what-roadmap-i-does-not-authorize).
+The consequence is pinned rather than assumed: `SettlementPopulationAuthorityTest` runs seven identities
+through a simulated year and proves the count does not move, `DemographicTransactionTest` proves every
+refusal leaves both truths unchanged, and the schema did not move. **The next architectural question is
+F5** — durability at the era's declared target scale — whose threshold is named in
+[§12](#12-deferred-by-measurement-or-threshold).
 
 ## 11. What Roadmap I does not authorize
 
@@ -447,7 +455,7 @@ fires rather than when someone finds them attractive.
 | --- | --- | --- |
 | Deterministic sharding of persistence | a 50 ms server-thread stall, or a whole save exceeding 1% of the autosave interval — at the pre-prepared contract, ≈11,600 and ≈270,000 identities | [ADR-0031](adr/0031-persistence-scale.md), [0033](adr/0033-prepared-monolithic-persistence.md) |
 | Sparse rather than universal detail on an identity | compaction measured against the identity fixture — **now triggered in principle**: E4.1 chose universal identity (E4.2/E4.3) | [ADR-0030](adr/0030-identity-scale-and-demographic-authority.md), [0035](adr/0035-demographic-authority.md) |
-| A settlement-to-person index | a real **per-day** whole-world demographic pass, or a second feature needing the same query — E4.2's one-pass-at-load transition does **not** fire it | [ADR-0029](adr/0029-demographic-coverage.md), [0030](adr/0030-identity-scale-and-demographic-authority.md), [0035](adr/0035-demographic-authority.md) |
+| A settlement-to-person index | a real **per-day** whole-world demographic pass, or a second feature needing the same query — E4.2's one-pass-at-load transition and E4.3's removal of the only per-day demographic pass both **do not** fire it | [ADR-0029](adr/0029-demographic-coverage.md), [0030](adr/0030-identity-scale-and-demographic-authority.md), [0035](adr/0035-demographic-authority.md) |
 | Streaming the save instead of building a whole NBT tree: `CodecSavePreparer` currently assembles the document, encodes it to a `CompoundTag` and then compresses it | a world at or near the declared capacity target. **Already true** at a million identities, where one prepared document is a transient **1,271 MiB** beside a ~402 MiB world, which is why the recorded prepared runs needed a 6 GB heap | [PERFORMANCE.md](PERFORMANCE.md#the-server-thread-stall-and-what-removing-it-costs), [ADR-0035](adr/0035-demographic-authority.md) §Roadmap I's target-scale contract |
 | A batched founding or household operation | a real bulk caller — founding and household creation are quadratic by the same copy-on-write shape as identity creation was | [README.md §Open decisions](../README.md#open-decisions), [PERFORMANCE.md](PERFORMANCE.md) |
 | A cheaper history read: `WorldHistory.all()` handing out the live immutable list instead of a defensive copy | the server-thread capture being the binding cost at the era's declared target scale — the copy is already measured at 3.9 ms of a 4.47 ms capture at a million facts, and it is the first recorded item that would update ADR-0033 | [PERFORMANCE.md](PERFORMANCE.md#what-the-production-path-costs-capture-included), [ADR-0033](adr/0033-prepared-monolithic-persistence.md) |
@@ -541,7 +549,8 @@ slice's claim and this table disagree, the table is the record and the claim is 
 | 36 | `3cd1c35` | Prepared monolithic persistence | F4 |
 | 37 | `c60d355` | Cohort identity creation | E3 |
 | 38 | `0b8ca76` | Roadmap I itself, reconstructed from the record | — (documentation only) |
-| 39 | *(stamped by the next appendix revision)* | The population authority transition | E4.2 |
+| 39 | `aaba705` | The population authority transition | E4.2 |
+| 40 | *(stamped by the next appendix revision)* | Demographic authority hardening and the Campaign E freeze | E4.3 |
 
 Row 38 added **this document**, which is documentation only: no production behaviour, no schema, no
 command and no test. A checkpoint whose work is a decision or an audit rather than a mechanism may have no
@@ -550,10 +559,10 @@ row of its own — E4.1 is one — and is then recorded in its ADR
 [§10](#10-current-position-2026-09-27) saying where the era stands. A missing row is a reason to look in
 the ADR, not evidence that nothing happened.
 
-**The appendix trails by one checkpoint, and row 39 is why it has to.** A row carries its commit's hash,
+**The appendix trails by one checkpoint, and row 40 is why it has to.** A row carries its commit's hash,
 and a commit's hash cannot be written into a file that commit contains — so the row for a checkpoint is
-stamped by the revision that follows it, exactly as row 38 was stamped by the revision after it. Row 39
-therefore names E4.2 and will carry its hash from the next documentation change onward. A reader looking
+stamped by the revision that follows it, exactly as row 39 was stamped by the revision after it. Row 40
+therefore names E4.3 and will carry its hash from the next documentation change onward. A reader looking
 for this checkpoint's hash before then finds it in the repository's history, not here.
 
 ## Appendix B — what each campaign owns, in one line

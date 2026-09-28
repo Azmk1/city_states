@@ -172,8 +172,9 @@ consequence: a whole-world accounting pass through the per-record path is quadra
 
 That quadratic pass is **not** fixed here, deliberately. Nothing in this slice sweeps settlements: a
 credit or a debit is one request against one place, and a single credit at 100,000 settlements is
-27 ms. The fix for a sweep is not new — it is the pattern `applyDailyPopulationStep` and
-`applySubsistenceDrift` already use, rebuilding the snapshots once for the whole pass — and it will be
+27 ms. The fix for a sweep is not new — it is the pattern `applySubsistenceDrift` uses, rebuilding the
+snapshots once for the whole pass (`applyDailyPopulationStep`, which shared it, was retired in E4.3;
+see [ADR-0035](0035-demographic-authority.md)) — and it will be
 written when a workload that needs it exists, against the measurement in this ADR rather than in
 advance of it. Adding a batch API with no caller but a benchmark is the speculative infrastructure
 [AGENTS.md](../../AGENTS.md) warns about, and it would be a second way to move resources long before

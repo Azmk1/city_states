@@ -612,7 +612,7 @@ class SettlementFoodStressTest {
     }
 
     private static List<Subsystem> dailySubsystems() {
-        return List.of(new PopulationSubsystem(), new WorkRoutineSubsystem(),
+        return List.of(new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem());
     }
 

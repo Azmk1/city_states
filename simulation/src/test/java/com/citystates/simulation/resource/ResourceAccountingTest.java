@@ -19,7 +19,6 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.Persons;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -298,11 +297,12 @@ class ResourceAccountingTest {
         // the population, the capacity or the name. It does not, and that is what this asserts.
         WorldSimulation world = emptyWorld();
         Settlement before = world.foundSettlement("Aquileia", ANCHOR);
-        for (int tick = 0; tick < SimulationTime.TICKS_PER_DAY; tick++) {
-            world.tick();
-        }
+        // A living identity arrives, so the record the check below compares against is not the value
+        // it was created with: a replacement that dropped the projection would show up as a
+        // difference against it.
+        world.createPerson("Aulus", before.id());
         Settlement drifted = world.settlements().find(before.id()).orElseThrow();
-        assertTrue(drifted.population() != before.population() || drifted.subsistenceCapacity() != before.subsistenceCapacity(),
+        assertTrue(drifted.population() != before.population(),
                 "the fixture moved, so a dropped component would show up as a difference below");
 
         world.creditResource(before.id(), ResourceKind.TIMBER, 1L);
@@ -341,7 +341,7 @@ class ResourceAccountingTest {
         return new WorldSimulation(new SimulationContext(SimulationTime.ZERO, UNREADABLE_WORLD,
                 Settlements.empty(), WorldHistory.empty(), new SimulationRandom(SEED), Persons.empty(),
                 Buildings.empty(), Households.empty()), List.of(
-                new PopulationSubsystem(), new SubsistenceDriftSubsystem()));
+                new SubsistenceDriftSubsystem()));
     }
 
     /** A world rebuilt from persisted records, which is the whole of a load. */

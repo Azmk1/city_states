@@ -1,6 +1,8 @@
 # 0030 — Identity scale, and the demographic authority question
 
-Status: proposed (research note; nothing here is implemented)
+Status: proposed (research note; nothing here is implemented). Its central question was answered by
+[ADR-0035](0035-demographic-authority.md), which adopted Direction A — the identities are the
+population — and E4.3 completed it by retiring the legacy aggregate writer.
 
 One prerequisite of the recommendation below now exists: [ADR-0034](0034-cohort-identity-creation.md)
 adds the cohort identity-creation operation that condition 1 asks for. That is the mechanism, not the
@@ -9,9 +11,10 @@ recommendation and open questions here are unchanged.
 
 ## Why this exists
 
-The model carries two statements about who is present. `Settlement.population` is an aggregate count
-that `PopulationSubsystem` moves; `Person` records are the identities households, occupations, food
-demand, kinship and routines actually use. [ADR-0029](0029-demographic-coverage.md) made the
+The model carried two statements about who is present. `Settlement.population` was an aggregate count
+that `PopulationSubsystem` moved; `Person` records are the identities households, occupations, food
+demand, kinship and routines actually use. *(The subsystem is retired; the aggregate is now a
+projection of the identities — see [ADR-0035](0035-demographic-authority.md).)* [ADR-0029](0029-demographic-coverage.md) made the
 difference between them visible and deliberately did not reconcile it. Before deciding what to do
 about it, there is a question that should be answered with numbers rather than intuition:
 

@@ -18,7 +18,6 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.Persons;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -413,10 +412,9 @@ class BuildingConstructionTest {
 
         assertSame(peopleBefore, simulation.persons().all());
         assertTrue(simulation.persons().find(person.id()).orElseThrow().alive());
-        // The daily population rule ran exactly as it does in a world with no buildings at all: the
-        // settlement counts the one identity that was created in it, and then the three days it has
-        // been running since.
-        assertEquals(1L + 3L, simulation.settlements().find(SETTLEMENT).orElseThrow().population());
+        // The count is the one identity created in the settlement, and three days of construction
+        // work moved none: no cadence manufactures a person.
+        assertEquals(1L, simulation.settlements().find(SETTLEMENT).orElseThrow().population());
         assertEquals(Settlement.INITIAL_CAPACITY,
                 simulation.settlements().find(SETTLEMENT).orElseThrow().subsistenceCapacity());
         assertTrue(current(simulation).construction().isComplete());
@@ -432,7 +430,7 @@ class BuildingConstructionTest {
                 new SimulationContext(SimulationTime.ZERO, UNASKABLE_WORLD, Settlements.empty(),
                         WorldHistory.empty(), new SimulationRandom(SimulationData.DEFAULT_SEED),
                         Persons.empty(), Buildings.empty()),
-                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
+                List.of(new ConstructionSubsystem()));
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
         return simulation;
     }
@@ -510,6 +508,6 @@ class BuildingConstructionTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings())),
-                List.of(new PopulationSubsystem(), new ConstructionSubsystem()));
+                List.of(new ConstructionSubsystem()));
     }
 }

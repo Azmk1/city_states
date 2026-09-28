@@ -35,7 +35,6 @@ import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.resource.ResourceKind;
-import com.citystates.simulation.settlement.PopulationSubsystem;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
@@ -301,9 +300,9 @@ class SimulationCommandsTest {
 
         assertTrue(normalText.contains("tick 120000 (day 5)"), normalText);
         assertTrue(normalText.contains("schema: v" + SimulationData.CURRENT_VERSION), normalText);
-        assertTrue(normalText.contains("subsystems: population"), normalText);
+        assertTrue(normalText.contains("subsystems: building-construction"), normalText);
         assertTrue(normalText.contains("settlements: 2"), normalText);
-        assertTrue(normalText.contains("people: 0"), normalText);
+        assertTrue(normalText.contains("people: 5"), normalText);
         assertTrue(normalText.contains("buildings: 0"), normalText);
         assertTrue(normalText.contains("historical facts: 2"), normalText);
         assertTrue(normalText.contains("persistence: normal"), normalText);
@@ -353,7 +352,7 @@ class SimulationCommandsTest {
                                 WorldPosition.overworld(64, -32), 198L, Settlement.INITIAL_CAPACITY))),
                         WorldHistory.empty(), new SimulationRandom(7L), Persons.empty(),
                         Buildings.empty(), Households.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of());
 
         String text = statusOf(mismatched);
 
@@ -379,13 +378,11 @@ class SimulationCommandsTest {
                 "the fixture uses the default seed, so the assertion above is a real check");
     }
 
-    /** Drift is registered on the server, so the status line lists it alongside population. */
+    /** The drift subsystem carries a stable id, which the registration and status line depend on. */
     @Test
-    void theServerRegistersBothAutonomousSubsystems() {
-        assertTrue(java.util.List.of(new com.citystates.simulation.settlement.PopulationSubsystem(),
-                        new com.citystates.simulation.settlement.SubsistenceDriftSubsystem()).stream()
-                .map(com.citystates.simulation.Subsystem::id)
-                .toList().contains("subsistence-drift"),
+    void theDriftSubsystemHasAStableId() {
+        assertEquals("subsistence-drift",
+                new com.citystates.simulation.settlement.SubsistenceDriftSubsystem().id(),
                 "the drift subsystem must be a first-class subsystem with a stable id");
     }
 
@@ -396,7 +393,7 @@ class SimulationCommandsTest {
         assertEquals(3, lines.size(), String.join("\n", lines));
         assertTrue(lines.get(0).contains("2 settlement(s)"), lines.get(0));
         assertTrue(lines.get(1).contains("[1] Aquileia"), lines.get(1));
-        // Five days of the legacy daily step from the nobody a settlement is founded with.
+        // Five identities in Aquileia, and the count is their projection.
         assertTrue(lines.get(1).contains("population 5 of " + Settlement.INITIAL_CAPACITY), lines.get(1));
         assertTrue(lines.get(1).contains("minecraft:overworld (64, -32)"), lines.get(1));
         assertTrue(lines.get(2).contains("[2] Ravenna"), lines.get(2));
@@ -408,7 +405,7 @@ class SimulationCommandsTest {
         WorldSimulation empty = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                         com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of());
 
         assertEquals(List.of("No settlements have been founded yet."), SimulationCommands.listLines(empty));
     }
@@ -460,11 +457,11 @@ class SimulationCommandsTest {
 
     /**
      * The demographic coverage block shows the aggregate population beside the identities that
-     * represent it and the signed gap between the two, so an operator cannot read the older count
-     * as though the shown people were all of it.
+     * represent it and the gap between the two, so an operator cannot read the older count as though
+     * the shown people were all of it. Under the single authority the two agree, and the block says so.
      */
     @Test
-    void inspectShowsTheDemographicCoverageAndTheSignedGap() {
+    void inspectShowsTheDemographicCoverageWithTheCountMatchingTheIdentities() {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         Person member = simulation.createPerson("Aulus", id);
@@ -476,28 +473,29 @@ class SimulationCommandsTest {
 
         String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
 
-        // The five days the fixture ran, plus the three identities created here, less the one death:
-        // the count follows the identities, and this one is stale by exactly the days it ticked.
-        long population = 5L + 3L - 1L;
+        // The fixture's five identities plus the three created here, less the one death: the count
+        // follows the identities exactly, and the gap reads zero.
+        long living = 5L + 3L - 1L;
         assertTrue(text.contains("demographic coverage:"), text);
-        assertTrue(text.contains("aggregate population: " + population), text);
-        assertTrue(text.contains("living identities: 2"), text);
+        assertTrue(text.contains("aggregate population: " + living), text);
+        assertTrue(text.contains("living identities: 7"), text);
         assertTrue(text.contains("householded living: 1"), text);
-        assertTrue(text.contains("unhouseholded living: 1"), text);
+        assertTrue(text.contains("unhouseholded living: 6"), text);
         assertTrue(text.contains("dead identities retained: 1"), text);
-        assertTrue(text.contains("representation gap: +" + (population - 2L)), text);
+        assertTrue(text.contains("representation gap: 0"), text);
         assertTrue(text.contains("household FOOD-demand coverage: 1 represented consumers"), text);
-        assertTrue(text.contains("a nonzero gap is a stale count"), text);
+        assertTrue(text.contains("nonzero gap can only be a stale count"), text);
         assertTrue(text.contains("the load recomputes it"), text);
     }
 
     /**
-     * A negative gap prints with its sign and is never clamped away: more living identities than
-     * the aggregate claims is a finding, and the food line still shows that none of them is reached
-     * by the food rule yet.
+     * The coverage block reports the count and the identities as the same number after every
+     * demographic operation, because a running world can no longer disagree with itself: the legacy
+     * daily step is retired and a decrement with nobody behind it is refused. Time passing moves
+     * neither, so the signed line is still printed and it reads zero.
      */
     @Test
-    void inspectShowsANegativeGapWithoutClampingIt() {
+    void inspectReportsTheCountMatchingTheIdentitiesAfterEveryOperation() {
         SettlementId id = SettlementId.of(1L);
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
@@ -505,21 +503,17 @@ class SimulationCommandsTest {
                                 WorldPosition.overworld(8, 8), 0L, 2L))),
                         WorldHistory.empty(), new SimulationRandom(7L), Persons.empty(),
                         Buildings.empty(), Households.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of());
         for (int index = 1; index <= 5; index++) {
             simulation.createPerson("P" + index, id);
         }
-        // A count below the identities cannot come from a load — that is what the reconciliation is
-        // for — so it comes from the one writer that can still produce it: the legacy daily step,
-        // walking the count towards a capacity smaller than the number of people who live here.
         advanceDays(simulation, 3L);
 
         String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
 
-        assertTrue(text.contains("aggregate population: 2"), text);
+        assertTrue(text.contains("aggregate population: 5"), text);
         assertTrue(text.contains("living identities: 5"), text);
-        assertTrue(text.contains("representation gap: -3"), text);
-        assertTrue(text.contains("negative means more living identities than it claims"), text);
+        assertTrue(text.contains("representation gap: 0"), text);
         assertTrue(text.contains("household FOOD-demand coverage: 0 represented consumers"), text);
     }
 
@@ -540,15 +534,15 @@ class SimulationCommandsTest {
 
         String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
 
-        // The five days the fixture ran plus the three identities created here.
+        // The fixture's five identities plus the three created here.
         long population = 5L + 3L;
         assertTrue(summary.contains("demographic representation: 2 householded living identities /"
                 + " aggregate population " + population), summary);
-        assertTrue(summary.contains("(representation gap +" + (population - 3L)
+        assertTrue(summary.contains("(representation gap 0"
                 + "; the count is a projection of the living identities, so a nonzero gap is a stale"
                 + " count)"), summary);
         assertTrue(summary.contains("the food numbers above reach only those 2 living householded"
-                + " identities. Beyond them, the 1 unhouseholded living identity and any aggregate"
+                + " identities. Beyond them, the 6 unhouseholded living identities and any aggregate"
                 + " population the living identities do not represent are outside the FOOD model,"
                 + " so this is not whole-settlement coverage"), summary);
     }
@@ -560,7 +554,7 @@ class SimulationCommandsTest {
         var materialized = simulation.materializePerson(created.id());
 
         String active = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
-        assertTrue(active.contains("Person 1"), active);
+        assertTrue(active.contains("Person " + created.id().value()), active);
         assertTrue(active.contains("name: Lucia"), active);
         assertTrue(active.contains("settlement: 1"), active);
         assertTrue(active.contains("semantic location: at settlement"), active);
@@ -894,13 +888,15 @@ class SimulationCommandsTest {
         Person atSettlement = simulation.placePersonAtSettlement(lucia.id());
         String settlementReply = String.join("\n",
                 SimulationCommands.placedAtSettlementLines(atSettlement));
-        assertTrue(settlementReply.contains("Person 1 is at settlement 1"), settlementReply);
+        assertTrue(settlementReply.contains("Person " + lucia.id().value() + " is at settlement 1"),
+                settlementReply);
         assertTrue(settlementReply.contains("semantic location: at settlement"), settlementReply);
         assertTrue(settlementReply.contains("no coordinates"), settlementReply);
 
         Person atHome = simulation.placePersonAtHome(lucia.id(), household.id());
         String homeReply = String.join("\n", SimulationCommands.placedAtHomeLines(atHome));
-        assertTrue(homeReply.contains("Person 1 is at the home of household 1"), homeReply);
+        assertTrue(homeReply.contains("Person " + lucia.id().value()
+                + " is at the home of household 1"), homeReply);
         assertTrue(homeReply.contains("semantic location: at home (household 1)"), homeReply);
         assertTrue(homeReply.contains("no building id and no"), homeReply);
         // The anchor the chain would resolve to is the building's, and it is not part of the reply's
@@ -930,7 +926,7 @@ class SimulationCommandsTest {
         assertEquals(PersonLocation.atWork(), atWork.location());
 
         String reply = String.join("\n", SimulationCommands.placedAtWorkLines(atWork));
-        assertTrue(reply.contains("Person 1 is at work"), reply);
+        assertTrue(reply.contains("Person " + lucia.id().value() + " is at work"), reply);
         assertTrue(reply.contains("semantic location: at work"), reply);
         assertTrue(reply.contains("workplace: building 1"), reply);
         assertTrue(reply.contains("the location stores no building id"), reply);
@@ -1039,13 +1035,13 @@ class SimulationCommandsTest {
 
         String reply = String.join("\n", SimulationCommands.assignedOccupationLines(
                 simulation.persons().find(lucia.id()).orElseThrow()));
-        assertTrue(reply.contains("Person 1 is now a laborer"), reply);
+        assertTrue(reply.contains("Person " + lucia.id().value() + " is now a laborer"), reply);
         assertTrue(reply.contains("occupation: laborer (workplace: building 1)"), reply);
 
         simulation.clearOccupation(lucia.id());
         String cleared = String.join("\n", SimulationCommands.clearedOccupationLines(
                 simulation.persons().find(lucia.id()).orElseThrow()));
-        assertTrue(cleared.contains("Person 1 has no occupation"), cleared);
+        assertTrue(cleared.contains("Person " + lucia.id().value() + " has no occupation"), cleared);
         assertTrue(cleared.contains("occupation: unassigned"), cleared);
     }
 
@@ -1158,7 +1154,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                         com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
-                List.of(new PopulationSubsystem()));
+                List.of());
         for (int i = 0; i < 25; i++) {
             simulation.foundSettlement("Settlement " + i, WorldPosition.overworld(i, i));
         }
@@ -1174,22 +1170,25 @@ class SimulationCommandsTest {
     // ------------------------------------------------------------------------------------------
 
     /**
-     * Two settlements in different dimensions, founded five simulated days ago, so that the current
-     * population and the population at founding are different numbers and a test that confuses them
-     * fails.
+     * Two settlements in different dimensions, founded five simulated days ago, with five identities
+     * in the first and none in the second — so the current population and the population at founding
+     * are different numbers and a test that confuses them fails. The five arrive through the identity
+     * operation that owns them: no cadence grows a settlement.
      */
     private static WorldSimulation grownWorld() {
         WorldSimulation simulation = new WorldSimulation(
                 new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                         com.citystates.simulation.settlement.Settlements.empty(), WorldHistory.empty()),
-                List.of(new PopulationSubsystem(), new com.citystates.simulation.building
-                        .ConstructionSubsystem()));
+                List.of(new com.citystates.simulation.building.ConstructionSubsystem()));
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         advanceDays(simulation, 2L);
         simulation.foundSettlement("Ravenna",
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
         advanceDays(simulation, 3L);
+        for (int index = 1; index <= 5; index++) {
+            simulation.createPerson("Aquileian " + index, SettlementId.of(1L));
+        }
         return simulation;
     }
 

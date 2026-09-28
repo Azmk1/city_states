@@ -5,6 +5,11 @@
 - **Supersedes in part:** [ADR-0007](0007-population.md) — the *rule* it specifies. ADR-0007's
   decisions about cadence, ownership, determinism and per-tick cost all stand; its unconditional
   "+1 per day" is replaced by the movement towards capacity described here.
+- **Superseded in part (E4.3, 2026-09-27):** the movement towards capacity is retired. Capacity is
+  still bounded and drifted, but it no longer bounds *population at a daily step*: population is a
+  projection of the living identities and no rule moves it — see
+  [ADR-0035](0035-demographic-authority.md). Everything here about the capacity field, its bounds,
+  its drift and its ownership stands.
 
 ## Context
 
@@ -81,11 +86,17 @@ is the thing ADR-0007 was for.
 Unchanged from ADR-0007, and deliberately so. Population enters live state only through
 `PopulationSubsystem`, via the package-private `Settlements.applyDailyPopulationStep()`;
 `Settlement.withPopulation(...)` remains package-private. There is no public setter and no
-general-purpose mutation API.
+general-purpose mutation API. *(E4.3: the subsystem and the daily step are gone; the count now enters
+live state inside the demographic commits and the load reconciliation, and `withPopulation` is still
+package-private. See [ADR-0035](0035-demographic-authority.md).)*
 
-Capacity has **no mutator at all**, public or package-private. Nothing in the simulation changes it,
-so an operation that could would be one nobody had earned. It can change in exactly two ways: a new
-settlement is founded with the default, or a save file is decoded. That is the same "state is not a
+Capacity has **no public mutator at all**. Nothing in the simulation changed it when this was written,
+so a general-purpose operation would have been one nobody had earned. *(Superseded in part by
+[ADR-0010](0010-deterministic-randomness.md), which later gave it the one narrow, package-private
+operation it justified: `Settlements.applySubsistenceDrift(...)` through
+`Settlement.withSubsistenceCapacity(...)`, called by `SubsistenceDriftSubsystem` on a coarse cadence
+and still with no public setter.)* When this was written it could change in exactly two ways: a new
+settlement was founded with the default, or a save file was decoded. That is the same "state is not a
 system" discipline as the rest of the model — when a system arrives that legitimately needs to
 change capacity, it gets a narrow operation of its own, through the simulation, and that will be a
 decision rather than a default.

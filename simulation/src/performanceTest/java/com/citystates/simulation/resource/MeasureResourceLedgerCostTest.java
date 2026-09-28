@@ -42,8 +42,8 @@ import org.junit.jupiter.api.Test;
  * is a real cost, and it is deliberately not fixed here. Nothing in this slice sweeps settlements —
  * a credit or a debit is one operator request against one settlement — so the quadratic pass is a
  * cost no current caller pays. The moment a production or consumption system needs a sweep, the fix
- * already exists in this class and has been measured twice: {@code applyDailyPopulationStep} and
- * {@code applySubsistenceDrift} both rebuild the two snapshots once for the whole world. See
+ * already exists in this class and has been measured: {@code applySubsistenceDrift} rebuilds the two
+ * snapshots once for the whole world, exactly as the retired daily population step did. See
  * {@code docs/PERFORMANCE.md}.
  */
 class MeasureResourceLedgerCostTest {

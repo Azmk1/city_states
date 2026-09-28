@@ -304,10 +304,10 @@ class FoodProductionTest {
     // ----------------------------------------------------------------------------------------
 
     @Test
-    void populationIsStillGovernedByThePopulationSubsystemAlone() {
+    void storedFoodDoesNotFeedOrGrowAnybodyAndTimeMovesNoPopulation() {
         // The temporary state, named: food accumulates and nothing spends it, so a settlement with
-        // stores full of food and one with none still grow at the same rate, and a harvest never
-        // moves a person. Consumption and subsistence reconciliation are the next slice's problem.
+        // stores full of food and one with none are the same size, and a harvest never moves a
+        // person. Consumption and subsistence reconciliation are another slice's problem.
         WorldSimulation stocked = world(true);
         WorldSimulation empty = world(true);
         for (int index = 0; index < 4; index++) {
@@ -325,10 +325,11 @@ class FoodProductionTest {
         long stockedPopulation = stocked.settlements().find(id).orElseThrow().population();
         long emptyPopulation = empty.settlements().find(id).orElseThrow().population();
         assertEquals(stockedPopulation, emptyPopulation,
-                "a million stored food does not yet feed anybody, so both settlements grow alike");
-        // Ten identities, and five days of the legacy step with nobody behind the movement.
-        assertEquals(10L + 5L, stockedPopulation,
-                "and the only thing moving population is still the daily population step");
+                "a million stored food does not feed anybody, so both settlements are the same size");
+        assertEquals(10L, stockedPopulation,
+                "ten identities, and five days of time moves none of them");
+        assertEquals(10L, stocked.livingPopulationOf(id),
+                "the count is the living identities and nothing else");
         assertTrue(stocked.resourceQuantity(id, ResourceKind.FOOD) > 1_000_000L,
                 "while the stocked settlement quietly filled its store");
     }
@@ -541,7 +542,6 @@ class FoodProductionTest {
             }
         }
         List<com.citystates.simulation.Subsystem> subsystems = new ArrayList<>();
-        subsystems.add(new PopulationSubsystem());
         subsystems.add(new SubsistenceDriftSubsystem());
         subsystems.add(new WorkRoutineSubsystem());
         if (withProduction) {
@@ -565,8 +565,8 @@ class FoodProductionTest {
                 Persons.restore(simulation.persons().all()),
                 Buildings.restore(simulation.buildings().all()),
                 Households.restore(simulation.households().all())), List.of(
-                new PopulationSubsystem(), new SubsistenceDriftSubsystem(),
-                new WorkRoutineSubsystem(), new FoodProductionSubsystem()));
+                new SubsistenceDriftSubsystem(), new WorkRoutineSubsystem(),
+                new FoodProductionSubsystem()));
     }
 
     /** Runs the world up to the first day boundary and across it. */
