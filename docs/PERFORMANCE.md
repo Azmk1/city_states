@@ -744,6 +744,12 @@ the decision the birth slice already declined to make without a feature that nee
 mortality system that kills many people in one pass would be the second use case that earns a bulk
 operation — and it would be measured then, against these figures.
 
+**2026-09-28: that second use case arrived, and it was measured against these figures.** A5.2 added
+`commitDeathBatch`, which commits a whole window of deaths with **one** `Persons` rebuild and **one**
+`applyLivingPopulationChanges`, and the same task run re-measured the one-at-a-time column for
+comparison — see [a window of deaths is one rebuild of the people](#measured-a-window-of-deaths-is-one-rebuild-of-the-people).
+The copy-on-write rebuild is still the cost, and it is still not something this era removes.
+
 **The composition is asserted, not assumed.** The harness checks the identities it measured: one
 accepted death, one `PersonDied` fact at the harness's tick, a repeated request refused with the fact
 count unchanged, the person retained at the same size, no projection involved (epoch 0), and the
@@ -1018,14 +1024,92 @@ That is the same shape A4.1 found for births and the same lesson A4.5 answered: 
 whole cost. The 1,000-death row at a million identities is derived from the measured per-death cost
 rather than run, because it is three minutes of runtime to confirm a multiplication.
 
-**Why the volume decides the roadmap.** A mortality policy does not occasionally kill one person: a
-stationary population's deaths balance its births, and [the whole-window figure above](#measured-one-complete-fertility-window-end-to-end)
-measured 398 births per 30-day window at a million identities. At 190 ms a death, a hundred deaths in
-one window is a **19-second stall on the server thread** and a thousand is over three minutes. Cadence
-does not rescue it — a rarer window has the identical stall — and the amortised figure is not the number
-that matters when the whole cost lands on one tick. **This is why ADR-0044 puts a batched canonical
-death commit before any mortality policy**, and it is a volume argument rather than a threshold: no
-plausible policy produces tens of deaths, and every one of them produces hundreds.
+**Why the volume decides the roadmap.** A mortality policy does not occasionally kill one person:
+[the whole-window figure above](#measured-one-complete-fertility-window-end-to-end) measured 398 births
+per 30-day window at a million identities, so a world that size produces multi-death windows of this
+order whether or not its births and deaths balance — Campaign A has established neither equilibrium nor
+its absence, and the batch does not need it. At 190 ms a death, a hundred deaths in one window is a
+**19-second stall on the server thread** and a thousand is over three minutes. Cadence does not rescue
+it — a rarer window has the identical stall — and the amortised figure is not the number that matters
+when the whole cost lands on one tick. **This is why ADR-0044 puts a batched canonical death commit
+before any mortality policy**, and it is a volume argument rather than a threshold: a hundred deaths in
+one window is already measured to be ruinous, so every policy that produces tens of deaths produces
+hundreds.
+
+**2026-09-28, re-measured on the same fixture in the same task run as the batch below:** the discovery
+pass came out at 2.2 / 5.5 / **22.8 ms** at 10k / 100k / 1M, and at 2.2 / 8.6 / 32.9 ms on a third run,
+against the 2.0 / 4.8 / 50.4 ms above. All three sets are kept rather than one replacing the other: a
+fertility window already costs a quarter of a second to commit at this size, so twenty or fifty
+milliseconds of read pass changes no decision here, and the earlier figure remains the one this
+repository was decided on. What is *not* in doubt is the commit, which dominates by three orders of
+magnitude.
+
+## Measured: a window of deaths is one rebuild of the people
+
+2026-09-28, the same harness extended rather than replaced: `MeasureDeathVolumeCostTest` now measures
+the *same window twice on the same fixture* — once one death at a time through `recordLogicalDeath`,
+once as a single `commitDeathBatch` — and asserts both leave the same world, so this is a
+semantics-checked comparison rather than a timing comparison between two different things.
+
+| identities | deaths | one at a time | batched | speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1 / 10 / 100 / 1,000 | 2.4 / 26.9 / 177 / 2,029 ms | 1.0 / 1.0 / 0.8 / 2.9 ms | 2.4× / 26.9× / 221× / 700× |
+| 100,000 | 1 / 10 / 100 / 1,000 | 20.8 / 270 / 2,950 / 22,113 ms | 29.1 / 15.3 / 23.8 / 23.9 ms | 0.7× / 17.6× / 124× / 925× |
+| 1,000,000 | 1 / 10 / 100 / 500 / 1,000 | 153 / 2,453 / **23,718** ms / ≈237 s / ≈2,370 s (derived) | 168 / 143 / **174** / **368** / **213** ms | 0.9× / 17.2× / **136×** / 644× / ≈1,100× |
+
+**The structural result is that a death window stopped costing one rebuild per death.** At a million
+identities the batched figure is 143–368 ms whether the window holds ten deaths or a thousand, because
+there is one `Persons` rebuild and one `applyLivingPopulationChanges` regardless of *k*; the old path
+grew linearly with a constant of ~190 ms. **A single death is not faster and was not made faster** —
+168 ms against 153 ms is a ~10% difference, inside this page's recorded run-to-run spread, and both are
+the same one rebuild. Paying that to keep one implementation of a terminal transition is the right
+trade; optimising the one-death path would mean duplicating the rule.
+
+**The rows that look wrong are real and are the reason both columns are here.** At 10k and 100k the
+batched *one*-death and *ten*-death windows measure below the *100*-death window, and at 1M the
+*1,000*-death window is faster than the *500*-death one. Every one of those is a single rebuild plus
+work proportional to *k* against a fixed ~150 ms copy, so at these ratios the fixture's own noise and
+JIT state dominate the *k* term. The k = 500 row was not run at the two smaller sizes for the same
+reason, and no row here is smoothed, dropped or re-tried for looking untidy.
+
+**Three runs of the same harness on the same machine, kept side by side rather than the best one
+quoted.** The table above is one run; this environment is a shared Windows host and its throughput
+moves by a factor of two between runs, so the two figures that decide the slice were re-measured twice
+more rather than settled for the first one that came out well:
+
+| 1M identities | run 1 | run 2 | run 3 |
+| --- | ---: | ---: | ---: |
+| one at a time, 100 deaths | 23,718 ms | 31,357 ms | 29,536 ms |
+| batched, 100 deaths | 174 ms | 563 ms | 235 ms |
+| speedup | **136×** | 56× | 126× |
+| one at a time, 1 death | 153 ms | 481 ms | 260 ms |
+| batched, 1 death | 168 ms | 420 ms | 545 ms |
+| discovery pass | 22.8 ms | 49.1 ms | 32.9 ms |
+
+**What survives the spread and what does not.** The *structural* result is the same in all three: a
+batched window costs one rebuild whatever *k* is, and the old path costs *k* of them — the batched
+100-death figure is within 1.3–3.2× of the batched **one**-death figure in every run, while the
+one-at-a-time figure is 100× its own. **The headline ratio is not stable** and should be read as
+**roughly 60–140×** rather than as a single number; quoting 136× alone would have been a measurement of
+the host, not of the mechanism.
+
+**So the shape is checked with an instrument the host cannot move: allocated bytes.** The same
+harness's structural test measures per-thread allocation for the same hundred deaths on a 100,000
+identity world, and **asserts** `one-at-a-time / batched >= k/2` — the threshold A4.5 wrote for births,
+and it skips rather than fails on a JVM with no allocation counter. Measured here:
+**1,234.75 MiB against 12.40 MiB, a ratio of 99.6.** A hundred rebuilds of a hundred-thousand-person
+index against one, which is what the mechanism says it should be, and a refactor back to per-death
+`replace` cannot pass a ratio of 100 against a threshold of 50 on any machine. The timing tables above
+are the ones that move between runs; this is the one that does not.
+
+**What the next slice now has to calibrate inside**, at a million identities per 30-day window: a
+discovery pass of 23–50 ms, and a commit of 143 ms for ten deaths, 174 ms for a hundred, 368 ms for
+five hundred and 213 ms for a thousand. **None of those is a per-death cost** — they are all one
+rebuild — so the question a mortality policy has to answer is *how many people a window kills*, not
+what a death costs. The remaining bottleneck is the one this era has named twice already: the
+per-window rebuild still copies the whole people index, which is why even a single death is ~150 ms
+here. The batch removed the *k*, not the copy, and
+[ADR-0043](adr/0043-fertility-v1-policy.md)'s trigger for reopening that representation is unchanged.
 
 ## Measured: one persistent reproductive attribute on `Person`
 

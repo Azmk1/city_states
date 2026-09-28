@@ -101,7 +101,7 @@ was nonzero.
 | `MeasureFertilityCandidateCostTest` | every shape's candidate is a live person with a known age inside the window and a live paired partner; the spacing aggregation changes who is a candidate not at all; household-first finds a **subset** of the person pass's pairs, because sharing a household is an extra condition; and a pair is proposed at most once in a window | characterization only — it was written when **no production code implemented a fertility rule**, and the assertions here are what stopped it measuring an empty candidate list. A4.6 has since written the rule, and its behaviour is checked by `FertilityV1Test` and `FertilityLongRunTest`; what remains this harness's own is the pricing of the traversal shapes ([ADR-0039](adr/0039-fertility-v1.md), [ADR-0043](adr/0043-fertility-v1-policy.md)) |
 | `MeasureFertilityHazardTest` | every candidate hazard produces children over a 24-year in-window span, and a lifetime-spanning cohort both **produces** births and then **stops** producing them, with the last ten years empty — so the sweep cannot quietly measure a rule that never fires, nor a run that never ends | characterization only — it runs the **production** `FertilitySubsystem` over the real collections and the real commit, one build per candidate hazard, so there is no mirrored traversal that could drift from the rule. `FertilityLongRunTest` owns the same end state as a correctness assertion ([ADR-0043](adr/0043-fertility-v1-policy.md)) |
 | `MeasureFertilityWindowCostTest` | the no-pairs world holds no pairs and proposes nothing; the intersex world holds pairs and **none** of them is eligible, so the biology condition is exercised rather than skipped; the realistic world holds eligible pairs and the frozen hazard conceives at all three scales; **every proposal commits** — a rule proposing something the canonical transaction refuses fails here; and the count moves by exactly the number of committed children and then equals the living identities | the rule's own behaviour is `FertilityV1Test`'s and the commit's is `BirthTest`'s and `BatchedBirthCommitTest`'s. This harness exists because **a number assembled from two earlier measurements is not a measurement**: it prices one whole window, and the count-equals-the-identities assertion is what makes that number mean anything |
-| `MeasureDeathVolumeCostTest` | every death requested was recorded — the fixture holds that many living people — and the window is timed as one operation rather than per call, so the reported per-death figure carries the per-window constant instead of hiding it; the 1,000-death row at a million identities is **derived** from the measured per-death cost and labelled as derived rather than quietly run or quietly dropped | characterization only, and it is the evidence that decided A5.2. It calls the production `recordLogicalDeath` on real collections and registers no subsystem, so it measures the mechanism a rule would have to call rather than any policy | [ADR-0044](adr/0044-mortality-v1-research.md) |
+| `MeasureDeathVolumeCostTest` | every death requested was recorded — the fixture holds that many living people — and the window is timed as one operation rather than per call, so the reported per-death figure carries the per-window constant instead of hiding it; the one-at-a-time 1,000-death row at a million identities is **derived** from the measured per-death cost and labelled as derived rather than quietly run or quietly dropped, while the **batched** rows at every size are measured — the k = 1,000 batch is no longer derived, because the batch is what made it affordable to run. Since A5.2 the harness measures the **same window twice on the same fixture** and asserts both leave the same world, so the before/after comparison is semantics-checked rather than two different things being timed | characterization only, and it is the evidence that decided A5.2 and then measured what A5.2 built. It calls the production `recordLogicalDeath` and `commitDeathBatch` on real collections and registers no subsystem, so it measures the mechanism a rule would have to call rather than any policy | [ADR-0044](adr/0044-mortality-v1-research.md), [ADR-0045](adr/0045-batched-canonical-death.md) |
 | `MeasureMortalitySurvivalTest` | a 20,000-person synthetic cohort is simulated for 95 years with the **production addressed draw** at the proposed 30-day cadence, and the curve is asserted to be deterministic — the same seed and stream produce the same deaths on every run, so a difference between two candidate curves is a difference in the curves | characterization only, and it has no production counterpart at all: no person, world, subsystem or policy exists. The cohort lives and dies in the harness, which is why every number it prints is labelled a City States baseline model parameter rather than a human mortality rate ([ADR-0044](adr/0044-mortality-v1-research.md)) |
 | `MeasureBirthWindowCostTest` | every proposal in a window commits, each newborn carries the window's own birth tick, both parents in the proposal's order and the household the proposal named; one `PersonBorn` fact is appended per birth and none for a window that only decided; and every settlement still counts exactly its living identities afterwards | the transaction's own correctness is `BirthTest`'s and the seam's is `DemographicSeamTest`'s — this harness changes no production code and times the unchanged canonical transaction, so it cannot weaken either |
 | `MeasureReproductiveIdentityCostTest` | the vocabulary a record reaches is a constant pool rather than a per-person copy — a million records may reach the three shared constants and never a copy of one — and each shape reaches exactly the part of the vocabulary its own generator produces, so a class that could not be represented at all, or a value that was lost, fails the run | characterization only — it varies a **synthetic** record that reproduces `Person`'s component list rather than driving the real one, so it is not the only check of the production field; that is `ReproductiveIdentityTest`. It prices a representation [ADR-0040](adr/0040-reproductive-identity.md) decided and A4.3 built, and the record-shape anchor it varies from is `Person`'s own component list, so a change to that list has to be reflected here or the increment stops meaning the attribute |
@@ -363,6 +363,18 @@ Each of these has at least one test that fails if the property is broken.
 | Duplicate names, unknown names and stated-or-unknown biological sex are all carried through a batch unchanged | `BatchedBirthCommitTest` |
 | A committed window survives save and restart with **no demographic reconciliation** afterwards | `BatchedBirthCommitTest` |
 | **A3's mixed-window ordering survives batching**: `death(P)` then `birth(P)` still refuses the birth, `birth(P)` then `death(P)` still commits both, and a death between two runs decides the second run and not the first | `BatchedBirthCommitTest` |
+| **A batched death window leaves the world identical to the same deaths committed one at a time** — records, counts, facts and refusals — and a window of one *is* the single canonical death, because the single method delegates rather than re-implementing | `BatchedDeathCommitTest` |
+| **The same person proposed twice in one window dies once**: the second proposal is refused with the repeat message, decrements nothing, and writes no second fact, because a run is judged against the deaths already accepted in it and not only against the pre-batch world | `BatchedDeathCommitTest` |
+| A person already dead before the window, an unknown person, and a duplicate inside one run each produce **one outcome per input** and mutate nothing; an empty window touches nothing; a partly-refused run stays internally consistent | `BatchedDeathCommitTest` |
+| **Death allocates no identity**: an accepted death, a refused death and a whole batched window all leave the next identity exactly where it was, because death creates no person | `BatchedDeathCommitTest` |
+| A death preserves everything the record held but liveness — name, sex, birth time, settlement, parents, **canonical spouse and household membership** — and a batch writes **no** household, spouse or parent record at all, so a hundred deaths rebuild the people once and leave every affiliation byte-identical | `BatchedDeathCommitTest` |
+| Every accepted death earns **exactly one** `PersonDied` in accepted-input order, never a summary, and the fact still has **exactly two** components — so no cause can be added quietly | `BatchedDeathCommitTest` |
+| **A death the history guard blocks publishes nothing**: the person is still alive, the count has not moved and no fact exists, which is the partial-publication hole the old single-death path had open | `BatchedDeathCommitTest` |
+| A batched death window survives save and restart with **zero** population reconciliation corrections, dead state, affiliations and history intact | `BatchedDeathCommitTest` |
+| **A3's mixed-window ordering survives death batching too**: `Death, Birth` still refuses the birth for a dead parent, `Birth, Death` still commits both, `Death, Death, Birth, Death` splits into three runs at the type boundaries, and a duplicate death split across two runs is still refused the second time | `BatchedDeathCommitTest` |
+| The batch pays **one rebuild per owning collection per window**, not one per death — asserted as an **allocation ratio** against *k* (1,234.75 MiB against 12.40 MiB at 100k identities, a ratio of 99.6 against a `k/2` threshold), so a refactor returning to per-death `replace` fails a measurement instead of passing silently, and with no production counter added for it | `MeasureDeathVolumeCostTest` |
+| The timing tables in `PERFORMANCE.md` are **one run of three**, and the spread is recorded beside them: the 1M batched hundred-death window measured 174 / 563 / 235 ms and the one-at-a-time path 23,718 / 31,357 / 29,536 ms on the same host, so the honest claim is a **range** and no conclusion is drawn from a single run | `MeasureDeathVolumeCostTest` |
+| A real server, driven by RCON on the same `world-coverage` world, killed two people in one settlement and one in another through the delegated path: the two settlements moved by exactly two and one, the others did not move, the identity count was unchanged, the fact count rose by exactly the accepted deaths, the repeated death and the unknown person each refused in their own words, the households kept their dead members in place, a surviving child still read both its dead parents, and the restart reloaded all of it with **zero** population corrections | recorded in the real-server section above |
 | The batch pays **one rebuild per owning collection per window**, not one per child — asserted as an allocation ratio against *k*, so a refactor returning to k rebuilds fails a measurement rather than passing silently | `MeasureBirthWindowCostTest` |
 | A pair is eligible only when **every** hard condition holds, and each condition has a case that fails only it: alive, known age, inside `[16, 45)`, biology the model can read, one shared household, and 730 days since the last child | `FertilityV1Test` |
 | The age window is A4's own constant, **not** `LifeStage.ADULT`: they coincide at sixteen, and the test pins both the coincidence and the fact that adulthood ends at 60 while fertility ends at 45, so coupling the two would fail | `FertilityV1Test` |
@@ -2004,6 +2016,64 @@ real restored collections; `FertilityLongRunTest` runs four seeds for thirty yea
 canonical invariants on **every window**, and proves a mid-run restart lands on the uninterrupted
 world exactly; `MeasureFertilityHazardTest` and `MeasureFertilityWindowCostTest` price the policy and
 the whole window at the capacity target. A real server would have added a boot log and nothing else.
+
+### A5.2 batched canonical death, on a real server (2026-09-28)
+
+Two boots and one restart on the same `world-coverage` world, headless with nobody connected and driven
+over RCON, after backing the file up (`simulation.dat.a5.2-backup`). It exists because **the canonical
+death transaction now runs through a batch**, and — just as honestly, because it can only cover half of
+what this slice did.
+
+**What the live server could and could not show, said first.** There is no operator command that commits
+a *window* of deaths, and **none was added to make the demonstration possible**, for the same reason
+none was added for births: a batch exists for a rule that proposes deaths together, and A5.3 is the
+first caller that will be. So the live world verifies the **delegation** — that `recordLogicalDeath`
+now runs through `commitDeathBatch` and still behaves exactly as it did — and the multi-death window
+itself is covered by `BatchedDeathCommitTest` and `MeasureDeathVolumeCostTest`, which is where a claim
+about *k* deaths can actually be made.
+
+The boot log read `data schema v22, 4 settlement(s), 191 person(s), 6 household(s), 21 historical
+fact(s)`, `population correction(s)=0`, no `Upgraded` line. Before the deaths, Aquileia held **56**
+and GapEqual **108**.
+
+- **Three deaths through the delegated path, two settlements, exactly the counts asked for.** Persons
+170 and 171 (both in Aquileia, both members of household 3) and 140 (GapEqual, household 2) each
+answered *"...died at tick N. The death was logical: no entity, chunk or player was involved, and
+exactly one death fact was recorded at the current tick."* Aquileia went **56 → 54**, GapEqual
+**108 → 107**, and FarAnchor and GapPositive **did not move** — which is the per-settlement grouping
+visible from outside.
+- **The repeat still refuses, and the unknown still throws.** A second `person die 170` answered
+*"Person 170 is already dead; no second death fact was recorded."* and `person die 9999` answered
+*"no person with id 9999"* — the two outcomes the single method has always distinguished, restored
+from the batch's own reason rather than re-implemented.
+- **Exactly three facts, and the identity count did not move.** The status line read
+`historical facts: 24`, up from 21 by exactly the three accepted deaths, with none for the refused
+repeat and none for the unknown. `people: 191` was **unchanged**: death allocates no identity, so
+nothing about the count could be inferred from the three deaths.
+- **Household affiliation is untouched, and the dead are visibly still members.** Household 3 listed
+its three members in the same order with `person 170 (dead)`, `person 171 (dead)`, `person 174
+(alive)`, and household 2 gained `person 140 (dead)` beside the dead member it already held. The
+status line's `6 household(s) ... 21 member(s)` is byte-for-byte what it was before.
+- **Kinship survived both parents dying.** Person 174 still read `parents: 170, 171` after the batch
+and after the restart, and person 170 still read `children: 174` — no widowhood, dissolution or
+parent-edge cleanup reached in, which is the point.
+- **Every other field on a dead person is the same record.** Person 170 after the batch: same name,
+same settlement 1, same household 3, same `birth: unknown`, same `biological sex: unknown`, same
+projection epoch 0 — only `life: alive → dead` and its projectability moved.
+- **Save and restart, with no reconciliation and no schema change.** `/save-all flush` promoted
+generation 4 and the shutdown committed generation 5 synchronously; the next boot reported
+`191 person(s), 6 household(s), 24 historical fact(s)`, **`population correction(s)=0`**, and **no
+`Upgraded` line**. Aquileia reloaded at 54, household 3 reloaded with the same three members in the
+same order, person 174 reloaded with `parents: 170, 171`, and a further `person die 170` was **still
+refused as already dead** — so the dead state itself, not just the counts, survived the file.
+- **Both runs stopped cleanly with `BUILD SUCCESSFUL` and zero error, exception or severe lines**,
+and the data directory holds only `simulation.dat` — every prepared candidate reclaimed.
+
+**What the world was left with, and what it was not.** Persons 140, 170 and 171 are dead in the
+`world-coverage` copy and the pre-run file is beside it as `simulation.dat.a5.2-backup`. That is the
+smallest honest footprint a real-server check of this mechanism can leave: a death is a terminal
+state and there is no operator command that revives a person, so the three were chosen deliberately
+rather than by accident.
 
 ### The falsification pass found a lie in a harness, and it was the day's real finding
 

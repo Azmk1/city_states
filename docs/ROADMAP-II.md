@@ -281,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6 and A5.1 `COMPLETE / FROZEN`; A5.2 is `CURRENT NEXT`.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1 and A5.2 `COMPLETE / FROZEN`; A5.3 is `CURRENT NEXT`.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -301,7 +301,7 @@ need, and the substrate they all read.
 | A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | `COMPLETE / FROZEN` — [ADR-0037](adr/0037-life-stages.md) |
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed three times by its own research** — see below; **A4 is `COMPLETE / FROZEN`** (A4.1 through A4.6), and the campaign is **not** frozen with it |
-| A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **decomposed by its own research into A5.1, A5.2 and A5.3** — A5.1 is `COMPLETE / FROZEN` and **A5.2 is `CURRENT NEXT`**: the mechanism, not the policy, is what is missing, because a death costs ~190 ms at the capacity target and a window holds hundreds of them |
+| A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **decomposed by its own research into A5.1, A5.2 and A5.3** — A5.1 and A5.2 are `COMPLETE / FROZEN` and **A5.3 is `CURRENT NEXT`**: the mechanism A5.1 measured the need for now exists, so the policy is no longer blocked by anything but itself |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
 
 ### A1 as built
@@ -490,9 +490,9 @@ measurements it took earned **prerequisites instead of a slice**.
 | A4.4.2 — A person a rule creates may have no name | Implement ADR-0041: `Optional<String> name`, `people[].name` optional at schema 22 with a stamp-only step, `birthPerson`'s name argument optional, `person info` printing an honest `name: unknown` | `COMPLETE / FROZEN` — [ADR-0041](adr/0041-name-and-identity-label-semantics.md) [as built](adr/0041-name-and-identity-label-semantics.md#a442-as-built); the era's second implemented reopening of a frozen Roadmap I surface |
 | A4.5 — The batched birth commit | The batch A3 recorded a trigger for, now earned by measurement: one commit for a window of births — identities, memberships, each affected settlement's count and one fact per child — with a committed-or-refused outcome per proposal | `COMPLETE / FROZEN` — [ADR-0042](adr/0042-batched-canonical-birth.md) [as built](#a45-as-built); one rule with two entry shapes, staged publication, and a measured 870× at the window A4.1 called a prerequisite |
 | A4.6 — Fertility V1 policy | The rule itself: an existing canonical pair, compatible biology, its own age window, one addressable draw per window, spacing derived from the pair's children | `COMPLETE / FROZEN` — [ADR-0043](adr/0043-fertility-v1-policy.md) [as built](#a46-as-built); the first registered demographic rule, a hazard chosen by a four-build sweep, 398 real children in one window at a million identities for 0.27–0.53 s every ten real hours, and a named trigger for reopening the snapshot rebuild |
-| A5.1 — Mortality V1 R&D | What a background mortality rule may mean, what a cause is when nobody knows one, what age risk may be without `LifeStage` owning it, what an unknown age does, and what a death costs | `COMPLETE / FROZEN` — [ADR-0044](adr/0044-mortality-v1-research.md) [as researched](#a51-as-researched); no policy, no subsystem, no autonomous death, two harnesses, and a measured reason the batch must come first |
-| A5.2 — Batched canonical death commit | The batch ADR-0044 measured the need for: one commit for a window of deaths, one rebuild per owning collection, a refused death consuming neither an identity nor a count | **`CURRENT NEXT`** — the measured prerequisite: 100 deaths at a million identities is a 19-second stall today, and every plausible mortality policy produces a hundred |
-| A5.3 — Mortality V1 policy | The rule on the shapes A5.1 decided, with its own calibration sweep and boundary tests | `NOT STARTED` — blocked on A5.2 by measurement, not by preference |
+| A5.1 — Mortality V1 R&D | What a background mortality rule may mean, what a cause is when nobody knows one, what age risk may be without `LifeStage` owning it, what an unknown age does, and what a death costs | `COMPLETE / FROZEN` — [ADR-0044](adr/0044-mortality-v1-research.md) [as researched](#a51-as-researched), checkpoint `188b3b1`; no policy, no subsystem, no autonomous death, two harnesses, and a measured reason the batch must come first |
+| A5.2 — Batched canonical death commit | The batch ADR-0044 measured the need for: one commit for a window of deaths, one rebuild per owning collection, a refused death consuming neither an identity nor a count | `COMPLETE / FROZEN` — [ADR-0045](adr/0045-batched-canonical-death.md) [as built](#a52-as-built); one rule with two entry shapes, a sequential duplicate refused as a duplicate, **zero household, spouse and parent writes**, and 100 deaths at a million identities from ~24–31 s to **174–563 ms** across three runs |
+| A5.3 — Mortality V1 policy | The rule on the shapes A5.1 decided, with its own calibration sweep and boundary tests | `CURRENT NEXT` — no longer blocked: the batch A5.1 demanded exists, and the window cost it has to calibrate inside is measured at **143–368 ms per 30-day window** at a million identities |
 
 **The four answers.** *Who is a candidate?* An existing **canonical pair** — not a person and not a
 household — identified by the lower endpoint's id, with both members alive, both with a known birth inside
@@ -836,7 +836,7 @@ other, and without it a living population cannot die and a world's growth is unb
 
 ### A5.1 as researched
 
-`COMPLETE / FROZEN`. **What it delivered is a decision about what mortality may mean, a measured reason it cannot be written yet, and no mortality at all.**
+`COMPLETE / FROZEN` at `188b3b1`. **What it delivered is a decision about what mortality may mean, a measured reason it cannot be written yet, and no mortality at all.**
 
 **No cause is recorded, and that is the decision rather than a gap.** A background hazard abstracts over illness, infection, accident, frailty and exposure, none of which this model simulates. A 74-year-old selected by a rising age hazard has not been established to have died *of old age*: **age is an input to risk, and a rule that recorded it as a cause would be reporting its own arithmetic as a finding about a person.** `PersonDied` gains nothing, and the names `OLD_AGE`, `DISEASE`, `NATURAL_CAUSES` and `STARVATION` are forbidden for exactly the reason a future disease or scarcity system will need them for itself.
 
@@ -846,9 +846,86 @@ other, and without it a living population cannot die and a world's growth is unb
 
 **Cadence is 30 days, and the reason is what a cadence can express.** A window of *W* days can only express an annual hazard of at least `1/W`: yearly cannot express anything below certain death, 90 days cannot express childhood risk at all, and 30 days is the coarsest cadence that reaches down to 8.3%/yr. Age risk changes over years, so a coarse window is right on the phenomenon's own terms too. A pair is offered **12 opportunities a year**.
 
-**The research found the next slice, and it was not the policy.** Candidate discovery is a plain read pass — **2.0 / 4.8 / 50.4 ms** at 10k / 100k / 1M, allocating nothing — so **no age index is earned**: 50 ms once per thirty days is not a hot path, and an index would be a second structure maintained on every birth and death. The commit is the problem. Production `recordLogicalDeath` costs a **flat ~0.2 / 20 / 190 ms per death** at the three sizes, flat in k, so a window is linear in deaths with a ruinous constant: **100 deaths at a million identities is a 19-second stall** and a thousand is over three minutes. A stationary world's deaths balance its births, and A4 measured 398 births per window at that scale — so **every plausible mortality policy needs the batch first**, and the cadence cannot help, because a rarer window has the same stall.
+**The research found the next slice, and it was not the policy.** Candidate discovery is a plain read pass — **2.0 / 4.8 / 50.4 ms** at 10k / 100k / 1M, allocating nothing — so **no age index is earned**: 50 ms once per thirty days is not a hot path, and an index would be a second structure maintained on every birth and death. The commit is the problem. Production `recordLogicalDeath` costs a **flat ~0.2 / 20 / 190 ms per death** at the three sizes, flat in k, so a window is linear in deaths with a ruinous constant: **100 deaths at a million identities is a 19-second stall** and a thousand is over three minutes. A4 measured 398 births per window at that scale, and a mortality curve with a mean age at death of 58 applies to a world of that size — so a window of this order is already a scale a living civilization reaches, without assuming any balance between births and deaths, which Campaign A has not established — and **every plausible mortality policy needs the batch first**, and the cadence cannot help, because a rarer window has the same stall.
 
 **So A5 decomposes as the measurement ordered it: A5.2, the batched canonical death commit, then A5.3, the policy.** No snapshot representation work is authorised — the batch removes the k, not the per-window rebuild, and the named trigger from ADR-0043 is unchanged. See [ADR-0044](adr/0044-mortality-v1-research.md).
+
+### A5.2 as built
+
+`COMPLETE / FROZEN`. **What it delivered is the same shape A4.5 delivered for births, on the one mechanism the previous slice measured to be unfit — and no mortality at all.** A window of deaths is now committed once instead of *k* times, and what the window contains is exactly what the same deaths one at a time would have contained.
+
+| | |
+| --- | --- |
+| **The decision** | [ADR-0045](adr/0045-batched-canonical-death.md) is new, and mirrors [ADR-0042](adr/0042-batched-canonical-birth.md)'s law rather than re-deciding what a death is — [ADR-0018](adr/0018-logical-death.md) still governs that. ADR-0044 measured the need and specified the shape |
+| **One rule, two entry shapes** | `commitDeathBatch(List<Death>)` is the rule; **`recordLogicalDeath` is that method with a list of one**, restoring `true` / `false` / `IllegalArgumentException` from the batch's own refusal reason rather than a second copy of the rule. There is no duplicated death validation anywhere, so the two shapes cannot drift |
+| **The one thing a death batch does that a birth batch does not** | a death's validity depends on **earlier accepted deaths in the same run**, so a repeated id is refused with the same message a repeat across separate calls receives. `Death(10), Death(10), Death(11)` answers **Committed, Refused, Committed** — net `-2`, two facts, no duplicate history. Judging every proposal against pre-batch liveness would have killed one person twice, and that is the bug class batching creates here |
+| **Validation** | unknown person refused, already-dead person refused, living person accepted, in every case carrying the transaction's own message; **the exception-catching scope did not widen**, so an `IllegalStateException` from the population contract still propagates rather than becoming a harmless refusal |
+| **Ids** | **none are allocated.** Death creates no person, so there is no id, no gap, and a refused death consumes no identity, no count, no fact and no state. The contiguity question A4.5 has to answer does not arise |
+| **Staged publication** | three phases: judge every proposal, build every dead record, per-settlement delta and fact, then publish. **The history guard is now consulted once before the first mutation, which closes a real hole the old path had**: `WorldHistory.record` *throws* on a backward-dated fact, and the previous single-death path had already killed the person and decremented the settlement before calling it |
+| **Persons** | one new primitive, `recordDeathsBatch` — a narrow death-shaped batch, not a generic record-replacement framework. It resolves and checks every id, builds every dead record, and only then copies the index and rebuilds the creation-ordered list **once**. The dead records enter the index *before* the list is rebuilt from it, because the reverse order is a split-brain world; that bug was written and caught inside this slice |
+| **Settlements** | accepted deaths grouped into a `SettlementId -> -count` map and applied through the existing `applyLivingPopulationChanges`, so **each affected settlement moves once** however many of its people died, and a settlement nobody died in does not move. No clamp, no reconciliation, no anonymous population |
+| **Households, spouses, kinship** | **zero writes.** A dead person keeps their place in `Household.members` because that collection is a historical affiliation, and the one place a household is counted already asks `livingMembers`. The canonical spouse link and parent links are untouched — widowhood, dissolution and remarriage are Campaign B's and C's subjects |
+| **History** | **one `PersonDied` per accepted death, in accepted-input order.** A hundred people who died are a hundred facts, never a summary. `PersonDied` still has exactly two components and a test asserts the count, so a future slice cannot quietly add a cause. `WorldHistory` was already O(1) to append and is unmodified |
+| **A3 ordering** | the seam batches **maximal contiguous runs of deaths** exactly as it does births; a transition of the other type splits the run, and **the window is not partitioned by type**. `Birth, Death` commits both in order; `Death, Birth` has the birth refuse for a dead parent; `Death, Death, Birth, Death` batches the first two, gives the birth its own run judged against the state the deaths left, and starts a new run for the last |
+| **Single death** | kept, and it is a delegation rather than a copy |
+| **Persistence** | **no schema change.** A death was already fully representable, so save, restart and reconcile read **zero** population corrections after a batched multi-death commit, and the tests assert the corrections map is empty rather than inferring it |
+| **What it did not do** | no mortality subsystem, no hazard, no cadence, no age band, no cause or killer, no household cleanup, no schema change, no generic transaction framework, no threading, and no change to the projection-fenced `recordPersonDeath` |
+
+**The measurement, which is the reason the slice exists.** The A5.1 harness measures the *same window twice on the same fixture* — once one death at a time through the old path, once as one batch — so the comparison is semantics-checked rather than timing-compared. 80% of identities living, production path, best figures from the same task run.
+
+| identities | deaths | one at a time | batched | speedup |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1 / 10 / 100 / 1,000 | 2.4 / 26.9 / 177 / 2,029 ms | 1.0 / 1.0 / 0.8 / 2.9 ms | 2.4× / 26.9× / 221× / 700× |
+| 100,000 | 1 / 10 / 100 / 1,000 | 20.8 / 270 / 2,950 / 22,113 ms | 29.1 / 15.3 / 23.8 / 23.9 ms | 0.7× / 17.6× / 124× / 925× |
+| 1,000,000 | 1 / 10 / 100 / 500 / 1,000 | 153 / 2,453 / **23,718** ms / ≈237 s / ≈2,370 s (derived) | 168 / 143 / **174** / **368** / **213** ms | 0.9× / 17.2× / **136×** / 644× / ≈1,100× |
+
+(One run, and the run-to-run spread of the 1M row is set out immediately below it.)
+
+**The structural result is that cost stopped tracking the identity count.** At a million identities the
+batched window is 143–368 ms for 1 to 1,000 deaths — one rebuild, so the figure barely moves — where
+the old path grew linearly with a constant of ~190 ms. **The k = 1 regression is reported rather than
+hidden**: a single death through the batch measured 168 ms against 153 ms for the old path, a ~10%
+difference that is within this document's recorded run-to-run spread. Both are one rebuild of the
+people, and a faster one-death path is not worth a second implementation of a terminal transition. The
+k = 500 row is absent at the two smaller sizes because the window is *cheaper* than a single death
+there and the measurement is dominated by the fixture's own noise, not by the commit.
+
+**The ratio is a range, and the range is recorded rather than hidden.** The harness was run three
+times on the same shared Windows host before this slice froze, and the two figures that decide it
+moved with the machine rather than with the code:
+
+| 1M identities | run 1 | run 2 | run 3 |
+| --- | ---: | ---: | ---: |
+| one at a time, 100 deaths | 23,718 ms | 31,357 ms | 29,536 ms |
+| batched, 100 deaths | 174 ms | 563 ms | 235 ms |
+| speedup | 136× | 56× | 126× |
+
+The honest claim is therefore **roughly 60–140× at a hundred deaths**, and what is invariant across
+all three runs — the only thing the decision rests on — is the shape: one rebuild per window instead
+of *k*. Quoting the best run alone would have measured the host.
+
+**And the shape is asserted with an instrument the host cannot move.** The same harness measures
+per-thread allocation for a hundred deaths on a hundred-thousand identity world and **fails** below a
+`k/2` ratio, exactly as A4.5 does for births: measured **1,234.75 MiB one at a time against 12.40 MiB
+in one batch, a ratio of 99.6**. A refactor back to per-death `replace` cannot pass a ratio of 100
+against a threshold of 50 on any machine, so the claim this slice makes is one a future change has to
+break deliberately.
+
+**The cost envelope A5.3 may calibrate inside**, at a million identities per 30-day window: candidate
+discovery **22.8 ms** (A5.1 recorded 2.0 / 4.8 / 50.4 ms at 10k / 100k / 1M and the discovery pass was
+re-measured here at 2.2 / 5.5 / 22.8 ms, then at 2.2 / 8.6 / 32.9 ms on a third run — the 1M figure is
+between 23 and 49 ms across three runs and **all are kept**, because a fertility window is a
+multi-second cost and thirty milliseconds of discovery is not the number that decides anything), plus a
+batched commit of 143 ms for ten deaths, **174 ms for a hundred**, 368 ms for five hundred and 213 ms
+for a thousand — all from run 1, with the hundred-death window measuring 174 / 563 / 235 ms across the
+three. Every one of those is a single measured rebuild, and **none of them is a per-death cost** — so a
+mortality policy is now bounded by *how many people a window kills* rather than by what each death
+costs.
+
+**The remaining bottleneck is unchanged and is not addressed here.** The per-window rebuild still copies
+the whole people index once, which is why a single death at a million identities is still ~150 ms
+rather than instant. The batch removes the *k*; it does not remove the rebuild, the named trigger from
+ADR-0043 stands, and this slice does not authorise touching it.
 
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
@@ -1421,6 +1498,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 10 | `ffdbe2d` | Make a person's human name optional, so a rule can create someone it cannot name: `Optional<String> name` at schema 22 with a stamp-only step, a birth that requires no name, and no stored label anywhere | A4.4.2 |
 | 11 | `9346629` | Commit a fertility window's births once, so the rule that will propose them can be sized: one rule with two entry shapes, staged publication, contiguous ids over the accepted subset, and a measured 870× at the window A4.1 called a prerequisite | A4.5 |
 | 12 | `25be2f7` | Let an existing pair have a child on its own: the first registered demographic rule, a hazard chosen by a four-build sweep, and a 30-day window — **the candidate checkpoint, superseded by the correction that follows it**, which found that its own documentation claimed a 7,200-tick cadence while the code ran on 720,000, and that two harnesses had stopped measuring the production subsystem set | A4.6 (candidate) |
+| 13 | `256b77f` | Correct the cadence claim the code never made, re-measure the day with the sixth subsystem actually in it, and declare the snapshot rebuild acceptable debt with a named trigger: **A4.6 frozen** | A4.6 |
+| 14 | `188b3b1` | Find that mortality has no cause to record and cannot be written yet: age is an input to risk and never a cause, an unknown age gets its own hazard rather than immortality, six bands chosen by a measured sweep, and a **190 ms death** that makes a hundred deaths in a window a nineteen-second stall — research only, with no policy, no subsystem and no autonomous death | A5.1 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

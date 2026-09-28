@@ -74,12 +74,16 @@ exposing the world as immutable records, the current time, one addressed draw an
 no mutable collection, no history and no `WorldView`, so a rule written against it *cannot* move a
 count, edit a person, touch a household or record a fact; that is a property of what it is handed
 rather than a rule to remember. What it records is a `DemographicTransition` — a `Birth` carrying
-exactly the birth transaction's arguments, or a `Death` carrying a person id — which changes nothing by
-itself: `WorldSimulation` drains the proposals its passes made at the end of the same tick and runs
+exactly the birth transaction's arguments, or a `Death` carrying a person id — which changes nothingby itself: `WorldSimulation` drains the proposals its passes made at the end of the same tick and runs
 each one through `birthPerson` or `recordLogicalDeath`, reporting `Committed` or `Refused` with the
 transaction's own reason. A refusal is an outcome rather than a crash and leaves nothing behind, an
 `IllegalStateException` from the population contract is not caught, and a rule that needs to see its
-own refusals calls `commitDemographicTransitions` directly. Randomness is
+own refusals calls `commitDemographicTransitions` directly. **The drain does not run one proposal at a
+time**: it batches each maximal contiguous run of births and each maximal contiguous run of deaths into
+one commit, and a transition of the other type starts a new run — so proposal order is preserved
+exactly while a window of the same kind of transition pays for one rebuild instead of *k*
+([ADR-0042](adr/0042-batched-canonical-birth.md), [ADR-0045](adr/0045-batched-canonical-death.md)).
+Randomness is
 `draw(bound, stream, subjectId)` at the current tick — `SimulationRandom`'s existing address, so no
 cursor exists to restart and the order a rule visits people in cannot reach a number.
 
@@ -417,7 +421,7 @@ needs one yet.
 
 **The invariant, and who keeps it.** After every operation that creates or kills a person, the count
 and the identities agree: `createPerson`, `createPeople`, `birthPerson`, `recordLogicalDeath`,
-`recordPersonDeath`. Each of those commits the settlement's count as a byproduct of the records it is
+`commitDeathBatch`, `commitBirthBatch`, `recordPersonDeath`. Each of those commits the settlement's count as a byproduct of the records it is
 already holding — there is no separate increment that could succeed while the record failed — and each
 is measured to move the count by exactly its own identities and nothing else. Nothing else moves it: a
 household, a membership, a home, an occupation, a location, a projection generation, a kinship link and
@@ -499,14 +503,25 @@ the one place it is counted asks `HouseholdConsumptionSubsystem.livingMembers`, 
 consumes nothing. The canonical spouse link is **not** cleared, because it is kinship of the same kind
 as a parent link and a rule has no business destroying a fact about a person. A repeated death is a
 no-op returning `false`, not a second fact; an unknown person throws, which the A3 seam turns into a
-refusal carrying the transaction's own reason.
+refusal carrying the transaction's own reason. Inside a batch both of those become ordinary refusals
+carrying that same reason, so a window of a hundred proposals answers a hundred outcomes and commits
+only the deaths that were valid.
 
 **A mortality rule will propose and will not decide, exactly as fertility proposes and does not
-decide.** The policy that A5 has yet to write will name somebody and hand a `DemographicTransition.Death`
+decide.** The policy that A5.3 has yet to write will name somebody and hand a `DemographicTransition.Death`
 to the seam; `recordLogicalDeath` remains the only writer. That law matters more for a removal than for an
 addition — a rule that mis-adds leaves a child nobody claimed, and a rule that mis-removes destroys a
-record this model exists to keep — so the batched commit A5.2 will build is a **prerequisite** rather
-than an optimisation, at a measured 190 ms per death at the capacity target.
+record this model exists to keep.
+
+**A window of deaths is one commit, and a single death is that commit with one element.** `recordLogicalDeath`
+delegates to `commitDeathBatch`, so there is one death rule rather than two that could drift; the
+single-death method keeps its `true` / `false` / `IllegalArgumentException` contract by reading the
+batch's own refusal reason. The batch judges every proposal against the pre-batch world *and* the
+deaths already accepted earlier in the same run — a person proposed twice in one window is refused the
+second time exactly as a repeat across separate calls is — then builds every dead record, sums the
+deltas per settlement and appends one `PersonDied` per accepted death, in accepted-input order, before
+publishing once. **It allocates no identity** and **writes no household, spouse or parent record at
+all** ([ADR-0045](adr/0045-batched-canonical-death.md)).
 
 
 ### Resources

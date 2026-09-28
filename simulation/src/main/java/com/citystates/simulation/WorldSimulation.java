@@ -74,6 +74,15 @@ import java.util.Set;
  */
 public final class WorldSimulation {
 
+    /**
+     * The one phrase a batched death's refusal carries when a person is already dead, and the one
+     * phrase the single-death entry shape looks for. It is a constant rather than a literal in two
+     * places because the two must not be able to drift: the method has always returned {@code false}
+     * for a repeat and thrown for anybody who is not there, and the only thing distinguishing the
+     * two in a batch is the reason itself.
+     */
+    private static final String ALREADY_DEAD = "is already dead";
+
     private final SimulationContext context;
     private final List<Subsystem> subsystems;
     private final List<Settlements.PopulationCorrection> populationCorrections;
@@ -1296,14 +1305,160 @@ public final class WorldSimulation {
      * @throws IllegalArgumentException if there is no such person
      */
     public boolean recordLogicalDeath(PersonId id) {
-        var dead = context.persons().markDead(id);
-        if (dead.isEmpty()) {
+        DemographicOutcome outcome = commitDeathBatch(
+                List.of(new DemographicTransition.Death(id))).get(0);
+        if (outcome instanceof DemographicOutcome.Committed committed) {
+            return true;
+        }
+        DemographicOutcome.Refused refused = (DemographicOutcome.Refused) outcome;
+        // The single-death contract has always thrown for somebody who is not there, and returned
+        // false for somebody who is already dead. A batch reports both as refusals, so this restores
+        // the distinction the method's own return type and callers have always relied on: the
+        // exception is the transaction's own message, and the false is a no-op, not an error.
+        if (refused.reason().contains(ALREADY_DEAD)) {
             return false;
         }
-        Person died = dead.orElseThrow();
-        context.settlements().applyLivingPopulationChanges(Map.of(died.settlementId(), -1L));
-        context.history().record(new PersonDied(context.time(), died));
-        return true;
+        throw new IllegalArgumentException(refused.reason());
+    }
+
+    /**
+     * Commits a window of deaths as one batch, returning one outcome per proposal in proposal order.
+     *
+     * <p><b>There is one death rule, and this is it.</b> {@link #recordLogicalDeath} is this method
+     * with a list of one, so a single death and a window of deaths are two entry shapes into the
+     * same validation and the same commit rather than two implementations that could drift
+     * ({@code docs/adr/0045-batched-canonical-death.md}).
+     *
+     * <p><b>Why the batch exists.</b> A death reaches {@code Persons.replace}, which copies the
+     * person index and rebuilds the creation-ordered list in full, so <i>k</i> deaths in one window
+     * are <i>k</i> rebuilds of an <i>n</i>-person structure. Measured at a flat ~190 ms per death in
+     * a million-identity world: a hundred deaths is a nineteen-second stall on the server thread. This
+     * method pays each rebuild <b>once</b> per call.
+     *
+     * <p><b>What is validated, and against what.</b> That the person exists and is alive — nothing
+     * else. A death has no household to validate, no parents to check, no name to accept and no
+     * classification to read, because a death is a terminal transition on a record that already
+     * exists and is already known to the model.
+     *
+     * <p><b>Every proposal is judged against the state as it was when this call began, plus the
+     * deaths already accepted earlier in this same call.</b> That distinction is the whole reason the
+     * batch needs a staged set where a birth batch does not: a birth's validity can never depend on
+     * an earlier accepted birth, so the birth batch is judged against one pre-batch world, but
+     * <b>a death's validity absolutely does</b> — a person killed earlier in the same run is already
+     * dead by the time their second proposal is judged. Judging every proposal against liveness as it
+     * was before the call would accept the same person twice, write two {@code PersonDied} facts for
+     * one human and decrement the settlement twice. So the accepted ids are tracked and a repeat is
+     * refused with the same reason a repeat across separate calls gets, which is what makes a batch
+     * of duplicates answer exactly as a sequence of single deaths would.
+     *
+     * <p><b>No identity is allocated.</b> A death creates no person, so there is no id to hand out,
+     * no gap to leave, and a refused death consumes nothing at all.
+     *
+     * <p><b>Publication is staged, then all-or-nothing, and this closes a hole the single-death path
+     * had.</b> History can refuse a fact dated before its newest entry, and it does so by throwing.
+     * The old path marked the person dead and decremented the settlement <i>before</i> calling
+     * {@code record}, so a history guard could leave a world with a dead person and no fact for them.
+     * The guard is now consulted once for the whole run, before anything is touched, exactly as the
+     * birth batch does; a run it blocks is refused as a whole. What remains after that check is
+     * snapshot replacement and {@code history().record} of facts dated at the current tick, which is
+     * the one value the guard has already cleared.
+     *
+     * <p><b>Households, spouses and parent links are not touched at all.</b> A dead person keeps
+     * their household affiliation and their canonical spouse link, because those are historical
+     * facts rather than current state, and the one place a household is counted asks
+     * {@code livingMembers} rather than trusting the roster. Tidy-up of either is a relationship or
+     * consequence policy that does not exist.
+     *
+     * @param deaths the proposed deaths, in the order they should be attempted
+     * @return one outcome per proposal, in that same order
+     */
+    public List<DemographicOutcome> commitDeathBatch(List<DemographicTransition.Death> deaths) {
+        Objects.requireNonNull(deaths, "deaths");
+        if (deaths.isEmpty()) {
+            return List.of();
+        }
+        SimulationTime now = context.time();
+
+        // --- stage 1: judge every proposal against the pre-batch state and the deaths already taken --
+        List<DemographicOutcome> outcomes = new ArrayList<>(Collections.nCopies(deaths.size(), null));
+        List<PersonId> accepted = new ArrayList<>(deaths.size());
+        List<Integer> acceptedAt = new ArrayList<>(deaths.size());
+        Set<PersonId> staged = new HashSet<>();
+        for (int index = 0; index < deaths.size(); index++) {
+            DemographicTransition.Death death = Objects.requireNonNull(deaths.get(index), "death");
+            try {
+                Person person = requirePerson(death.personId());
+                if (!person.alive() || !staged.add(person.id())) {
+                    outcomes.set(index, new DemographicOutcome.Refused(death, "person "
+                            + death.personId().value() + " " + ALREADY_DEAD
+                            + ", so this death recorded nothing"));
+                    continue;
+                }
+                accepted.add(person.id());
+                acceptedAt.add(index);
+            } catch (IllegalArgumentException refused) {
+                outcomes.set(index, new DemographicOutcome.Refused(death,
+                        refused.getMessage() == null
+                                ? refused.getClass().getSimpleName() : refused.getMessage()));
+            }
+        }
+        if (accepted.isEmpty()) {
+            return List.copyOf(outcomes);
+        }
+
+        // History must be able to take a fact dated now, checked once for the whole run and BEFORE
+        // anything is published. Every fact here is dated at the same tick, so deciding it per
+        // proposal would decide it identically k times, and deciding it late would let a refusal
+        // arrive after the people were already dead.
+        Optional<SimulationTime> blockedBy = context.history().latestAt()
+                .filter(latest -> latest.tick() > now.tick());
+        if (blockedBy.isPresent()) {
+            for (int position = 0; position < accepted.size(); position++) {
+                int slot = acceptedAt.get(position);
+                outcomes.set(slot, new DemographicOutcome.Refused(deaths.get(slot),
+                        "cannot record a death at tick " + now.tick()
+                                + " because history already holds a fact at tick "
+                                + blockedBy.orElseThrow().tick()));
+            }
+            return List.copyOf(outcomes);
+        }
+
+        // --- stage 2: build everything that can still be built from the pre-batch state ---------
+        // Every settlement the deltas name is checked here rather than at the commit, because the
+        // count of a settlement that is not there is not a delta, and because a settlement whose
+        // count would go below zero is an invariant violation that must propagate rather than be
+        // converted into a refusal that looks like a policy disagreement.
+        Map<SettlementId, Long> deltas = new LinkedHashMap<>();
+        for (PersonId id : accepted) {
+            deltas.merge(requirePerson(id).settlementId(), -1L, Long::sum);
+        }
+        for (Map.Entry<SettlementId, Long> delta : deltas.entrySet()) {
+            Settlement settlement = context.settlements().find(delta.getKey())
+                    .orElseThrow(() -> new IllegalArgumentException("no settlement with id "
+                            + delta.getKey().value() + " to move a death out of"));
+            if (settlement.population() + delta.getValue() < 0L) {
+                throw new IllegalStateException("settlement " + delta.getKey().value() + " holds "
+                        + settlement.population() + " living people, so " + delta.getValue()
+                        + " deaths would take its population below zero; no legitimate demographic"
+                        + " operation can reach this");
+            }
+        }
+
+        // --- stage 3: publish, in an order where every step is already known to succeed ----------
+        // The demographic half goes first for the reason it always has: one fewer living person
+        // exists, so the projection of living people must fall by the same count, and a world that
+        // somehow stopped between the two would hold a count claiming a person who is dead. The
+        // facts follow, and nothing after this point can decline: `recordDeathsBatch` is snapshot
+        // replacement, `applyLivingPopulationChanges` was pre-checked above, and every fact is dated
+        // at the tick the history guard has already cleared.
+        List<Person> dead = context.persons().recordDeathsBatch(accepted);
+        context.settlements().applyLivingPopulationChanges(deltas);
+        for (int position = 0; position < accepted.size(); position++) {
+            context.history().record(new PersonDied(now, dead.get(position)));
+            int slot = acceptedAt.get(position);
+            outcomes.set(slot, new DemographicOutcome.Committed(deaths.get(slot), dead.get(position)));
+        }
+        return List.copyOf(outcomes);
     }
 
     /**
@@ -1671,6 +1826,28 @@ public final class WorldSimulation {
                         .map(birth -> (DemographicTransition.Birth) birth)
                         .toList();
                 outcomes.addAll(commitBirthBatch(run));
+                index = end;
+            } else if (transition instanceof DemographicTransition.Death) {
+                // The same treatment for deaths, and for the same reason with one addition: a run of
+                // deaths is where the duplicate case becomes expressible, so the batch judges each
+                // proposal against the pre-batch state *and* the deaths already accepted earlier in
+                // the same run. Two proposals for one person therefore answer exactly as two
+                // separate single deaths would — the first commits, the second does not — and the
+                // whole run still costs one rebuild of the people, not one per person.
+                //
+                // A transition of the other type still splits the run. The window is NOT partitioned
+                // by type: proposal order is frozen semantics, and a birth that follows a death must
+                // be judged against the state that death left behind, which means it cannot be
+                // hoisted into a batch with the births before the death.
+                int end = index;
+                while (end < transitions.size()
+                        && transitions.get(end) instanceof DemographicTransition.Death) {
+                    end++;
+                }
+                List<DemographicTransition.Death> run = transitions.subList(index, end).stream()
+                        .map(death -> (DemographicTransition.Death) death)
+                        .toList();
+                outcomes.addAll(commitDeathBatch(run));
                 index = end;
             } else {
                 outcomes.add(commitDemographicTransition(transition));

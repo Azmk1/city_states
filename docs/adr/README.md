@@ -5,7 +5,7 @@ When a decision is overturned or narrowed, the record stays and gains a note say
 when — because the *reasoning that was wrong* is as valuable as the reasoning that survived.
 
 This index exists for routing: find the decision that constrains the thing you are about to change,
-without reading 41 records. It does not restate any of them.
+without reading 45 records. It does not restate any of them.
 
 **Where an ADR sits next to the other documents.** An ADR answers *why*, and as of *when*. It is not a
 description of current behaviour — that is [SIMULATION.md](../SIMULATION.md) — and it is not the boundary
@@ -61,8 +61,9 @@ the ADR is authoritative and the code is wrong.
 | [0042](0042-batched-canonical-birth.md) | A window of births is **one** canonical commit, not *k*: one rule with two entry shapes, staged then all-or-nothing publication, ids contiguous over the accepted subset, one rebuild per owning collection, and A3's proposal-order contract preserved by batching only contiguous birth runs | accepted (implemented by A4.5; mechanism only — no fertility policy, no subsystem) | Demographics | **II / A** |
 | [0043](0043-fertility-v1-policy.md) | Fertility V1 is one flat 50-in-1,000 hazard over an existing canonical pair on a 30-day window: the pair is the candidate and forms none, biology incompatibility means *the model cannot say*, spacing is derived from the children, the newborn has no name and its own draw, and the whole window costs 0.27–0.53 s at a million identities | accepted (implemented by A4.6 — the first registered demographic rule, frozen at `256b77f`; hazard measured by a four-build sweep, and the snapshot rebuild judged acceptable debt with a named trigger) | Demographics | **II / A** |
 | [0044](0044-mortality-v1-research.md) | Mortality V1 is a six-band background hazard over every living person that records **no cause** — age is a risk input, never a cause — gives unknown-age people their own hazard rather than immunity, and cannot be written until death is batched: 190 ms per death makes a hundred deaths in a window a nineteen-second stall | accepted (R&D by A5.1 — **no policy, no subsystem, no autonomous death**; the batch is the next slice on measured grounds) | Demographics | **II / A** |
+| [0045](0045-batched-canonical-death.md) | A death is one rule and a window of them is **one** rebuild of the people: a single death is a batch of one, a repeat inside a run is refused as a repeat, a batch allocates no identity and writes no household, spouse or parent, one `PersonDied` per accepted death in proposal order, and only contiguous Death runs are batched | accepted (implemented by A5.2; mechanism only — no mortality policy, no subsystem) | Demographics | **II / A** |
 
-**All 44 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 45 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -123,8 +124,12 @@ constants, and a set of constants chosen by taste is indistinguishable from a se
 reasoning until the reasoning is written down. It carries the four-build hazard sweep that chose the number,
 the window cost that the next campaign has to design around, and — recorded rather than overwritten — a
 re-measurement of A4.5's own figure that came out faster on the same machine, with the note that no
-conclusion in either record turns on the difference. The era's remaining
-slices owe a decision each in the same way — mortality, a founding population, labour allocation and
+conclusion in either record turns on the difference. **A5.1 and A5.2 are the era's first pair of
+research-then-mechanism slices, and the pairing is the pattern**: [ADR-0044](0044-mortality-v1-research.md)
+measured the mechanism a mortality rule would have to call and refused to implement the rule, and
+[ADR-0045](0045-batched-canonical-death.md) then built the batch that measurement demanded — 100 deaths
+at a million identities from 23,718 ms to 174 ms — without touching what a death *means*. The era's
+remaining slices owe a decision each in the same way — a founding population, labour allocation and
 migration are all authorized but undecided — so a reader
 looking for how Roadmap II does something should expect the answer to be in
 [ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR.

@@ -66,14 +66,16 @@ truth, what each side may observe, what each side may mutate, and what neither o
   and the load-time reconciliation. Nothing else — and a change that would take a count below zero is
   refused rather than clamped.
 - **The reconciliation owns the one compatibility boundary**: a file whose stored count disagrees with
-  its identities is corrected as it loads, reported per settlement, creating and deleting nobody.- **Neither owns demographic policy.** Nothing is born, dies, ages or moves on a cadence; that is
-  `Roadmap II / Campaign A`'s work and does not exist yet
-  ([ADR-0035](adr/0035-demographic-authority.md)). Its research has now written the *contract* for the
-  first such rule without implementing it, and of the three prerequisites that contract was blocked
-  behind, **one now exists — a person's stored reproductive biology** ([ADR-0040](adr/0040-reproductive-identity.md))
-  — a second is **no longer a prerequisite at all**, because a person a rule creates may have no name
-  ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)), and the last — a batched birth commit —
-  still has no owner and no implementation ([ADR-0039](adr/0039-fertility-v1.md)).
+  its identities is corrected as it loads, reported per settlement, creating and deleting nobody.- **Neither owns demographic policy.** A demographic rule decides and only a canonical transaction
+  commits, so a cadence never moves a count on its own — `Roadmap II / Campaign A` owns that policy and
+  it now has exactly one rule registered, `fertility`
+  ([ADR-0035](adr/0035-demographic-authority.md),
+  [ADR-0043](adr/0043-fertility-v1-policy.md)). Its first rule's research was blocked behind three
+  prerequisites; **all three now exist**: a person's stored reproductive biology
+  ([ADR-0040](adr/0040-reproductive-identity.md)), the fact that a person a rule creates may have no name
+  ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)), and a batched birth commit
+  ([ADR-0042](adr/0042-batched-canonical-birth.md)). Death has the matching mechanism now too
+  ([ADR-0045](adr/0045-batched-canonical-death.md)), and **still no rule that calls it**.
 
 ### Demographic policy ↔ canonical person transactions
 
@@ -82,11 +84,20 @@ truth, what each side may observe, what each side may mutate, and what neither o
   `WorldSimulation` runs them, through `birthPerson` or `recordLogicalDeath`. There is no second way for
   anyone to create or end a person, and the seam is what makes that structural: it is handed immutable
   records, so a rule written against it has no collection to write into.
-- **A window of births is one rule, and the seam batches only contiguous birth runs.** The A3 contract is
-  that proposal order is the only ordering there is, so the seam commits a maximal contiguous run of
-  births as one batch and a death as its own run; a death proposed before a birth still refuses that
-  birth, and a birth proposed before a death is unaffected by it. Each run is judged against the state
-  the earlier runs left ([ADR-0042](adr/0042-batched-canonical-birth.md)).
+- **A window of births is one rule, and the seam batches only contiguous runs of the same kind.** The A3
+  contract is that proposal order is the only ordering there is, so the seam commits a maximal contiguous
+  run of births as one batch and a maximal contiguous run of deaths as another; a transition of the
+  other type starts a new run. A death proposed before a birth still refuses that birth, and a birth
+  proposed before a death is unaffected by it, because each run is judged against the state the earlier
+  runs left ([ADR-0042](adr/0042-batched-canonical-birth.md),
+  [ADR-0045](adr/0045-batched-canonical-death.md)).
+- **A single death and a window of deaths are the same rule.** `recordLogicalDeath` delegates to
+  `commitDeathBatch` rather than re-implementing it, so the refusal vocabulary, the preserved metadata
+  and the population decrement have one owner. **A batch owns nothing the single death did not**: it
+  allocates no identity, writes no household, spouse or parent record, and appends one `PersonDied` per
+  accepted death rather than a summary. The only thing it owns that a single death could not is the
+  *repeat* — a person accepted earlier in the same run is already dead when their second proposal is
+  judged — and that is refused with the same message a repeat across separate calls receives.
 - **Death is a terminal transition, not a deletion, and a rule may not clean up after it.** A dead
   identity keeps its id, name, settlement, birth time, **all kinship including its canonical spouse
   link**, location and last occupation; it keeps its place in `Household.members`, which is a
@@ -94,7 +105,10 @@ truth, what each side may observe, what each side may mutate, and what neither o
   filters by liveness, so a dead member consumes nothing. No mortality policy may clear a spouse link,
   remove a member, or revise a parent edge: those are Campaign B's and Campaign C's subjects, and a
   rule that tidied them would destroy facts the model keeps on purpose
-  ([ADR-0044](adr/0044-mortality-v1-research.md)).
+  ([ADR-0044](adr/0044-mortality-v1-research.md)). **A batch of deaths writes none of them either**:
+  `commitDeathBatch` touches `Persons`, `Settlements` and `WorldHistory`, and nothing else, so a
+  hundred deaths rebuild the people once and leave every household, spouse edge and parent edge
+  byte-identical ([ADR-0045](adr/0045-batched-canonical-death.md)).
 - **A cause of death is owned by nothing, because no system knows one.** `PersonDied` carries a time
   and a retained person and **no cause**, and a background mortality rule records none. Age is an
   input to *risk* and never a cause: a person selected by a rising age hazard has not been established

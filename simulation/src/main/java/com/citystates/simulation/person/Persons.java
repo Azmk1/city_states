@@ -7,12 +7,14 @@ import com.citystates.simulation.settlement.SettlementId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 
 /**
  * The world's people: deterministic creation, lookup, enumeration, projection lifecycle, kinship and
@@ -844,6 +846,85 @@ public final class Persons {
      */
     public Optional<Person> markDead(PersonId id) {
         return die(require(id));
+    }
+
+    /**
+     * Kills <i>k</i> people in one commit, with one rebuild of this collection's snapshots.
+     *
+     * <p><b>This is the death-shaped sibling of {@link #createBornBatch}, and it exists for one
+     * measured reason.</b> {@link #markDead} reaches {@link #replace}, which copies the person index
+     * and rebuilds the creation-ordered list in full, so a loop of <i>k</i> deaths is <i>k</i>
+     * rebuilds of an <i>n</i>-person structure. Measured at a flat ~190 ms per death in a
+     * million-identity world — so a window of a hundred deaths is a nineteen-second stall on the
+     * server thread, whatever a policy would have chosen. This method pays that rebuild <b>once</b>
+     * per call, and the domain semantics of a death are unchanged by doing so: every accepted id
+     * becomes the same dead record {@link #die} produces, with its id, name, settlement, kinship,
+     * birth time, projection history and last occupation retained
+     * ({@code docs/adr/0045-batched-canonical-death.md}).
+     *
+     * <p><b>Every id must name a living person, and no id may appear twice.</b> The first rule is
+     * {@link #require} plus a liveness check, so an unknown or already-dead person is refused here
+     * rather than half-applied. The second is a structural guard against the one mistake batching
+     * makes newly expressible: a caller that lists the same person twice must not produce two
+     * replacements of one record. {@code WorldSimulation} already refuses such a proposal before it
+     * reaches here, so this is a backstop rather than a policy, and it throws rather than silently
+     * ignoring the repeat because a silent ignore would be a caller bug wearing a no-op's clothes.
+     *
+     * <p><b>Whole-call atomic, and it cannot half-apply.</b> Every id is resolved, checked for
+     * existence, liveness and duplication, and every dead record is built <b>before</b> either
+     * snapshot is replaced, so a bad id anywhere in the list leaves every person alive rather than the
+     * earlier ones dead. What follows is snapshot replacement and nothing that can decline.
+     *
+     * <p><b>No identity is allocated, because death allocates nothing.</b> This method never touches
+     * {@code nextId}: a death creates no person, so a refused death consumes no id and leaves no
+     * gap, and there is no contiguity question to answer here the way there is for a birth.
+     *
+     * @param ids the people to kill, each naming a distinct living person
+     * @return the dead records, in the order the ids were given
+     * @throws IllegalArgumentException if an id names nobody, names somebody already dead, or is
+     *     repeated
+     */
+    public List<Person> recordDeathsBatch(List<PersonId> ids) {
+        Objects.requireNonNull(ids, "ids");
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+
+        // Stage: resolve and check everything, build every record, touch nothing.
+        List<Person> dead = new ArrayList<>(ids.size());
+        Set<PersonId> seen = new HashSet<>();
+        for (PersonId id : ids) {
+            Objects.requireNonNull(id, "personId");
+            if (!seen.add(id)) {
+                throw new IllegalArgumentException("person " + id.value()
+                        + " appears twice in one death batch, which would apply the terminal"
+                        + " transition to one record twice");
+            }
+            Person person = require(id);
+            if (!person.alive()) {
+                throw new IllegalArgumentException("person " + id.value() + " is already dead");
+            }
+            dead.add(person.die());
+        }
+
+        // Publish: one copy of the index, one rebuild of the creation-ordered list. The dead
+        // records go into the new index FIRST, so the ordered rebuild reads the new version of a
+        // dying person out of the same map rather than out of the old one — the two snapshots must
+        // agree, and a world where `byId` holds a corpse while `ordered` holds a living person is
+        // exactly the split-brain this method exists to be impossible.
+        Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
+        for (Person person : dead) {
+            updatedById.put(person.id(), person);
+        }
+        Set<PersonId> dying = new HashSet<>(ids);
+        List<Person> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Person existing : ordered) {
+            updatedInOrder.add(dying.contains(existing.id())
+                    ? updatedById.get(existing.id()) : existing);
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        return List.copyOf(dead);
     }
 
     /**

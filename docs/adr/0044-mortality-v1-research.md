@@ -1,6 +1,6 @@
 # ADR-0044: Mortality V1 is a background hazard over every living person, and it cannot be written until death is batched
 
-Status: accepted (R&D — the architectural decisions are made; **no mortality policy is implemented and no mortality subsystem is registered**)
+Status: accepted (R&D by A5.1 — the architectural decisions are made and the slice is frozen at `188b3b1`; **no mortality policy is implemented and no mortality subsystem is registered**). The batch this record made a prerequisite of is [ADR-0045](0045-batched-canonical-death.md).
 
 ## Context
 
@@ -243,12 +243,14 @@ magnitude is what matters. A4.1's finding was that births were quadratic **and**
 was a hundred thousand; A4.5's finding was that the constant was the whole cost. Death repeats both.
 
 **Why the volume is the deciding number, not the per-death cost.** A mortality policy does not
-occasionally kill one person. A stationary population's deaths balance its births, and A4 measured
-**398 births per 30-day window at a million identities**. A mortality curve with a mean age at death
-of 58 applied to that world produces deaths of the same order. At the measured 190 ms per death, a
-hundred deaths in one window is a **19-second stall on the server thread**, and a thousand is over
-three minutes. Not one plausible policy is shippable on this mechanism, and the cadence cannot save
-it: making the window rarer makes each window's stall identical and the total cost identical.
+occasionally kill one person. A4 measured **398 births per 30-day window at a million identities**,
+and a mortality curve with a mean age at death of 58 applies to a world of that size, so a
+hundred-death window is a scale a living civilization already reaches — that is all the volume
+argument needs, and it does not depend on the population being stationary or on deaths and births
+balancing, which Campaign A has not established. At the measured 190 ms per death, a hundred deaths
+in one window is a **19-second stall on the server thread**, and a thousand is over three minutes. Not
+one plausible policy is shippable on this mechanism, and the cadence cannot save it: making the window
+rarer makes each window's stall identical and the total cost identical.
 
 **So the batch is a prerequisite, not an optimisation, and the trigger is the volume rather than a
 threshold.** A4.5's batch was built because births were measured to be quadratic; this one is needed

@@ -81,16 +81,25 @@ it — **implemented**) ·
 existing canonical pair, the biology refusal means *the model cannot say* rather than *a person cannot
 reproduce*, the age window is A4's own constant, spacing is derived from the children, a rule-created
 child has **no name**, and the whole window costs 265 ms at a million identities — **implemented and
-registered**) · the
+registered**) ·
+[0044](adr/0044-mortality-v1-research.md) (what a background mortality rule may mean, why it records
+**no cause** — age is an input to risk, never a cause — and why it could not be written before death
+was batched: 190 ms a death made a hundred deaths in a window a nineteen-second stall — **research
+only; no policy, no subsystem, no autonomous death**) ·
+[0045](adr/0045-batched-canonical-death.md) (why a death is **one** rule and a window of them is
+**one** rebuild of the people, why a single death is that rule with a list of one, why a repeat inside
+a run is refused exactly as a repeat across calls is, and why a batch writes no household, spouse,
+parent or identity — **implemented**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `FertilityV1Test`,
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
 `FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
-`MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, and the two
+`MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
+window's is `MeasureDeathVolumeCostTest`, and the two
 per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 `MeasureOptionalPersonNameCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
@@ -167,7 +176,9 @@ before it is written, and must not scan all identities · the existing subsystem
 through `SimulationContext.demography()` and the canonical transaction commits, so it never touches a
 person, a count, a household or the history directly — and if it is a **fertility** rule,
 [ADR-0043](adr/0043-fertility-v1-policy.md) is the one to read, because `fertility` is the only such
-rule that exists and it is an ordinary subsystem with no coordinator or registry around it ·
+rule that exists and it is an ordinary subsystem with no coordinator or registry around it — and if it
+proposes **deaths**, [ADR-0045](adr/0045-batched-canonical-death.md) is the one, because a window of
+them commits as one batch through the same seam and a single death is that batch of one ·
 [PERFORMANCE.md](PERFORMANCE.md) ·
 [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
 
