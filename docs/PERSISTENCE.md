@@ -367,6 +367,26 @@ code that implements it is `SimulationPersistenceService` and `SimulationSnapsho
 6. **Candidates are never authority.** A candidate left behind by a crash is deleted when the next
    session starts, and only `simulation.dat` is ever read. *(Tested guarantee.)*
 
+### The two operating modes, and only one of them is the target
+
+This is the single most misreadable thing about the design, so it is stated as its own rule rather
+than left in a table. A flush makes the newest requested generation durable in one of two ways, and
+they are **different modes with different costs**:
+
+| Mode | When | What the authoritative thread pays | At 1,000,000 identities |
+| --- | --- | --- | --- |
+| **Prepared promotion** — the normal path | a candidate for the newest generation is already prepared | one `request` at capture time (4.47 ms at the target) and one atomic rename at the flush (1.03 ms, flat in world size) | **≈ 4.5 ms of capture plus 1 ms of commit, against a 50 ms budget — about 9% of it.** This is the target the era's stall budget is declared against. |
+| **Synchronous fallback** — the degraded path | the flush arrives with nothing fresh prepared, so the generation is prepared on the calling thread | a whole validation, encode, gzip, `force` and write, plus the same rename | **≈ 10.9 s.** Correctness is chosen over latency: the alternative would be committing a world one generation old. It is counted (`citystates status` reports `fallbacks`) so a world that pays it every flush is visible rather than inferred. |
+
+**Roadmap I does not guarantee a full-file save inside 50 ms.** It guarantees that *normal* prepared
+persistence keeps the authoritative thread's work within budget at the declared target, that the
+preparation itself is background work in the normal case, and that when immediate durability is
+required and no sufficiently fresh candidate exists the system degrades **explicitly and visibly**
+rather than silently widening the window in which a crash loses data. The measured figures for both
+modes are in
+[PERFORMANCE.md §What the production path costs](PERFORMANCE.md#what-the-production-path-costs-capture-included)
+and the decision is [ADR-0033](adr/0033-prepared-monolithic-persistence.md).
+
 ### What a crash leaves
 
 | Crash point | On disk afterwards | Loss |

@@ -1,13 +1,14 @@
 # Roadmap I — Foundation of a Living World
 
-**Status: ACTIVE — every exit-gate criterion is now met.** All fifteen are `MET`
-([§9](#9-the-roadmap-i-exit-gate)), so the era is eligible to freeze; freezing it is the next
-governance act and Roadmap II is not yet authorized. The current position is
-[Roadmap I / Campaign E](#campaign-e--demographic-truth-and-scale): **E4.3 is complete and Campaign E is
-`COMPLETE / FROZEN`**, and the next architectural question is at
-[§10](#10-current-position-2026-09-27). The era's **target scale is now declared**
-([§9](#9-the-roadmap-i-exit-gate)): a million persistent identities, a 50 ms flush budget, and no
-physical-embodiment target.
+**Status: COMPLETE / FROZEN.** All six campaigns are closed and all fifteen exit-gate criteria are
+`MET` ([§9](#9-the-roadmap-i-exit-gate)); the era was frozen against its own declared target scale by
+F5, and the record of that act is [§10a](#10a-the-roadmap-i-freeze-record).
+
+**Roadmap II is not designed and not authorized.** This era's job was to make civilization logically
+real and independently alive, and it stops there. The era's **target scale** — a million persistent
+identities against a 50 ms server-thread flush budget, with no physical-embodiment target — is
+declared in [§9a](#9a-the-target-scale-contract), and what it does and does not guarantee is stated in
+the freeze record rather than left to be inferred from a benchmark.
 
 This file is the canonical source of truth for **roadmap eras**. It records what the era exists to
 solve, which campaigns compose it, what is already frozen, what is current, what remains before it may
@@ -42,8 +43,9 @@ The problem, stated as the thing this era must disprove:
 > population, the settlements around it and the file it lives in survive being scaled to the sizes the
 > vision implies without the server thread stalling or two quantities quietly contradicting each other?
 
-Six campaigns below are the evidence that it can. The exit gate is the evidence that has not arrived
-yet.
+Six campaigns below were the evidence that it can, and the exit gate was the evidence that had not
+arrived yet. It has now: all six campaigns are closed, all fifteen criteria are met, and
+[§10a](#10a-the-roadmap-i-freeze-record) records the freeze that followed.
 
 ### What this era is not
 
@@ -227,7 +229,7 @@ they arrive as one transaction per human transition, which the commit shape alre
 
 ### Campaign F — Engine Scale and Durability
 
-**Status: ACTIVE.** *Thesis:* the file and the measurements are engineering surfaces with the same
+**Status: COMPLETE / FROZEN.** *Thesis:* the file and the measurements are engineering surfaces with the same
 standing as the model. A save that stalls the server thread, a benchmark that lives on the correctness
 path, or a format nobody has costed at scale is a foundation defect — and this campaign is where each
 was measured before it was fixed, and where the next one is named before it is needed.
@@ -238,7 +240,13 @@ was measured before it was fixed, and where the next one is named before it is n
 | F2 — The durability contract, stated | What a save actually rewrites, what changed per interval, the crash table, and the measured thresholds at which the whole-file format stops being acceptable | [ADR-0031](adr/0031-persistence-scale.md); `1c7a683` | COMPLETE (research; its successor format is not implemented) |
 | F3 — Can the stall leave the server thread? | A frozen generation, a bounded worker and an atomic-rename commit, measured before being adopted | [ADR-0032](adr/0032-save-stall.md); `e32926d` | COMPLETE |
 | F4 — Prepared monolithic persistence | The production pipeline: capture on the server thread, preparation on one bounded worker, promotion at the flush, synchronous fallback when nothing fresh exists, and one owner per stage | [ADR-0033](adr/0033-prepared-monolithic-persistence.md); `3cd1c35`; [PERSISTENCE.md](PERSISTENCE.md#the-durability-contract) | COMPLETE |
-| F5 — Durability at the era's target scale | **Nothing yet.** Deterministic sharding is recommended and deferred by a named threshold, and the era's target scale is now declared ([§9a](#9a-the-target-scale-contract)), which is the parameter the threshold was missing | [ADR-0031](adr/0031-persistence-scale.md) §What bounded shards cost and buy | NOT BEGUN — DEFERRED BY THRESHOLD |
+| F5 — Durability at the era's target scale | **The era closed against its own numbers.** The production persistence path was re-measured at the declared target *after* every campaign had landed: 5.40 ms of authoritative-thread request and 994 µs of promotion at a million identities — 11% of the 50 ms budget — with the ≈12 s synchronous fallback still a named, counted, degraded mode rather than the target; the five production subsystems were composed for thirty logical days with the count equal to the living identities after every one of them and a save-and-restart invisible; and a real server loaded, advanced a day, persisted on the prepared path, took the degraded path where the contract says it does, and restarted with zero corrections | [PERFORMANCE.md](PERFORMANCE.md#the-roadmap-i-freeze-re-run-f5), [PERSISTENCE.md](PERSISTENCE.md#the-two-operating-modes-and-only-one-of-them-is-the-target), [TESTING.md](TESTING.md#the-roadmap-i-freeze-pass-on-a-real-server-2026-09-27); `WorldCompositionTest` | COMPLETE / FROZEN |
+
+**Frozen surface:** the four-stage ownership split (request, prepare, commit, dirty), the generation
+rule that an older candidate may never become authoritative over a newer committed one, the queue
+discipline, the distinction between the prepared path and the synchronous fallback, and the named
+triggers that would start deterministic sharding. F1's split — measurement off the build path, at its
+own heap, never gating on a clock — is frozen with it.
 
 ## 6. Chronology: why the campaigns are not a queue
 
@@ -345,7 +353,7 @@ only when the repository *proves* it — a mechanism existing is not proof that 
 | 4 | Birth, death and history semantics remain truthful | MET | [ADR-0006](adr/0006-world-history.md), [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0034](adr/0034-cohort-identity-creation.md); a cohort-created identity cannot carry a birth fact |
 | 5 | Demographic representation cannot **silently** diverge | MET | Two mechanisms, and neither is silent. Every operation that creates or kills a person moves the settlement's count in the same commit, so the count cannot drift from the identities unnoticed; and any count that is stale anyway — written by an older build, before E4.3 retired the last autonomous writer — is recomputed from the identities at the next load and reported per settlement, with both numbers, at startup and in `/citystates status` ([ADR-0035](adr/0035-demographic-authority.md), [ADR-0029](adr/0029-demographic-coverage.md)). What this criterion deliberately does **not** claim is that the two can never differ at all: a count can still be stale *in a file that has not been loaded*, and a change with no identity behind it is refused rather than clamped. Since E4.3 no legitimate runtime operation can produce the divergence in the first place |
 | 6 | Persistence preserves whole logical operations | MET | one compound file, one atomic rename, all-or-nothing reload tests including a birth and a day boundary; crash table in [PERSISTENCE.md](PERSISTENCE.md); prepared path is byte-compatible ([ADR-0033](adr/0033-prepared-monolithic-persistence.md)) |
-| 7 | Persistence creates no unacceptable server-thread stall **at the era's target scale** | **MET** | The target is declared ([§9a](#9a-the-target-scale-contract)): 1,000,000 persistent identities, a 50 ms server-thread flush budget. Measured at the target: 4.47 ms per flush (capture + handoff), 1.03 ms per promotion, write amplification off the thread by construction — 9% of the budget ([ADR-0035](adr/0035-demographic-authority.md), [0033](adr/0033-prepared-monolithic-persistence.md)). The one server-thread path that scales is the synchronous fallback, 10.9 s at the target, a degraded path whose frequency `/citystates status` reports rather than assumes away. Sharding stays deferred by its named trigger |
+| 7 | Persistence creates no unacceptable server-thread stall **at the era's target scale** | **MET** | The target is declared ([§9a](#9a-the-target-scale-contract)): 1,000,000 persistent identities, a 50 ms server-thread flush budget. Measured at the target, and re-measured at the close against the finished code: **4.47–5.40 ms per request** (capture + handoff) and **994–1,026 µs per promotion** across the two recorded runs — 9–11% of the budget — with write amplification off the thread by construction ([ADR-0035](adr/0035-demographic-authority.md), [0033](adr/0033-prepared-monolithic-persistence.md), [PERFORMANCE.md](PERFORMANCE.md#the-roadmap-i-freeze-re-run-f5)). The one server-thread path that scales is the synchronous fallback, ≈11–12 s at the target: a **different operating mode**, entered only when a flush has nothing fresh prepared, whose frequency `/citystates status` reports rather than assumes away ([PERSISTENCE.md](PERSISTENCE.md#the-two-operating-modes-and-only-one-of-them-is-the-target)). Roadmap I therefore does **not** claim a ≤ 50 ms synchronous full-file save; sharding stays deferred by its named trigger |
 | 8 | The simulation is correct with no chunks or entities present | MET | `WorldView` is collection-free and never loads; the harvest, consumption and allocation passes run on a server that loads nothing; the real-server runs in [TESTING.md](TESTING.md#dev-server-verification) |
 | 9 | Physical projection never owns logical truth | MET | [ADR-0011](adr/0011-building-projection.md), [0013](adr/0013-batched-projection-apply.md), [0019](adr/0019-semantic-person-location.md), [0021](adr/0021-work-routine.md), [MATERIALIZATION.md](MATERIALIZATION.md) §Typed observations; the required in-game set — 10 tests as of its last recorded run on 2026-09-26 — covers materialization, home projection, one poll over two buildings and construction in an unloaded chunk |
 | 10 | The ordinary build stays modest | MET | `build` runs the correctness suite at Gradle's default heap; the harnesses were moved out *because* they were not ([TESTING.md](TESTING.md#correctness-and-measurement-are-different-tasks)) |
@@ -358,18 +366,21 @@ only when the repository *proves* it — a mechanism existing is not proof that 
 **Fifteen met, none open.** Declaring the target scale closed criterion 7 — the measurement was already
 recorded, and only the parameter it is judged against was missing. E4.3 closed the two demographic
 criteria that were the era's last question: with no rule left that moves a count without an identity,
-criteria 1 and 2 are properties of the code rather than of the load path. The era's exit gate is fully
-satisfied; freezing the era is the next governance act, and Roadmap II is not yet authorized.
+criteria 1 and 2 are properties of the code rather than of the load path. F5 then re-checked all
+fifteen against the finished code and the era's own declared target rather than accepting them from the
+slices that earned them, and the era was frozen: see [§10a](#10a-the-roadmap-i-freeze-record).
 
 ## 9a. The target-scale contract
 
 Declared by [ADR-0035](adr/0035-demographic-authority.md); recorded here as the era's own parameter,
-because three exit criteria and Campaign F's remaining slice are all judged against it.
+because three exit criteria and Campaign F's remaining slice are all judged against it. F5 closed that
+slice by measuring the finished code against these numbers, and
+[§10a](#10a-the-roadmap-i-freeze-record) states what they do and do not guarantee.
 
 | | Value | Why |
 | --- | --- | --- |
 | **Capacity target** — persistent identities | **1,000,000** living and dead in one world, in a world shaped like the recorded fixture (≈0.84 non-person records per identity) | measured end-to-end by E2, E3, F3 and F4: restore 457–568 ms, a whole in-game day 1,450–1,613 ms, a quiet tick 0.09 µs, a million-identity cohort 383 / 246 ms, capture 3.9–4.5 ms, a flush 4.47 ms |
-| **Server-thread stall budget** | **≤ 50 ms** of server-thread work per flush, and **≤ 1%** (600 ms) of the 60 s autosave interval for a whole save's server-thread share | the already-named triggers in [ADR-0031](adr/0031-persistence-scale.md), adopted rather than replaced; at the capacity target the measured figure is 4.47 ms, or 9% of the budget |
+| **Server-thread stall budget** | **≤ 50 ms** of server-thread work per flush, and **≤ 1%** (600 ms) of the 60 s autosave interval for a whole save's server-thread share | the already-named triggers in [ADR-0031](adr/0031-persistence-scale.md), adopted rather than replaced; at the capacity target the two recorded runs measure 4.47 ms and 5.40 ms, or 9% and 11% of it — and it is a budget on the **prepared** path, not on the synchronous fallback ([§10a](#10a-the-roadmap-i-freeze-record)) |
 | **Physical embodiment target** | **none declared.** Zero embodied humans must be a correct and complete world | criteria 8 and 9 are properties of absence; a physical ceiling is a projection policy from the player-interest rule, not a foundation claim |
 
 The contract explicitly does **not** claim a million simultaneously physical or pathfinding humans, a
@@ -382,12 +393,12 @@ million identities, so that world needs a multi-gigabyte heap even though the wo
 
 | | |
 | --- | --- |
-| **Roadmap** | Roadmap I — Foundation of a Living World (`ACTIVE`; every exit-gate criterion `MET`, era freeze pending as the next act) |
-| **Campaign** | Roadmap I / Campaign E — Demographic Truth and Scale (`COMPLETE / FROZEN`) |
-| **Slice** | E4.3 — the growth rule's fate: `COMPLETE` |
-| **Next slice** | Roadmap I / Campaign F, slice F5 — durability at the era's target scale: `NOT BEGUN`, deferred by threshold, its declared target in [§9a](#9a-the-target-scale-contract) |
-| **Also open** | nothing in Campaign E; the era's exit gate is fully satisfied ([§9](#9-the-roadmap-i-exit-gate)) |
-| **Last checkpoint** | `aaba705` — "Make the identities the population, and reconcile every count as the world loads." (E4.2), with this checkpoint's hardening, documentation and real-server record uncommitted at the time of writing |
+| **Roadmap** | Roadmap I — Foundation of a Living World (`COMPLETE / FROZEN`; see [§10a](#10a-the-roadmap-i-freeze-record)) |
+| **Campaign** | Roadmap I / Campaign F — Engine Scale and Durability (`COMPLETE / FROZEN`) |
+| **Slice** | F5 — durability at the era's target scale: `COMPLETE / FROZEN` |
+| **Next slice** | **none.** Roadmap I has no open slice, and Roadmap II is not designed or authorized ([§10a](#10a-the-roadmap-i-freeze-record)) |
+| **Also open** | nothing. Every campaign is closed and the era's exit gate is fully satisfied ([§9](#9-the-roadmap-i-exit-gate)) |
+| **Last checkpoint** | `2cef9e2` — "Retire the last rule that moved a population with nobody behind it, and freeze Campaign E." (E4.3), with this checkpoint's freeze evidence, measurements and real-server record uncommitted at the time of writing |
 
 **The question E4.1 answered, E4.2 made true, and E4.3 completed:**
 
@@ -414,9 +425,161 @@ The audit answered it: the step had no remaining legitimate outcome-authoritativ
 would need a demographic policy this era does not authorize — see [§11](#11-what-roadmap-i-does-not-authorize).
 The consequence is pinned rather than assumed: `SettlementPopulationAuthorityTest` runs seven identities
 through a simulated year and proves the count does not move, `DemographicTransactionTest` proves every
-refusal leaves both truths unchanged, and the schema did not move. **The next architectural question is
-F5** — durability at the era's declared target scale — whose threshold is named in
-[§12](#12-deferred-by-measurement-or-threshold).
+refusal leaves both truths unchanged, and the schema did not move.
+
+**The question F5 answered** was not a design question at all — it was whether the foundation the six
+campaigns built is still the foundation the era claimed, measured against the era's own declared target
+scale after every one of them landed. It is, and the record of that act is [§10a](#10a-the-roadmap-i-freeze-record).
+
+## 10a. The Roadmap I freeze record
+
+**Status: COMPLETE / FROZEN, as of the checkpoint below.** A roadmap that ends by ceasing to be edited
+is indistinguishable from one that was abandoned, so the closing act is recorded rather than implied.
+F5 was a *verification and governance* slice: it added no feature, changed no subsystem, cadence, index
+or schema, and its whole output is the evidence that the claims already made are still true of the code
+the era closes with — plus this record of them, caveats included.
+
+| | |
+| --- | --- |
+| **Era** | Roadmap I — Foundation of a Living World |
+| **Thesis** | Make civilization logically real and independently alive before making it big |
+| **Exit gate** | fifteen of fifteen criteria `MET` ([§9](#9-the-roadmap-i-exit-gate)), re-checked at the close rather than assumed from the slices |
+| **Closed by** | F5 — durability at the era's target scale: the target-scale claims re-measured and the whole foundation composed, after every campaign had landed |
+| **Last stamped checkpoint** | `2cef9e2` (E4.3). This checkpoint's own hash is stamped into [Appendix A](#appendix-a--the-reconstruction-every-checkpoint-by-campaign-and-slice) by the revision *after* it, because a commit cannot contain its own hash |
+
+### The campaigns, finally
+
+| Campaign | Thesis in one line | Slices | Final status |
+| --- | --- | --- | --- |
+| A — Simulation Kernel and Authority | rules testable without the game, one clock, one writer, a file versioned from the first release | A1–A4 | COMPLETE / FROZEN |
+| B — Persistent Humanity | a person is a logical identity, and the entity is one optional projection of them | B1–B6 | COMPLETE / FROZEN |
+| C — The Built World | a building is a logical fact whose blocks are optional, bounded, resumable work | C1–C5 | COMPLETE / FROZEN |
+| D — A Living Settlement Economy | a settlement can hold, produce, spend and divide an accounted quantity exactly, with nothing loaded | D1–D7 | COMPLETE / FROZEN |
+| E — Demographic Truth and Scale | which of two statements about who is present is authoritative, and how identities scale | E1–E3, E4.1–E4.3 | COMPLETE / FROZEN |
+| F — Engine Scale and Durability | the file and the measurements are engineering surfaces with the same standing as the model | F1–F5 | COMPLETE / FROZEN |
+
+Each campaign's **frozen surface** is stated beside it in [§5](#5-campaigns), and this table only closes
+them: no frozen surface was reopened to reach this freeze, and every slice above arrived as a decision
+with a test rather than as a detail.
+
+### The declared target, and what it is a claim about
+
+[§9a](#9a-the-target-scale-contract) declares it and this record does not restate the numbers. Three
+things about it are worth repeating, because they are the ways it gets misread:
+
+- It is a claim about **persistent logical identity** — a million `Person` records in one world — and
+  about the workloads Roadmap I actually measured. It is **not** a claim about a million simultaneously
+  physical, pathfinding or fully-detailed humans, and physical embodiment has no declared target at all:
+  a world with zero embodied humans is correct and complete.
+- It is a claim about **normal prepared persistence** keeping the authoritative thread inside the 50 ms
+  budget: 5.40 ms of request and 994 µs of promotion at the target, 11% of the budget, with the
+  preparation itself on a bounded worker ([PERFORMANCE.md](PERFORMANCE.md#the-roadmap-i-freeze-re-run-f5)).
+- It is **not** a claim of a ≤ 50 ms synchronous full-file save. The synchronous fallback is a
+  different operating mode, costs ≈ 12 s at the target, and exists so that a flush with nothing fresh
+  prepared commits the *current* world rather than a stale one. Correctness over latency, chosen
+  explicitly, counted on the status line, and stated in
+  [PERSISTENCE.md](PERSISTENCE.md#the-two-operating-modes-and-only-one-of-them-is-the-target).
+
+### Measured guarantees
+
+What the era can be held to, each with the evidence that establishes it rather than with a mechanism
+that exists. The full list is the fifteen criteria ([§9](#9-the-roadmap-i-exit-gate)); these are the
+ones a future era is most likely to lean on:
+
+| Guarantee | Established by |
+| --- | --- |
+| The logical world is authoritative and correct with nothing loaded | criteria 2, 8; every D-pass and every freeze run on a server that loaded nothing |
+| One authoritative human-population model: no time, drift, capacity or shortage moves a count without a `Person` moving with it | criteria 1, 2, 5; `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest` |
+| A whole logical operation is durable all-or-nothing, and a save cannot capture a partially applied one | criterion 6; one compound file, one atomic rename, the crash table in [PERSISTENCE.md](PERSISTENCE.md#what-a-crash-leaves) |
+| The authoritative thread's work per flush stays inside its declared budget at the target | criterion 7; the F5 re-run, 5.40 ms + 994 µs against 50 ms |
+| An older prepared generation can never become authoritative over a newer committed one | [ADR-0033](adr/0033-prepared-monolithic-persistence.md); four pinned tests in `SimulationPersistenceServiceTest` |
+| A failed preparation leaves the previous file valid and does not disable the fallback | `SimulationPersistenceServiceTest`, `CodecSavePreparer` failure cases |
+| Bulk identity creation is linear at the target, and invents nothing | criterion 3; the million-identity cohort, 383 / 246 ms |
+| The foundation composes: the five production subsystems, thirty days, no drift, and a restart that is invisible | `WorldCompositionTest`; the F5 real-server pass in [TESTING.md](TESTING.md#the-roadmap-i-freeze-pass-on-a-real-server-2026-09-27) |
+
+### Known limitations carried into the freeze
+
+Named here so that a future reader inherits them rather than rediscovering them, and so nobody reads a
+frozen contract as a promise it never made:
+
+- **The file is monolithic and every save rewrites all of it.** Write amplification grows with the
+  world: one occupation change rewrites a 22.78 MB document at a million identities. Deterministic
+  sharding is researched, recommended, and **not implemented**; it is deferred on a recorded trigger
+  ([§12](#12-deferred-by-measurement-or-threshold), [ADR-0031](adr/0031-persistence-scale.md)).
+- **The background preparation is expensive at the target** — 17.2 s of validation, encode, gzip and
+  forced write per generation, on a worker rather than on the server thread. That is the design working;
+  it is also why an autosave interval cannot be shortened arbitrarily.
+- **The synchronous fallback is very expensive at the target** — ≈ 12 s, one full preparation on the
+  calling thread — and it is the price of never committing a stale world. Its frequency is reported, so
+  a world living in it is visible.
+- **Prepared candidate memory is the binding resource.** A prepared document is a transient 1,271 MiB
+  beside a ~402 MiB world at a million identities, which is why the recorded prepared runs need a
+  multi-gigabyte heap. Streaming the save instead of building a whole NBT tree is deferred on exactly
+  this trigger.
+- **`WorldHistory.all()` is still a defensive copy and is the capture's whole non-constant part** —
+  3.9 ms of the 4.47 ms request at a million facts. It is the first recorded item that would update
+  [ADR-0033](adr/0033-prepared-monolithic-persistence.md), and it was deliberately not optimized here.
+- **Person storage is object-heavy at million scale** — ≈ 420 B per identity in the realistic mixture,
+  402 MiB retained for a million. Sparse or packed storage is deferred, and ADR-0030 shows the layout is
+  not the ontology.
+- **One million is a capacity target, not an instruction.** It is not a licence to run every future
+  subsystem over all million `Person` records; the era's own finding is that a day scales with
+  households, settlement structure and living members, not with identity count, and that "state is not
+  a system" is what keeps an ordinary tick free. **Future systems must preserve the multi-rate,
+  hierarchical shape** — coarse cadences, derived indexes, batched whole-world commits, and no per-tick
+  scan over the population.
+- **Physical embodiment scale is intentionally unspecified**, and no loaded chunk, entity or player is
+  required for any logical truth.
+- **No demographic policy exists.** Nothing is born, dies, ages, migrates or founds people on its own:
+  every demographic change is an operator or a future era's deliberate transaction, and a settlement
+  founded empty stays empty until someone creates a `Person`.
+- **The settlement→`Person` index, a batched founding operation and history paging are all deferred on
+  recorded triggers** ([§12](#12-deferred-by-measurement-or-threshold)), not forgotten.
+
+### What the freeze pass attacked
+
+Recorded because a freeze that was never attacked is a preference. Each of these was tried against the
+repository's evidence, and each failed to produce a counterexample:
+
+| Attack | Why it fails |
+| --- | --- |
+| Can a human exist without a `Person`? | The count is a projection of the living identities, its only two writers are the identity commits and the load reconciliation, and a change with no identity behind it is refused rather than clamped. E4.1 also established that the historical unnamed gaps were stale aggregate claims, not people to backfill (`SettlementPopulationAuthorityTest`, `DemographicTransactionTest`). |
+| Can population change without a `Person` transition? | No production path moves it: a year of logical days changes nothing, a real server crossed a day boundary with the count unchanged, and the retired daily step is gone from the build. |
+| Can an unloaded region stop being real? | No subsystem calls `WorldView` at all; the composed soak runs every production subsystem on a view that throws from both methods. |
+| Can physical state overwrite canonical logical truth? | Projection is additive, conflict-preserving and one-way ([ADR-0011](adr/0011-building-projection.md), [0013](adr/0013-batched-projection-apply.md), [0019](adr/0019-semantic-person-location.md)); no writeback path exists. |
+| Can persistence publish an older generation over a newer one? | Stamped candidate paths, conditional publication and supersession-by-deletion, each pinned in `SimulationPersistenceServiceTest` ([ADR-0033](adr/0033-prepared-monolithic-persistence.md)). |
+| Can `/save-all` return success without the intended durability? | The hook runs inside `ServerLevel.save`, so `saveAllChunks` cannot return before the commit; observed on a real server with `1 promoted, 0 prepared on the flushing thread, 0 failed`. |
+| Can ordinary preparation stall the server thread past the budget? | It runs on a bounded worker, and the authoritative thread's share is the capture: 5.40 ms at the declared target against 50 ms. |
+| Can a million identities introduce an unmeasured quadratic ordinary path? | The measured ordinary paths at the target are a 0.09 µs quiet tick, a 1,059.8 ms day boundary and a 4.47 ms capture; the two quadratic shapes that exist are named, measured and deferred rather than hidden ([§12](#12-deferred-by-measurement-or-threshold)). |
+| Can an old schema fabricate history? | Migrations stamp a version and carry the payload forward; every step invents nothing, and the load-time population reconciliation recomputes a derived value rather than recording an event (`SimulationDataMigrationsTest`, `PopulationReconciliationTest`). |
+| Can a failed transaction partially become canonical? | Each demographic transaction publishes by replacing whole immutable snapshots in one commit, and the refusal tests assert that creation, cohort, birth and death each leave both truths exactly as they were. |
+| Do the documents claim more than the evidence establishes? | The freeze re-read every claim in this file, [PERFORMANCE.md](PERFORMANCE.md), [PERSISTENCE.md](PERSISTENCE.md) and [TESTING.md](TESTING.md) against the measurement or test behind it, corrected the ones that had drifted (the criterion 5 caveat, the retired growth step's surviving mentions, `ResourceAccountingTest`'s stale test name) and stated the two operating modes and the documented limits rather than leaving them to be inferred. |
+
+### The reopening rule, restated for this era
+
+**Roadmap I is closed by default.** A frozen campaign or slice reopens only on concrete evidence of one
+of the five conditions in [§8](#8-freeze-and-the-only-reasons-a-frozen-surface-reopens) — a correctness
+defect, a broken invariant, a scalability failure against an applicable declared contract, a
+persistence or migration failure, or a later subsystem proving the abstraction insufficient. A cleaner
+looking design is not evidence. Any reopening must name the affected campaign and slice, the evidence,
+the smallest change that resolves it, and what re-verification it owes.
+
+This applies to the era as a whole as well, and a future era inherits the corresponding permissions: it
+may build *around* the frozen surfaces freely, may depend on their published meanings, and may not
+bypass them — an adapter may not write canonical state, a worker may not own truth, a projection may not
+write back over a logical record, and a new persistence mechanism must reuse the capture → prepare →
+commit boundary rather than inventing a parallel one.
+
+### The final checkpoint, and what happens next
+
+**Roadmap II — Living Civilization — is NOT YET DESIGNED and NOT AUTHORIZED.** Its destination is
+sketched in [§14](#14-roadmap-ii) and nothing else about it is decided: not its sequence, not its
+slices, not its gate. Designing it here would be exactly the "solve tomorrow's bottleneck" mistake
+[§7](#7-the-central-laws-of-roadmap-i) law 17 forbids, and it would be designed against assumptions
+this era's evidence has not tested. Its first input is whatever the evidence of a living world demands.
+
+**The next governance step after this freeze is to design Roadmap II**, and the first thing that
+design owes is a reading of this record's known limitations rather than a feature list.
 
 ## 11. What Roadmap I does not authorize
 
@@ -550,7 +713,8 @@ slice's claim and this table disagree, the table is the record and the claim is 
 | 37 | `c60d355` | Cohort identity creation | E3 |
 | 38 | `0b8ca76` | Roadmap I itself, reconstructed from the record | — (documentation only) |
 | 39 | `aaba705` | The population authority transition | E4.2 |
-| 40 | *(stamped by the next appendix revision)* | Demographic authority hardening and the Campaign E freeze | E4.3 |
+| 40 | `2cef9e2` | Demographic authority hardening and the Campaign E freeze | E4.3 |
+| 41 | *(stamped by the next appendix revision)* | The Roadmap I freeze: the foundation composed, the target re-measured, and the era closed | F5 |
 
 Row 38 added **this document**, which is documentation only: no production behaviour, no schema, no
 command and no test. A checkpoint whose work is a decision or an audit rather than a mechanism may have no
@@ -559,11 +723,12 @@ row of its own — E4.1 is one — and is then recorded in its ADR
 [§10](#10-current-position-2026-09-27) saying where the era stands. A missing row is a reason to look in
 the ADR, not evidence that nothing happened.
 
-**The appendix trails by one checkpoint, and row 40 is why it has to.** A row carries its commit's hash,
+**The appendix trails by one checkpoint, and row 41 is why it has to.** A row carries its commit's hash,
 and a commit's hash cannot be written into a file that commit contains — so the row for a checkpoint is
-stamped by the revision that follows it, exactly as row 39 was stamped by the revision after it. Row 40
-therefore names E4.3 and will carry its hash from the next documentation change onward. A reader looking
-for this checkpoint's hash before then finds it in the repository's history, not here.
+stamped by the revision that follows it, exactly as row 40 was stamped by the revision after it. Row 41
+therefore names F5, the checkpoint that froze this era, and will carry its hash from the next
+documentation change onward — which is also the revision that will have to touch this file to stamp it.
+A reader looking for the freeze's own hash before then finds it in the repository's history, not here.
 
 ## Appendix B — what each campaign owns, in one line
 

@@ -157,7 +157,7 @@ Each of these has at least one test that fails if the property is broken.
 | A settlement that predates resource accounting migrates with an empty ledger, and no population, capacity, building, occupation, age or founding tick is used to infer a stockpile | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
 | An unknown resource name, a negative quantity and a repeated kind each make the file unreadable rather than being repaired | `SimulationDataCodecTest` |
 | Nothing but a resource operation moves a resource: births, deaths, households, occupations, placements, the work routine, population and drift leave a ledger untouched and record no history fact | `ResourceAccountingTest` |
-| Population growth does not depend on `FOOD`: a settlement holding a million and one holding none grow at the same rate, and nothing spends food | `ResourceAccountingTest` |
+| Food neither feeds nor grows anybody: a settlement holding a million food and one holding none are identical after five days — neither has gained a person — and nothing spends food | `ResourceAccountingTest` |
 | Food production is `min(laborTerm, capacityTerm)` in whole numbers, overflow is refused rather than saturated, and the result is never negative | `FoodProductionTest` |
 | A productive worker exists, is alive, belongs to the settlement and holds `LABORER` — and needs no `AT_WORK` location, no materialization and no loaded chunk | `FoodProductionTest` |
 | A craftsman is not a producer and a dead laborer contributes nothing, under a rule stated rather than implied by the formula | `FoodProductionTest` |
@@ -237,6 +237,7 @@ Each of these has at least one test that fails if the property is broken.
 | **Gameplay is independent of count drift**: two worlds with identical identities and counts 195 apart — injected through the reconciliation API, because no production path can produce a divergence any more — produce identical harvests, demand, allocation, food security, food-stress counts, labor and coverage buckets, and only the number and the gap differ | `SettlementPopulationAuthorityTest.twoWorldsWithDifferentCountsProduceIdenticalOutcomes` |
 | **Founding is not a demographic act**: a founded settlement holds nobody and reads a population of zero, and the founding fact records the same; `INITIAL_POPULATION` survives only as what a file with no population field decodes to, and the load replaces it | `SettlementTest`, `DemographicTransactionTest`, `SimulationDataRoundTripTest` |
 | **The legacy growth step is gone, and the count cannot move without a Person**: a year of logical days with no demographic event leaves `Settlement.population` exactly where it was and the identities unchanged, a save/reload of that world needs zero correction, and a change that would take a count below zero is refused rather than clamped | `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `SimulationDataRoundTripTest` |
+| **The five production subsystems compose**: thirty logical days with all of them registered leave every settlement's count equal to its living identities and its gap at zero after every day, every subsystem has visibly done its work, and a world saved and restarted halfway through reaches the same future as one that was never interrupted | `WorldCompositionTest` |
 | A cohort raises its settlement's count by exactly its own size — and that is the whole of its demographic effect: the name, capacity and ledger are untouched, nobody is quietly householded, no home is invented, no fact is recorded, and a refused cohort moves no count and consumes no identity | `PersonCohortTest`, `DemographicTransactionTest` |
 | Creating a cohort is one bounded commit that allocates ids in request order and refuses the whole batch on an unknown settlement or an invalid name without consuming an identity or creating a member — and it creates identity and nothing else: no birth time, parent, spouse, household, home, occupation, projection or historical fact | `PersonCohortTest`, `MeasureCohortCreationCostTest` |
 | Settlements never mix identities or membership; insertion order and shuffled restore order produce equal coverage; a save and reload produce an identical view; deriving the view five times rewrites no settlement, person or household and records no fact | `DemographicCoverageTest` |
@@ -369,6 +370,15 @@ the only layer that stays fast as the simulation grows.
 The properties currently pinned:
 
 - the clock advances exactly one tick per tick, and a restored clock neither repeats nor skips;
+- **the foundation composes, rather than only passing one feature at a time**: the five subsystems the
+  server registers, in the server's order, run for thirty logical days over a world with buildings,
+  households, occupations and a store, and after *every* one of those days each settlement's count
+  still equals its living identities with a zero gap; construction finishes on its own hourly cadence,
+  drift moves capacity on its ten-day one, the routine walks the eligible workers out and back on the
+  phase boundaries, harvest and consumption both run and exactly balance — and history gains not one
+  fact, because ordinary state is not an event; and a world saved and restarted halfway through
+  reaches exactly the same thirtieth day as one that was never interrupted, with the load reporting
+  nothing to correct (`WorldCompositionTest`);
 - **resource accounting is honest arithmetic**: exact credit and debit, a spent-to-zero quantity is
   legal and readable, an overdraft and an overflow and a non-positive amount are all refused, and
   every refusal leaves the settlement record unchanged because the ledger is finished before the
@@ -1634,6 +1644,51 @@ server's final `save-all` committed synchronously for the documented reason
 
 `world-coverage` was left in place with its prepared candidates and both logs; `server.properties` was
 restored to `world`.
+
+### The Roadmap I freeze pass, on a real server (2026-09-27)
+
+Two further boots on the same `world-coverage` copy, after the E4.3 run above, headless with nobody
+connected and driven over RCON. This is the era's closing run: it exists to check that a foundation
+whose every campaign is finished still loads, advances, persists, restarts and stays silent about
+things that are not defects. The file was backed up first (`f5-simulation.dat.before`).
+
+- **It loaded as the schema it was written at.** `data schema v20` in the save state, `v20 written by
+this build`, and no `Upgraded simulation data` line anywhere in either boot. Four settlements, 174
+persons, 3 households, 14 historical facts, and **five** subsystems — `subsistence-drift,
+building-construction, work-routine, food-production, household-consumption`.
+- **It needed no demographic correction.** `... population correction(s)=0 ...` on both boots, with
+`Aquileia` reading `39 of 198 supported` against 39 living identities and a representation gap of 0.
+This is the same world E4.3 left, and it is still internally consistent after everything that landed.
+- **Logical time advanced with nothing loaded and changed nothing about who exists.** Tick 601597 →
+605733 → 605903, roughly four thousand ticks of an in-game day with no player, no entity and no chunk
+anywhere near it: `174 person(s)` throughout, the same 14 facts, the same coverage. **Time is not a
+demographic force**, observed on a running server rather than in a fixture.
+- **Prepared persistence operated on the normal path.** Three generations were requested and three
+prepared in the background; `/save-all` committed them with
+`persistence writes: 1 promoted, 0 prepared on the flushing thread, 0 failed`, and the log line is
+`Simulation file committed at tick 605737 by promoting a prepared file (generation 3)`. A second
+`/save-all` immediately afterwards changed nothing — already durable — and `Saved the game` was the
+truth both times.
+- **The degraded path appeared exactly where the contract says it does, and said so.** On shutdown the
+log reads `committed at tick 606019 by a synchronous preparation, because nothing fresh was prepared
+(generation 5)`: the world had requested a generation after the last flush, the worker had not
+finished it, and shutdown chose correctness over latency rather than committing a world one generation
+old. The second boot's shutdown did the same at tick 606416. **Neither is a defect and neither is
+hidden** — they are the mode [PERSISTENCE.md](PERSISTENCE.md#the-two-operating-modes-and-only-one-of-them-is-the-target)
+names, and they are cheap here only because this world's file is 1.8 kB; at the era's declared target
+the same path is the ≈12 s one in [PERFORMANCE.md](PERFORMANCE.md#the-roadmap-i-freeze-re-run-f5).
+- **No candidate ever became authority.** After both boots the data directory holds exactly one file,
+`simulation.dat`, and a search of the whole run tree finds no `simulation.dat.*.prepared` and no
+`.fallback` anywhere. A prepared generation is a candidate until a flush renames it, and debris is
+reclaimed rather than read.
+- **A restart restored the same logical truth.** The second boot came up at tick 606019 with `4
+settlement(s), 174 person(s), 3 household(s), 14 historical fact(s)`, the same five subsystems, the
+same `39 of 198 supported` against 39 living identities, and `population correction(s)=0` — including
+on a third read of the same file after a `/save-all` with nothing requested, which committed nothing
+because nothing had changed.
+
+`server.properties` was restored to `world`; the world copy, its file and both logs were left in place
+beside the backup taken before the run.
 
 ## What these layers have already caught
 

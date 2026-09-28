@@ -100,7 +100,8 @@ neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence code
 docs/adr/     architecture decision records 0001–0035 (the platform, module boundaries and
               persistence first, then one record per decision since; see docs/adr/ for the
               current list — it is authoritative and never rewritten)
-docs/         ROADMAP.md (the era we are in: campaigns, slices, exit gate, what is authorized),
+docs/         ROADMAP.md (the era layer: Roadmap I is COMPLETE / FROZEN, with its campaigns,
+              slices, exit gate, freeze record and what is authorized),
               ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -110,7 +111,8 @@ AGENTS.md     hard rules for coding agents
 ```
 
 Start with [docs/ROADMAP.md](docs/ROADMAP.md) for what the project is building in which order and
-what would count as finished, then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the
+what would count as finished — `Roadmap I` is closed and frozen, and `Roadmap II` is not yet designed
+or authorized — then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the
 principles and labels every claim as current, north star, or research. The [ADRs](docs/adr/) are the
 authority on *why* and are never rewritten.
 

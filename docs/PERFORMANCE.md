@@ -44,9 +44,12 @@ is asked ([ADR-0035](adr/0035-demographic-authority.md), [ROADMAP.md §9a](ROADM
 | Server-thread stall budget | **≤ 50 ms** of server-thread work per flush, and **≤ 1%** (600 ms) of the 60 s autosave interval for a whole save's server-thread share — the two triggers [ADR-0031](adr/0031-persistence-scale.md) already named |
 | Physical embodiment target | **none.** Zero embodied humans is a correct, complete world |
 
-Measured at the capacity target, the flush costs 4.47 ms (capture plus handoff) against a 50 ms budget,
-and one promotion 1.03 ms. The contract claims no figure on weaker hardware and no million
-simultaneously physical humans.
+Measured at the capacity target in two recorded runs, the flush costs **4.47 ms and 5.40 ms** (capture
+plus handoff) against a 50 ms budget, and one promotion 1.03 ms and 994 µs. That is the **prepared**
+path: a flush with nothing fresh prepared takes the synchronous fallback instead, which is a different
+operating mode at ≈ 11–12 s ([PERSISTENCE.md](PERSISTENCE.md#the-two-operating-modes-and-only-one-of-them-is-the-target)),
+and no claim here is about a synchronous full-file save inside 50 ms. The contract claims no figure on
+weaker hardware and no million simultaneously physical humans.
 
 ## The environment these numbers came from
 
@@ -2063,6 +2066,51 @@ A world can also see how its own persistence is doing: `/citystates status` repo
 generations plus promoted / fallback / failed counts, so a world where the worker is behind (`prepared`
 behind `requested`) or where every flush is falling back (`fallbacks` growing) is visible rather than
 inferred from a slow save.
+
+### The Roadmap I freeze re-run (F5)
+
+Recorded 2026-09-27 by the same harness, with no development server running, after every campaign's
+work had landed: `MeasurePreparedPersistenceCostTest` at all three identity counts, on the documented
+6 GB worker heap. This is the closing measurement of the era's criterion 7, and it is here to check
+that a claim first measured while Campaign E was still open is still true of the code the era closes
+with. The recorded figures above are kept rather than replaced; the two sets are the same
+measurement at two moments.
+
+| identities | request (capture + handoff) | promote (rename) | prepare (background) | fallback (prepare here + rename) |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | **12.5 µs** (was 15.8) | 823.1 µs (was 922) | 227.5 ms (was 123.5) | 103.3 ms + 643.0 µs (was 132.3 ms) |
+| 100,000 | **105.3 µs** (was 157.7) | 997.2 µs (was 1,034.5) | 1,125.1 ms (was 1,170.2) | 1,086.4 ms + 889.3 µs (was 981.7 ms) |
+| 1,000,000 | **5,401.0 µs** (was 4,467.5) | **994.4 µs** (was 1,025.8) | 17,231.5 ms (was 14,676.4) | 12,107.5 ms + 3,564.8 µs ≈ **12.11 s** (was 10.94 s) |
+
+The reading, stated in the order it matters:
+
+- **The authoritative thread is still well inside the declared budget at the target.** 5.40 ms at a
+million identities against the 50 ms flush budget — 11%, where the recorded run was 9%. The
+progression 12.5 µs → 105.3 µs → 5.40 ms is the capture, and nothing else: the handoff alone is
+sub-microsecond below a million.
+- **The commit is still one rename, and still flat.** 823 µs / 997 µs / 994 µs. A promoted candidate
+costs the same whatever the file weighs, because it is a move rather than a copy, so this column is
+the one the era can state most confidently.
+- **The two larger numbers moved by 1.17× and 1.21×, which is the variance this page already states
+  rather than a regression.** The background preparation (14.7 s → 17.2 s) and the fallback
+  (10.9 s → 12.1 s) are single mutating measurements on a shared machine, and the page's own rule is
+  that such passes vary by 1.2×–1.6× between runs. Both are still the same operations at the same
+  order of magnitude, and the direction of the difference is not attributable to any change in the
+  code the campaigns landed: E4.3 *removed* the only per-day whole-world pass there was.
+- **The fallback is still the fallback.** ≈ 12.1 s for a flush that has nothing fresh prepared, which
+  is one full validation, encode, compression, `force` and write on the calling thread. The era's
+  guarantee is about the *prepared* path; this figure is why the mode is named, measured and
+  counted rather than assumed away.
+
+**One limit of this evidence, recorded rather than glossed.** The service's own synchronous fallback
+branch — `commitForFlush` returning `SYNCHRONOUS` with the real preparer — is asserted through the
+live service at 10,000 and 100,000 identities, where the harness holds the worker out of the way and
+checks what the flush does (it printed `fallbackThroughService=true` at both). At 1,000,000 that
+assertion is deliberately **not** run: it would need a second full generation held alive beside the
+first, and the harness prints `fallbackThroughService=false` for that scale rather than pretending
+otherwise. At a million identities the fallback is measured as its two real steps — the production
+preparer on the calling thread, and the same rename — not end to end through the service. The
+outcome is asserted where it can be and measured where it cannot.
 
 ## What we know is fast, and why
 

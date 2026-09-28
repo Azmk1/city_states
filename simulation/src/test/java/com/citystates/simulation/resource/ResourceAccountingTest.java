@@ -240,10 +240,11 @@ class ResourceAccountingTest {
     }
 
     @Test
-    void populationGrowthDoesNotDependOnFood() {
+    void foodNeitherFeedsNorGrowsAnybodyAndTimeMovesNoPopulation() {
         // Named explicitly because it is the tempting next step and the one this slice refuses. A
-        // settlement with no food at all grows exactly as one holding a mountain of it does, because
-        // subsistence capacity and the resource ledger are two unreconciled numbers.
+        // settlement with no food at all is the same settlement as one holding a mountain of it:
+        // subsistence capacity and the resource ledger are two unreconciled numbers, and since the
+        // legacy aggregate writer was retired there is no rule at all that turns either into people.
         WorldSimulation world = emptyWorld();
         Settlement hungry = world.foundSettlement("Hungry", ANCHOR);
         Settlement stocked = world.foundSettlement("Stocked", ANCHOR);
@@ -255,8 +256,10 @@ class ResourceAccountingTest {
 
         long hungryPopulation = world.settlements().find(hungry.id()).orElseThrow().population();
         long stockedPopulation = world.settlements().find(stocked.id()).orElseThrow().population();
+        assertEquals(0L, hungryPopulation,
+                "a founded settlement holds nobody, and five days of food does not change that");
         assertEquals(hungryPopulation, stockedPopulation,
-                "food is not yet a growth condition, and the two settlements move as one");
+                "food is not a growth condition, and the two settlements stay identical");
         assertEquals(1_000_000L, world.resourceQuantity(stocked.id(), ResourceKind.FOOD),
                 "nor is food spent on anything");
     }
