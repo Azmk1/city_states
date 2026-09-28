@@ -39,6 +39,7 @@ import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -286,9 +287,9 @@ class SimulationDataRoundTripTest {
         simulation.restoreTick(0L);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         List<Person> people = simulation.createPeople(List.of(
-                new PersonDraft("Aulus", SettlementId.of(1L)),
-                new PersonDraft("Berta", SettlementId.of(1L)),
-                new PersonDraft("Corvus", SettlementId.of(1L))));
+                new PersonDraft("Aulus", SettlementId.of(1L), Optional.empty()),
+                new PersonDraft("Berta", SettlementId.of(1L), Optional.empty()),
+                new PersonDraft("Corvus", SettlementId.of(1L), Optional.empty())));
         advanceDays(simulation, 365L);
 
         assertEquals(3L, settlements.all().get(0).population(),

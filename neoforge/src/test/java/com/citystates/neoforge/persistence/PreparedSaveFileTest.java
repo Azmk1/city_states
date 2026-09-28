@@ -143,7 +143,7 @@ class PreparedSaveFileTest {
     @Test
     void aBirthSurvivesAPreparedFileWhole() {
         Fixture fixture = fixture();
-        fixture.simulation.birthPerson("Newborn", fixture.first, fixture.second, fixture.household);
+        fixture.simulation.birthPerson("Newborn", Optional.empty(),  fixture.first, fixture.second, fixture.household);
         SimulationSnapshot snapshot = fixture.simulation.captureSnapshot();
         Path file = directory.resolve("simulation.dat");
 

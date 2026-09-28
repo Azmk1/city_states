@@ -42,6 +42,7 @@ import com.citystates.simulation.settlement.Settlements;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.arguments.LongArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
@@ -253,12 +254,15 @@ class SimulationCommandsTest {
         CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
 
         for (String command : List.of(
-                "citystates person create Lucia 1",
-                "citystates person cohort Citizen 1 50",
+                "citystates person create Lucia 1 female",
+                "citystates person create Lucia 1 intersex",
+                "citystates person create Lucia 1 unknown",
+                "citystates person cohort Citizen 1 50 unknown",
                 "citystates person info 1",
                 "citystates person parent 3 1",
                 "citystates person spouse 1 2",
-                "citystates person birth Giulia 1 2 1",
+                "citystates person birth Giulia female 1 2 1",
+                "citystates person birth Giulia unknown 1 2 1",
                 "citystates person die 1",
                 "citystates person materialize 1 8 64 8",
                 "citystates person dematerialize 1")) {
@@ -267,12 +271,39 @@ class SimulationCommandsTest {
         }
 
         CommandContext<CommandSourceStack> context = dispatcher
-                .parse("citystates person birth Giulia 1 2 3", source)
+                .parse("citystates person birth Giulia male 1 2 3", source)
                 .getContext().build("citystates person birth");
         assertEquals("Giulia", StringArgumentType.getString(context, "name"));
+        assertEquals("male", StringArgumentType.getString(context, "sex"));
         assertEquals(1L, LongArgumentType.getLong(context, "firstParent"));
         assertEquals(2L, LongArgumentType.getLong(context, "secondParent"));
         assertEquals(3L, LongArgumentType.getLong(context, "household"));
+    }
+
+    /**
+     * The biological classification is a required argument on every person-creating command, and
+     * omitting it is a parse error rather than a silent default.
+     *
+     * <p>The alternative - an omitted argument meaning unknown - reads as though the model had
+     * decided, and a decision this model must not make on a caller behalf is exactly what the field
+     * exists to prevent. An operator who does not know says `unknown`, which is a word the parser
+     * accepts and the model records as an absent fact.
+     */
+    @Test
+    void aCreationCommandWithoutABiologicalClassificationDoesNotParse() {
+        CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+        dispatcher.register(SimulationCommands.root());
+        CommandSourceStack source = sourceWith(LevelBasedPermissionSet.forLevel(PermissionLevel.GAMEMASTERS));
+
+        for (String command : List.of(
+                "citystates person create Lucia 1",
+                "citystates person cohort Citizen 1 50",
+                "citystates person birth Giulia 1 2 3")) {
+            // Executing an unparseable command is what raises the syntax error, and a command that
+            // does not parse never runs, so this creates nothing.
+            assertThrows(CommandSyntaxException.class, () -> dispatcher.execute(command, source),
+                    command + " must not parse without a stated biological classification");
+        }
     }
 
     @Test
@@ -465,11 +496,11 @@ class SimulationCommandsTest {
     void inspectShowsTheDemographicCoverageWithTheCountMatchingTheIdentities() {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
-        Person member = simulation.createPerson("Aulus", id);
+        Person member = simulation.createPerson("Aulus", id, Optional.empty());
         Household household = simulation.createHousehold(id);
         simulation.addHouseholdMember(household.id(), member.id());
-        simulation.createPerson("Berta", id);
-        PersonId dead = simulation.createPerson("Corvus", id).id();
+        simulation.createPerson("Berta", id, Optional.empty());
+        PersonId dead = simulation.createPerson("Corvus", id, Optional.empty()).id();
         simulation.recordLogicalDeath(dead);
 
         String text = String.join("\n", SimulationCommands.inspectLines(simulation, id));
@@ -506,7 +537,7 @@ class SimulationCommandsTest {
                         Buildings.empty(), Households.empty()),
                 List.of());
         for (int index = 1; index <= 5; index++) {
-            simulation.createPerson("P" + index, id);
+            simulation.createPerson("P" + index, id, Optional.empty());
         }
         advanceDays(simulation, 3L);
 
@@ -527,9 +558,9 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         Household shortHousehold = simulation.createHousehold(id);
-        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("A", id).id());
-        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("B", id).id());
-        simulation.createPerson("C", id);
+        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("A", id, Optional.empty()).id());
+        simulation.addHouseholdMember(shortHousehold.id(), simulation.createPerson("B", id, Optional.empty()).id());
+        simulation.createPerson("C", id, Optional.empty());
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(shortHousehold.id(), 2L, 1L)));
 
@@ -551,7 +582,7 @@ class SimulationCommandsTest {
     @Test
     void personInfoShowsLogicalIdentitySettlementAndProjectionEpoch() {
         WorldSimulation simulation = grownWorld();
-        var created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var created = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         var materialized = simulation.materializePerson(created.id());
 
         String active = String.join("\n", SimulationCommands.personInfoLines(simulation, created.id()));
@@ -586,9 +617,9 @@ class SimulationCommandsTest {
     @Test
     void personInfoReportsParentsChildrenAndSymmetricSpouseIds() {
         WorldSimulation simulation = grownWorld();
-        var parent = simulation.createPerson("Parent", SettlementId.of(1L));
-        var child = simulation.createPerson("Child", SettlementId.of(1L));
-        var spouse = simulation.createPerson("Spouse", SettlementId.of(1L));
+        var parent = simulation.createPerson("Parent", SettlementId.of(1L), Optional.empty());
+        var child = simulation.createPerson("Child", SettlementId.of(1L), Optional.empty());
+        var spouse = simulation.createPerson("Spouse", SettlementId.of(1L), Optional.empty());
         simulation.assignParent(child.id(), parent.id());
         simulation.establishSpouse(spouse.id(), parent.id());
 
@@ -676,12 +707,12 @@ class SimulationCommandsTest {
     @Test
     void aBirthShowsInThePersonsInfoAndInTheSettlementsHistory() {
         WorldSimulation simulation = grownWorld();
-        Person first = simulation.createPerson("Lucia", SettlementId.of(1L));
-        Person second = simulation.createPerson("Marco", SettlementId.of(1L));
+        Person first = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        Person second = simulation.createPerson("Marco", SettlementId.of(1L), Optional.empty());
         Household household = simulation.createHousehold(SettlementId.of(1L));
         simulation.addHouseholdMember(household.id(), first.id());
 
-        Person born = simulation.birthPerson("Giulia", first.id(), second.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  first.id(), second.id(), household.id());
 
         String person = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
         assertTrue(person.contains("parents: " + first.id().value() + ", " + second.id().value()), person);
@@ -712,7 +743,7 @@ class SimulationCommandsTest {
     @Test
     void aLogicalDeathShowsInThePersonsInfoAndTheSettlementsHistory() {
         WorldSimulation simulation = grownWorld();
-        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         simulation.restoreTick(121_000L);
 
         assertTrue(simulation.recordLogicalDeath(lucia.id()),
@@ -813,8 +844,8 @@ class SimulationCommandsTest {
     @Test
     void householdInfoShowsMembershipInOrderAndTheHome() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
-        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -853,7 +884,7 @@ class SimulationCommandsTest {
     @Test
     void householdRepliesStateWhatChangedAndWhatTheHouseholdNowHolds() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
 
         String created = String.join("\n",
                 SimulationCommands.createdHouseholdLines(simulation.createHousehold(SettlementId.of(1L))));
@@ -914,7 +945,7 @@ class SimulationCommandsTest {
     @Test
     void placingAPersonRepliesWithTheLocationAndNoCoordinates() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -950,7 +981,7 @@ class SimulationCommandsTest {
     @Test
     void placingAPersonAtWorkNamesTheBuildingTheOccupationAlreadyNames() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -980,8 +1011,8 @@ class SimulationCommandsTest {
     @Test
     void theRoutineLineSaysThePhaseAndWhySomebodyIsNotInIt() {
         WorldSimulation simulation = grownWorld();
-        var employed = simulation.createPerson("Employed", SettlementId.of(1L));
-        var jobless = simulation.createPerson("Jobless", SettlementId.of(1L));
+        var employed = simulation.createPerson("Employed", SettlementId.of(1L), Optional.empty());
+        var jobless = simulation.createPerson("Jobless", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -1008,8 +1039,8 @@ class SimulationCommandsTest {
     @Test
     void thePlacementCommandsRefuseADeadPersonBecauseTheCoreRefusesThem() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
-        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -1064,7 +1095,7 @@ class SimulationCommandsTest {
     @Test
     void assigningAnOccupationRepliesWithTheRoleAndSaysNothingPhysicalChanged() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         simulation.assignOccupation(lucia.id(), Occupation.laborer(building.id()));
@@ -1095,8 +1126,8 @@ class SimulationCommandsTest {
     @Test
     void theOccupationCommandsRefuseADeadPersonBecauseTheCoreRefusesThem() {
         WorldSimulation simulation = grownWorld();
-        var worker = simulation.createPerson("Worker", SettlementId.of(1L));
-        var neverWorked = simulation.createPerson("Widow", SettlementId.of(1L));
+        var worker = simulation.createPerson("Worker", SettlementId.of(1L), Optional.empty());
+        var neverWorked = simulation.createPerson("Widow", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         simulation.assignOccupation(worker.id(), Occupation.laborer(building.id()));
@@ -1125,9 +1156,9 @@ class SimulationCommandsTest {
     @Test
     void theLaborSummaryCountsLivingPeopleAndSaysSo() {
         WorldSimulation simulation = grownWorld();
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
-        var marco = simulation.createPerson("Marco", SettlementId.of(1L));
-        var giulia = simulation.createPerson("Giulia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        var marco = simulation.createPerson("Marco", SettlementId.of(1L), Optional.empty());
+        var giulia = simulation.createPerson("Giulia", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(100, 200), 70);
         simulation.assignOccupation(lucia.id(), Occupation.laborer(building.id()));
@@ -1160,7 +1191,7 @@ class SimulationCommandsTest {
 
         assertTrue(statusOf(simulation).contains("households: 0 (none)"), statusOf(simulation));
 
-        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
+        var lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         var building = simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L),
                 WorldPosition.overworld(0, 0), 64);
         var household = simulation.createHousehold(SettlementId.of(1L));
@@ -1223,7 +1254,7 @@ class SimulationCommandsTest {
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
         advanceDays(simulation, 3L);
         for (int index = 1; index <= 5; index++) {
-            simulation.createPerson("Aquileian " + index, SettlementId.of(1L));
+            simulation.createPerson("Aquileian " + index, SettlementId.of(1L), Optional.empty());
         }
         return simulation;
     }
@@ -1345,9 +1376,9 @@ class SimulationCommandsTest {
     void theResourceSummaryExplainsTheNextHarvest() {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
-        var first = simulation.createPerson("Aulus", id);
-        var second = simulation.createPerson("Berta", id);
-        var third = simulation.createPerson("Corvus", id);
+        var first = simulation.createPerson("Aulus", id, Optional.empty());
+        var second = simulation.createPerson("Berta", id, Optional.empty());
+        var third = simulation.createPerson("Corvus", id, Optional.empty());
         simulation.assignOccupation(first.id(), Occupation.laborer());
         simulation.assignOccupation(second.id(), Occupation.laborer());
         simulation.assignOccupation(third.id(), Occupation.craftsman());
@@ -1381,7 +1412,7 @@ class SimulationCommandsTest {
         // The grown fixture's capacity is well under a hundred; 200 laborers is far more than
         // capacity can absorb, so the capacity term must be the one that binds.
         for (int index = 1; index <= 200; index++) {
-            PersonId personId = simulation.createPerson("P" + index, id).id();
+            PersonId personId = simulation.createPerson("P" + index, id, Optional.empty()).id();
             simulation.assignOccupation(personId, Occupation.laborer());
         }
 
@@ -1405,10 +1436,10 @@ class SimulationCommandsTest {
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
         for (int index = 0; index < 3; index++) {
-            var person = simulation.createPerson("M" + index, id);
+            var person = simulation.createPerson("M" + index, id, Optional.empty());
             simulation.addHouseholdMember(household.id(), person.id());
         }
-        simulation.assignOccupation(simulation.createPerson("L", id).id(), Occupation.laborer());
+        simulation.assignOccupation(simulation.createPerson("L", id, Optional.empty()).id(), Occupation.laborer());
         simulation.creditResource(id, ResourceKind.FOOD, 20L);
 
         String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
@@ -1439,7 +1470,7 @@ class SimulationCommandsTest {
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
         for (int index = 0; index < 5; index++) {
-            var person = simulation.createPerson("M" + index, id);
+            var person = simulation.createPerson("M" + index, id, Optional.empty());
             simulation.addHouseholdMember(household.id(), person.id());
         }
         simulation.creditResource(id, ResourceKind.FOOD, 2L);
@@ -1467,7 +1498,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
-        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id, Optional.empty()).id());
 
         String info = String.join("\n",
                 SimulationCommands.householdInfoLines(simulation, household.id()));
@@ -1485,7 +1516,7 @@ class SimulationCommandsTest {
         var household = simulation.createHousehold(id);
         for (int index = 0; index < 6; index++) {
             simulation.addHouseholdMember(household.id(),
-                    simulation.createPerson("M" + index, id).id());
+                    simulation.createPerson("M" + index, id, Optional.empty()).id());
         }
         simulation.creditResource(id, ResourceKind.FOOD, 4L);
         simulation.households().recordDailyFoodResults(List.of(
@@ -1512,7 +1543,7 @@ class SimulationCommandsTest {
         var household = simulation.createHousehold(id);
         for (int index = 0; index < 4; index++) {
             simulation.addHouseholdMember(household.id(),
-                    simulation.createPerson("M" + index, id).id());
+                    simulation.createPerson("M" + index, id, Optional.empty()).id());
         }
         WorldSimulation loaded = withLegacyShortage(simulation, household.id(), 9L);
 
@@ -1558,7 +1589,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
-        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id, Optional.empty()).id());
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(household.id(), 1L, 0L)));
         simulation.households().recordDailyFoodResults(List.of(
@@ -1575,7 +1606,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
-        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id, Optional.empty()).id());
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(household.id(), 1L, 0L)));
         simulation.households().recordDailyFoodResults(List.of(
@@ -1599,8 +1630,8 @@ class SimulationCommandsTest {
         var fed = simulation.createHousehold(id);
         for (int index = 0; index < 2; index++) {
             simulation.addHouseholdMember(hungry.id(),
-                    simulation.createPerson("S" + index, id).id());
-            simulation.addHouseholdMember(fed.id(), simulation.createPerson("F" + index, id).id());
+                    simulation.createPerson("S" + index, id, Optional.empty()).id());
+            simulation.addHouseholdMember(fed.id(), simulation.createPerson("F" + index, id, Optional.empty()).id());
         }
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(hungry.id(), 2L, 0L),
@@ -1626,7 +1657,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
-        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id, Optional.empty()).id());
 
         String summary = String.join("\n", SimulationCommands.resourceLines(simulation, id));
 
@@ -1640,7 +1671,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var household = simulation.createHousehold(id);
-        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id).id());
+        simulation.addHouseholdMember(household.id(), simulation.createPerson("M", id, Optional.empty()).id());
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(household.id(), 1L, 1L)));
 
@@ -1660,10 +1691,10 @@ class SimulationCommandsTest {
         var shortHousehold = simulation.createHousehold(id);
         for (int index = 0; index < 4; index++) {
             simulation.addHouseholdMember(shortHousehold.id(),
-                    simulation.createPerson("S" + index, id).id());
+                    simulation.createPerson("S" + index, id, Optional.empty()).id());
         }
         var fedHousehold = simulation.createHousehold(id);
-        simulation.addHouseholdMember(fedHousehold.id(), simulation.createPerson("F", id).id());
+        simulation.addHouseholdMember(fedHousehold.id(), simulation.createPerson("F", id, Optional.empty()).id());
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(shortHousehold.id(), 4L, 1L)));
         simulation.households().recordDailyFoodResults(List.of(
@@ -1694,11 +1725,11 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var known = simulation.createHousehold(id);
-        simulation.addHouseholdMember(known.id(), simulation.createPerson("K", id).id());
+        simulation.addHouseholdMember(known.id(), simulation.createPerson("K", id, Optional.empty()).id());
         var legacy = simulation.createHousehold(id);
         for (int index = 0; index < 2; index++) {
             simulation.addHouseholdMember(legacy.id(),
-                    simulation.createPerson("L" + index, id).id());
+                    simulation.createPerson("L" + index, id, Optional.empty()).id());
         }
         simulation.households().recordDailyFoodResults(List.of(
                 new Households.DailyFoodResult(known.id(), 1L, 0L)));
@@ -1724,7 +1755,7 @@ class SimulationCommandsTest {
         WorldSimulation simulation = grownWorld();
         SettlementId id = SettlementId.of(1L);
         var legacy = simulation.createHousehold(id);
-        simulation.addHouseholdMember(legacy.id(), simulation.createPerson("L", id).id());
+        simulation.addHouseholdMember(legacy.id(), simulation.createPerson("L", id, Optional.empty()).id());
         WorldSimulation loaded = withLegacyShortage(simulation, legacy.id(), 4L);
 
         String summary = String.join("\\n",
@@ -1745,7 +1776,7 @@ class SimulationCommandsTest {
         var household = simulation.createHousehold(id);
         for (int index = 0; index < 5; index++) {
             simulation.addHouseholdMember(household.id(),
-                    simulation.createPerson("M" + index, id).id());
+                    simulation.createPerson("M" + index, id, Optional.empty()).id());
         }
         simulation.creditResource(id, ResourceKind.FOOD, 2L);
 
@@ -1774,12 +1805,12 @@ class SimulationCommandsTest {
         var first = simulation.createHousehold(id);
         for (int index = 0; index < 3; index++) {
             simulation.addHouseholdMember(first.id(),
-                    simulation.createPerson("A" + index, id).id());
+                    simulation.createPerson("A" + index, id, Optional.empty()).id());
         }
         var second = simulation.createHousehold(id);
         for (int index = 0; index < 2; index++) {
             simulation.addHouseholdMember(second.id(),
-                    simulation.createPerson("B" + index, id).id());
+                    simulation.createPerson("B" + index, id, Optional.empty()).id());
         }
         simulation.creditResource(id, ResourceKind.FOOD, 100L);
 

@@ -30,6 +30,7 @@ import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -182,7 +183,7 @@ class WorldCompositionTest {
         long factsBefore = world.history().all().size();
 
         advanceDays(world, 5L);
-        Person born = world.birthPerson("BornInComposition", parents.get(0), parents.get(1),
+        Person born = world.birthPerson("BornInComposition", Optional.empty(),  parents.get(0), parents.get(1),
                 household.id());
 
         assertEquals(before + 1L, world.livingPopulationOf(household.settlementId()),
@@ -277,7 +278,7 @@ class WorldCompositionTest {
 
             List<PersonDraft> drafts = new ArrayList<>();
             for (int member = 0; member < 8; member++) {
-                drafts.add(new PersonDraft("P" + settlement.value() + "-" + member, settlement));
+                drafts.add(new PersonDraft("P" + settlement.value() + "-" + member, settlement, Optional.empty()));
             }
             List<Person> people = world.createPeople(drafts);
             for (int member = 0; member < 8; member++) {

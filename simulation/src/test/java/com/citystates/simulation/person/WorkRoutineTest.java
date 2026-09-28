@@ -564,10 +564,10 @@ class WorkRoutineTest {
                 Buildings.restore(List.of(home, workplace)), households),
                 List.of(new WorkRoutineSubsystem()));
         HouseholdId home1 = HouseholdId.of(1L);
-        simulation.addHouseholdMember(home1, simulation.createPerson("Lucia", AQUILEIA).id());
-        simulation.addHouseholdMember(home1, simulation.createPerson("Marco", AQUILEIA).id());
-        Person homeless = simulation.createPerson("Nia", AQUILEIA);
-        simulation.createPerson("Faraway", RAVENNA);
+        simulation.addHouseholdMember(home1, simulation.createPerson("Lucia", AQUILEIA, Optional.empty()).id());
+        simulation.addHouseholdMember(home1, simulation.createPerson("Marco", AQUILEIA, Optional.empty()).id());
+        Person homeless = simulation.createPerson("Nia", AQUILEIA, Optional.empty());
+        simulation.createPerson("Faraway", RAVENNA, Optional.empty());
         Household household = simulation.households().find(home1).orElseThrow();
         simulation.assignOccupation(homeless.id(), Occupation.laborer(home.id()));
         for (Person person : simulation.persons().all()) {

@@ -364,10 +364,10 @@ class OccupationTest {
                 settlements, WorldHistory.empty(), new SimulationRandom(SEED), Persons.empty(),
                 Buildings.restore(List.of(hall, otherSettlementHall)), Households.restore(List.of(household))),
                 List.of());
-        Person resident = simulation.createPerson("Lucia", AQUILEIA);
-        simulation.createPerson("Marco", AQUILEIA);
-        simulation.createPerson("Giulia", AQUILEIA);
-        simulation.createPerson("Faraway", RAVENNA);
+        Person resident = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        simulation.createPerson("Marco", AQUILEIA, Optional.empty());
+        simulation.createPerson("Giulia", AQUILEIA, Optional.empty());
+        simulation.createPerson("Faraway", RAVENNA, Optional.empty());
         return new Fixture(simulation, resident, household);
     }
 

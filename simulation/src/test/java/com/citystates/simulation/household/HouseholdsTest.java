@@ -133,9 +133,9 @@ class HouseholdsTest {
     @Test
     void severalPeopleBelongToOneHouseholdInJoinOrder() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
-        Person anna = simulation.createPerson("Anna", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
+        Person anna = simulation.createPerson("Anna", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
 
         simulation.addHouseholdMember(household.id(), marco.id());
@@ -152,7 +152,7 @@ class HouseholdsTest {
     @Test
     void aPersonBelongsToAtMostOneHousehold() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household first = simulation.createHousehold(AQUILEIA);
         Household second = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(first.id(), lucia.id());
@@ -169,7 +169,7 @@ class HouseholdsTest {
     @Test
     void addingTheSamePersonTwiceIsRejected() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
 
@@ -184,7 +184,7 @@ class HouseholdsTest {
     @Test
     void aMemberMustExistAndLiveInTheSameSettlement() {
         WorldSimulation simulation = world();
-        Person roman = simulation.createPerson("Roman", RAVENNA);
+        Person roman = simulation.createPerson("Roman", RAVENNA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
 
         IllegalArgumentException missing = assertThrows(IllegalArgumentException.class,
@@ -201,7 +201,7 @@ class HouseholdsTest {
     @Test
     void anUnknownHouseholdIsRejected() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
                 () -> simulation.addHouseholdMember(HouseholdId.of(42L), lucia.id()));
@@ -213,8 +213,8 @@ class HouseholdsTest {
     @Test
     void aDeadMemberRemainsAMember() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         Building home = building(simulation, AQUILEIA, 100);
@@ -239,7 +239,7 @@ class HouseholdsTest {
     @Test
     void aDeadPersonCannotJoinAHousehold() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         Person projection = simulation.materializePerson(lucia.id());
         simulation.recordPersonDeath(lucia.id(), projection.projectionEpoch());
@@ -370,7 +370,7 @@ class HouseholdsTest {
     @Test
     void clearingTheHomeLeavesTheMembersAndTheBuildingAlone() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Building home = building(simulation, AQUILEIA, 100);
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
@@ -405,8 +405,8 @@ class HouseholdsTest {
     @Test
     void aPersonsHouseholdIsDerivedFromMembership() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
 
@@ -426,7 +426,7 @@ class HouseholdsTest {
     @Test
     void aPersonsHomeIsReachedThroughTheirHousehold() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Building home = building(simulation, AQUILEIA, 100);
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
@@ -448,8 +448,8 @@ class HouseholdsTest {
     @Test
     void householdsSurviveSaveAndReload() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Building home = building(simulation, AQUILEIA, 100);
         Household housed = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(housed.id(), marco.id());
@@ -475,7 +475,7 @@ class HouseholdsTest {
     @Test
     void householdsSurviveRestartWithNoMaterializedMembers() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         assertFalse(simulation.persons().find(lucia.id()).orElseThrow().projectionActive());
@@ -521,7 +521,7 @@ class HouseholdsTest {
     @Test
     void restoringNoHouseholdsGivesAnEmptyWorldNotAnInventedOne() {
         WorldSimulation simulation = world();
-        simulation.createPerson("Lucia", AQUILEIA);
+        simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         building(simulation, AQUILEIA, 100);
 
         SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
@@ -656,7 +656,7 @@ class HouseholdsTest {
     @Test
     void householdsLeaveSettlementsPeopleBuildingsAndHistoryAlone() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Building home = building(simulation, AQUILEIA, 100);
         Settlement before = simulation.settlements().find(AQUILEIA).orElseThrow();
         Person personBefore = simulation.persons().find(lucia.id()).orElseThrow();

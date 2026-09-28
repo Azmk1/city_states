@@ -48,7 +48,11 @@ import java.util.Objects;
  * with no {@code birth_tick} has an <b>unknown</b> birth time, permanently: no world start, no
  * settlement founding and no person-creation tick is a valid stand-in for a birth that was never
  * recorded, so a pre-schema-13 person is not given one — see
- * {@code docs/adr/0016-temporal-identity.md}. And a world that predates the {@code person_born} fact
+ * {@code docs/adr/0016-temporal-identity.md}. The same refusal gives a pre-schema-21 person an
+ * <b>unknown</b> biological classification: a name, a parent slot, a spouse link, a household, an
+ * occupation, a settlement and a creation order are evidence of who somebody is and of nothing
+ * about their body, so nothing is inferred and the field's absence is the honest reading — see
+ * {@code docs/adr/0040-reproductive-identity.md}. And a world that predates the {@code person_born} fact
  * type gains no birth facts, even for people whose birth time is known: a known timestamp is not
  * evidence that the system recorded the birth, and history means "this was recorded" — see
  * {@code docs/adr/0017-birth-transaction.md}. Schema 15 adds semantic location; an older person's
@@ -136,7 +140,18 @@ public final class SimulationDataMigrations {
             // fields can mean two things at once. Both keep the last day and streak they had, which
             // are facts the file really did record. The totals become knowable again, exactly and
             // from its first day, once a full or zero-demand day ends the episode.
-            Map.entry(19, data -> stampAs(20, data)));
+            Map.entry(19, data -> stampAs(20, data)),
+            // A schema 20 person recorded no biology, so a schema 21 person's is unknown. This is a
+            // refusal to invent rather than a default: a name, a parent slot, a spouse link, a
+            // household, an occupation, a settlement and a creation order are all evidence of who
+            // somebody is and of nothing about their body, and the model's own law is that an
+            // unknowable fact stays unknown rather than becoming a plausible one. So the step
+            // fabricates nothing, the decoder has already read every absent `sex` field as an
+            // unknown, and a migrated world is a world of people whose biology the model does not
+            // know — which is exactly the state every person created before this field existed was
+            // already in. There is nothing left for the step to do but record that the file is now
+            // written in the current schema. See `docs/adr/0040-reproductive-identity.md`.
+            Map.entry(20, data -> stampAs(21, data)));
 
     private SimulationDataMigrations() {
     }

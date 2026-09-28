@@ -19,6 +19,7 @@ import com.citystates.simulation.household.FoodSecurity.DailyAllocation;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.HouseholdFoodAllocation;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.HumanTime;
 import com.citystates.simulation.person.LifeStage;
 import com.citystates.simulation.person.Occupation;
@@ -47,6 +48,7 @@ import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import net.minecraft.commands.CommandSourceStack;
@@ -146,19 +148,28 @@ public final class SimulationCommands {
                 .then(Commands.literal("create")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
-                                        .executes(SimulationCommands::createPerson))))
+                                        .then(Commands.argument("sex",
+                                                StringArgumentType.word())
+                                                .suggests(SimulationCommands::sexSuggestions)
+                                                .executes(SimulationCommands::createPerson)))))
                 .then(Commands.literal("cohort")
                         .then(Commands.argument("name", StringArgumentType.string())
                                 .then(Commands.argument("settlement", LongArgumentType.longArg(1L))
                                         .then(Commands.argument("count", IntegerArgumentType.integer(1))
-                                                .executes(SimulationCommands::createPersonCohort)))))
+                                                .then(Commands.argument("sex",
+                                                        StringArgumentType.word())
+                                                        .suggests(SimulationCommands::sexSuggestions)
+                                                        .executes(SimulationCommands::createPersonCohort))))))
                 .then(Commands.literal("birth")
                         .then(Commands.argument("name", StringArgumentType.string())
-                                .then(Commands.argument("firstParent", LongArgumentType.longArg(1L))
-                                        .then(Commands.argument("secondParent", LongArgumentType.longArg(1L))
-                                                .then(Commands.argument("household",
+                                .then(Commands.argument("sex", StringArgumentType.word())
+                                        .suggests(SimulationCommands::sexSuggestions)
+                                        .then(Commands.argument("firstParent", LongArgumentType.longArg(1L))
+                                                .then(Commands.argument("secondParent",
                                                                 LongArgumentType.longArg(1L))
-                                                        .executes(SimulationCommands::birthPerson))))))
+                                                        .then(Commands.argument("household",
+                                                                LongArgumentType.longArg(1L))
+                                                                .executes(SimulationCommands::birthPerson)))))))
                 .then(Commands.literal("info")
                         .then(Commands.argument("id", LongArgumentType.longArg(1L))
                                 .executes(SimulationCommands::inspectPerson)))
@@ -425,17 +436,80 @@ public final class SimulationCommands {
         }
         String name = StringArgumentType.getString(context, "name");
         SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
+        Optional<BiologicalSex> sex = biologicalSexOf(context, "sex");
+        if (sex == null) {
+            return 0;
+        }
         try {
-            Person person = simulation.createPerson(name, settlementId);
+            Person person = simulation.createPerson(name, settlementId, sex);
             activeSave(source);
             return reply(source, List.of(
                     "Created person " + person.id().value() + " \"" + person.name()
                             + "\" in settlement " + settlementId.value() + ".",
+                    "Biological sex recorded as " + biologicalSexLine(person.biologicalSex())
+                            + " — a biological classification, not a capability and not a gender.",
                     "The logical person is persistent and currently has no physical entity."));
         } catch (IllegalArgumentException e) {
             source.sendFailure(Component.literal(e.getMessage()));
             return 0;
         }
+    }
+
+    /**
+     * The word a creation command uses to say the model does not know a person's biological
+     * classification.
+     *
+     * <p>It is a word rather than an omitted argument on purpose. Omitting it would leave the model
+     * to decide, and the decision it would reach for is a guess; an operator who genuinely does not
+     * know must be able to say so, and a guess about a person who does not exist yet is exactly the
+     * fabrication this field exists to prevent. It is also what {@code person info} prints, so the
+     * same word reads the same way in a command and on a person.
+     */
+    private static final String UNKNOWN_SEX_ARGUMENT = "unknown";
+
+    /**
+     * The biological classifications a creation command accepts, and the one word that means "the
+     * model does not know".
+     *
+     * <p>{@code unknown} is offered alongside the three values rather than left out, because an
+     * operator who genuinely does not know must be able to say so.
+     */
+    private static final List<String> SEX_ARGUMENTS = List.of("male", "female", "intersex", "unknown");
+
+    private static CompletableFuture<Suggestions> sexSuggestions(
+            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
+        for (BiologicalSex sex : BiologicalSex.values()) {
+            builder.suggest(sex.persistedId());
+        }
+        builder.suggest(UNKNOWN_SEX_ARGUMENT);
+        return builder.buildFuture();
+    }
+
+    /**
+     * Reads a {@code sex} argument, or reports the failure and returns {@code null}.
+     *
+     * <p>{@code unknown} becomes an absent value, which is how the model says a fact it does not
+     * have; anything else must name a class this build knows, and a word that names none is a
+     * reported failure rather than a guess.
+     */
+    private static Optional<BiologicalSex> biologicalSexOf(CommandContext<CommandSourceStack> context,
+            String argument) {
+        String word = StringArgumentType.getString(context, argument);
+        if (word.equalsIgnoreCase(UNKNOWN_SEX_ARGUMENT)) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(BiologicalSex.byPersistedId(word.toLowerCase(Locale.ROOT)));
+        } catch (IllegalArgumentException e) {
+            context.getSource().sendFailure(Component.literal("unknown biological sex \"" + word
+                    + "\"; expected one of " + String.join(", ", SEX_ARGUMENTS)));
+            return null;
+        }
+    }
+
+    /** The operator's wording for a recorded classification, honest when there is none. */
+    private static String biologicalSexLine(Optional<BiologicalSex> sex) {
+        return sex.map(BiologicalSex::persistedId).orElse(UNKNOWN_SEX_ARGUMENT);
     }
 
     /**
@@ -445,9 +519,12 @@ public final class SimulationCommands {
      * <p>The names are the only thing this handler invents — {@code <name> 1}, {@code <name> 2} and so
      * on — because a name is what the operator has to supply and the domain does not name people for
      * them. Everything else is the model's: the identities, their order, their ids and the fact that
-     * none of them has a birth time, a household or a history. The reply says so, prints the aggregate
-     * population beside the represented count so the gap the cohort just widened is visible rather
-     * than implied, and the cohort is requested for persistence like any other change.
+     * none of them has a birth time, a household or a history. The biological classification is
+     * stated once by the operator and recorded on every identity, including {@code unknown} when
+     * that is the answer: the model assigns nothing and invents no distribution. The reply says so,
+     * prints the aggregate population beside the represented count so the gap the cohort just widened
+     * is visible rather than implied, and the cohort is requested for persistence like any other
+     * change.
      */
     private static int createPersonCohort(CommandContext<CommandSourceStack> context) {
         CommandSourceStack source = context.getSource();
@@ -458,9 +535,13 @@ public final class SimulationCommands {
         String name = StringArgumentType.getString(context, "name");
         SettlementId settlementId = SettlementId.of(LongArgumentType.getLong(context, "settlement"));
         int count = IntegerArgumentType.getInteger(context, "count");
+        Optional<BiologicalSex> sex = biologicalSexOf(context, "sex");
+        if (sex == null) {
+            return 0;
+        }
         List<PersonDraft> drafts = new ArrayList<>(count);
         for (int index = 1; index <= count; index++) {
-            drafts.add(new PersonDraft(name + " " + index, settlementId));
+            drafts.add(new PersonDraft(name + " " + index, settlementId, sex));
         }
         try {
             List<Person> created = simulation.createPeople(drafts);
@@ -499,11 +580,15 @@ public final class SimulationCommands {
             return noSimulation(source);
         }
         String name = StringArgumentType.getString(context, "name");
+        Optional<BiologicalSex> sex = biologicalSexOf(context, "sex");
+        if (sex == null) {
+            return 0;
+        }
         PersonId firstParentId = PersonId.of(LongArgumentType.getLong(context, "firstParent"));
         PersonId secondParentId = PersonId.of(LongArgumentType.getLong(context, "secondParent"));
         HouseholdId householdId = HouseholdId.of(LongArgumentType.getLong(context, "household"));
         try {
-            Person born = simulation.birthPerson(name, firstParentId, secondParentId, householdId);
+            Person born = simulation.birthPerson(name, sex, firstParentId, secondParentId, householdId);
             activeSave(source);
             return reply(source, List.of(
                     "Person " + born.id().value() + " \"" + born.name() + "\" was born at tick "
@@ -512,6 +597,9 @@ public final class SimulationCommands {
                     "Parents: person " + firstParentId.value() + " and person "
                             + secondParentId.value() + ". Household: " + householdId.value()
                             + " (the newborn is a member already).",
+                    "Biological sex recorded as " + biologicalSexLine(born.biologicalSex())
+                            + " — stated by this command, not inferred and not checked against the"
+                            + " parents'.",
                     "The identity, both parent links, the household membership and the birth fact were"
                             + " committed together, and a rejected birth would have changed nothing."));
         } catch (IllegalArgumentException e) {
@@ -1486,6 +1574,7 @@ public final class SimulationCommands {
                     "  children: " + (children.isEmpty() ? "none" : children),
                     "  spouse: " + spouse,
                     "  birth: " + birth,
+                    "  biological sex: " + biologicalSexLine(person.biologicalSex()),
                     "  elapsed lifetime: " + lifetime,
                     "  life: " + (person.alive() ? "alive" : "dead"),
                     "  projection epoch: " + person.projectionEpoch(),

@@ -50,6 +50,7 @@ tests pass.
 **Working on demographic lifecycle — who exists, births, deaths, ageing, population.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign A (this is where such work is authorized) ·
 [SIMULATION.md](SIMULATION.md#the-authoritative-population) · [SIMULATION.md](SIMULATION.md#person) ·
+[§Reproductive identity](SIMULATION.md#reproductive-identity) ·
 [§Birth](SIMULATION.md#birth) · [§Logical death](SIMULATION.md#logical-death) ·
 [§Temporal identity](SIMULATION.md#temporal-identity) ·
 [§No demographic subsystem](SIMULATION.md#no-demographic-subsystem) (where a rule now decides, and
@@ -67,13 +68,13 @@ why no rule is registered) · contracts in
 earned — **no fertility policy exists or may be written yet**),
 [0040](adr/0040-reproductive-identity.md) (why a person's reproductive biology is stored truth whose
 absence is unknown, and why whether two people can conceive is fertility's predicate rather than an
-invariant of the birth transaction — **decided, and not implemented**) · the
+invariant of the birth transaction — **decided and implemented; nothing generates one yet**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`;
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `ReproductiveIdentityTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`,
 and the reproductive attribute's cost is `MeasureReproductiveIdentityCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).

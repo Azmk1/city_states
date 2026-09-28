@@ -101,9 +101,14 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       buildings, its people's occupations or its age. A stockpile is something that was
      *       counted, and a count nobody took cannot be reconstructed after the fact — see
      *       {@code docs/adr/0022-resource-ledger.md}.
+     *   <li><b>21</b> — adds each person's coarse biological classification. A legacy person's is
+     *       <b>unknown</b>, permanently: a name, a parent slot, a spouse link, a household, an
+     *       occupation, a settlement and a creation order are all evidence of who somebody is and of
+     *       nothing about their body, so no value is inferred for anybody and the field's absence is
+     *       the honest reading — see {@code docs/adr/0040-reproductive-identity.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 20;
+    public static final int CURRENT_VERSION = 21;
 
     public SimulationData {
         if (tick < 0L) {

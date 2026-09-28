@@ -183,8 +183,8 @@ class ResourceAccountingTest {
         Building hall = world.createBuilding(BuildingType.HALL, id, ANCHOR, 64);
         world.requestBuildingProjection(hall.id());
         Household household = world.createHousehold(id);
-        Person parent = world.createPerson("Aulus", id);
-        Person other = world.createPerson("Berta", id);
+        Person parent = world.createPerson("Aulus", id, Optional.empty());
+        Person other = world.createPerson("Berta", id, Optional.empty());
         world.addHouseholdMember(household.id(), parent.id());
         world.establishSpouse(parent.id(), other.id());
         world.assignHouseholdHome(household.id(), hall.id());
@@ -223,7 +223,7 @@ class ResourceAccountingTest {
         SettlementId id = world.foundSettlement("Aquileia", ANCHOR).id();
         Building hall = world.createBuilding(BuildingType.HALL, id, ANCHOR, 64);
         Household household = world.createHousehold(id);
-        Person worker = world.createPerson("Aulus", id);
+        Person worker = world.createPerson("Aulus", id, Optional.empty());
         world.addHouseholdMember(household.id(), worker.id());
         world.assignHouseholdHome(household.id(), hall.id());
         world.assignOccupation(worker.id(), Occupation.laborer(hall.id()));
@@ -303,7 +303,7 @@ class ResourceAccountingTest {
         // A living identity arrives, so the record the check below compares against is not the value
         // it was created with: a replacement that dropped the projection would show up as a
         // difference against it.
-        world.createPerson("Aulus", before.id());
+        world.createPerson("Aulus", before.id(), Optional.empty());
         Settlement drifted = world.settlements().find(before.id()).orElseThrow();
         assertTrue(drifted.population() != before.population(),
                 "the fixture moved, so a dropped component would show up as a difference below");

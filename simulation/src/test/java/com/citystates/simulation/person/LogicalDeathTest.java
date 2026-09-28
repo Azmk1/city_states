@@ -69,7 +69,7 @@ class LogicalDeathTest {
     @Test
     void anAbstractPersonDiesWithNoEntityChunkOrHousehold() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         simulation.restoreTick(500L);
         int factsBefore = simulation.history().size();
 
@@ -98,7 +98,7 @@ class LogicalDeathTest {
     @Test
     void repeatedLogicalDeathAppendsNoSecondFact() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         simulation.restoreTick(700L);
 
         assertTrue(simulation.recordLogicalDeath(lucia.id()));
@@ -129,11 +129,11 @@ class LogicalDeathTest {
     @Test
     void aKnownBirthSurvivesDeathAndTheLifetimeAtDeathIsDerivable() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.restoreTick(900L);
-        Person giulia = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person giulia = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         simulation.restoreTick(1_900L);
         assertTrue(simulation.recordLogicalDeath(giulia.id()));
@@ -159,7 +159,7 @@ class LogicalDeathTest {
     @Test
     void anUnknownBirthIsNotFabricatedByDeath() {
         WorldSimulation simulation = world();
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         simulation.restoreTick(200L);
 
         assertTrue(simulation.recordLogicalDeath(marco.id()));
@@ -182,8 +182,8 @@ class LogicalDeathTest {
     @Test
     void deathKeepsParentsSpouseChildrenMembershipAndHome() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         simulation.addHouseholdMember(household.id(), marco.id());
@@ -191,7 +191,7 @@ class LogicalDeathTest {
         simulation.assignHouseholdHome(household.id(), home.id());
         simulation.establishSpouse(lucia.id(), marco.id());
         simulation.restoreTick(1_000L);
-        Person giulia = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person giulia = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         Household before = simulation.households().find(household.id()).orElseThrow();
 
         assertTrue(simulation.recordLogicalDeath(lucia.id()));
@@ -221,7 +221,7 @@ class LogicalDeathTest {
     @Test
     void logicalDeathInvalidatesAnActiveProjectionWithoutASecondFact() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Person projection = simulation.materializePerson(lucia.id());
         simulation.restoreTick(700L);
         int factsBefore = simulation.history().size();
@@ -259,7 +259,7 @@ class LogicalDeathTest {
         WorldSimulation logical = world();
         WorldSimulation abstractPerson = world();
         for (WorldSimulation simulation : List.of(physical, logical, abstractPerson)) {
-            simulation.createPerson("Lucia", AQUILEIA);
+            simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
             simulation.restoreTick(1_000L);
         }
         Person physicalProjection = physical.materializePerson(PersonId.of(1L));
@@ -275,8 +275,8 @@ class LogicalDeathTest {
                 "the same fact type, tick and snapshot");
         assertEquals(physical.settlements().all(), logical.settlements().all());
         assertEquals(physical.households().all(), logical.households().all());
-        assertEquals(physical.persons().create("Next", AQUILEIA).id(),
-                logical.persons().create("Next", AQUILEIA).id(),
+        assertEquals(physical.persons().create("Next", AQUILEIA, Optional.empty()).id(),
+                logical.persons().create("Next", AQUILEIA, Optional.empty()).id(),
                 "the same next allocation after either kind of death");
 
         // A person who was never materialized can only be killed logically, and the one legitimate
@@ -298,13 +298,13 @@ class LogicalDeathTest {
     @Test
     void aLogicallyDeadPersonSurvivesSaveReloadAndStaysDead() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), marco.id());
         simulation.establishSpouse(lucia.id(), marco.id());
         simulation.restoreTick(2_000L);
-        Person giulia = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person giulia = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         assertTrue(simulation.recordLogicalDeath(giulia.id()));
 
         WorldSimulation reloaded = reload(simulation);
@@ -341,8 +341,8 @@ class LogicalDeathTest {
     @Test
     void aLogicalDeathLowersItsOwnSettlementsCountAndLeavesTheRestAlone() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", RAVENNA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", RAVENNA, Optional.empty());
         Household household = simulation.createHousehold(RAVENNA);
         simulation.addHouseholdMember(household.id(), marco.id());
         Settlement aquileiaBefore = simulation.settlements().find(AQUILEIA).orElseThrow();

@@ -258,7 +258,7 @@ class HouseholdFoodSecurityTest {
         tickOneDay(world);
         assertEquals(4L, world.foodSecurityOf(household.id()).episodeDemand());
 
-        Person person = world.createPerson("Late", household.settlementId());
+        Person person = world.createPerson("Late", household.settlementId(), Optional.empty());
         world.addHouseholdMember(household.id(), person.id());
         stock(world, 3L);
         tickOneDay(world);
@@ -516,7 +516,7 @@ class HouseholdFoodSecurityTest {
         tickOneDay(world);
         assertRecorded(world, household, 2L, 2L, 0L);
 
-        Person person = world.createPerson("Late", household.settlementId());
+        Person person = world.createPerson("Late", household.settlementId(), Optional.empty());
         world.addHouseholdMember(household.id(), person.id());
         tickOneDay(world);
 
@@ -860,7 +860,7 @@ class HouseholdFoodSecurityTest {
         Household household = world.createHousehold(SettlementId.of(settlement));
         for (int index = 0; index < memberCount; index++) {
             Person person = world.createPerson("H" + settlement + "-" + index + "-"
-                    + household.id().value(), SettlementId.of(settlement));
+                    + household.id().value(), SettlementId.of(settlement), Optional.empty());
             household = world.addHouseholdMember(household.id(), person.id());
         }
         return household;

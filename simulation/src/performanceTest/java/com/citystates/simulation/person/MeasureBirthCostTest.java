@@ -83,7 +83,7 @@ class MeasureBirthCostTest {
                 long before = allocatedBytes();
                 long start = System.nanoTime();
                 Person created = people.createBorn("New", AQUILEIA, SimulationTime.of(NOW),
-                        List.of(PersonId.of(1L), PersonId.of(2L)));
+                        List.of(PersonId.of(1L), PersonId.of(2L)), Optional.empty());
                 long nanos = System.nanoTime() - start;
                 long alloc = allocatedSince(before);
                 if (nanos < personCommitNanos) {
@@ -95,7 +95,7 @@ class MeasureBirthCostTest {
                 Persons composed = Persons.restore(population);
                 long composedBefore = allocatedBytes();
                 long composedStart = System.nanoTime();
-                Person stepwise = composed.create("New", AQUILEIA, SimulationTime.of(NOW));
+                Person stepwise = composed.create("New", AQUILEIA, SimulationTime.of(NOW), Optional.empty());
                 composed.assignParent(stepwise.id(), PersonId.of(1L));
                 composed.assignParent(stepwise.id(), PersonId.of(2L));
                 long composedNanos = System.nanoTime() - composedStart;
@@ -155,7 +155,7 @@ class MeasureBirthCostTest {
                 WorldSimulation world = freshWorld(size);
                 long start = System.nanoTime();
                 try {
-                    world.birthPerson("Refused", PersonId.of(1L), PersonId.of(1L), HouseholdId.of(1L));
+                    world.birthPerson("Refused", Optional.empty(),  PersonId.of(1L), PersonId.of(1L), HouseholdId.of(1L));
                     throw new AssertionError("a birth naming one parent twice must be refused");
                 } catch (IllegalArgumentException expected) {
                     // The refusal is the measurement.
@@ -221,7 +221,7 @@ class MeasureBirthCostTest {
 
     /** One real birth, with the world state that makes it possible. Never timed in isolation. */
     private static Person birthIn(WorldSimulation world) {
-        return world.birthPerson("Giulia", PersonId.of(1L), PersonId.of(2L), HouseholdId.of(1L));
+        return world.birthPerson("Giulia", Optional.empty(),  PersonId.of(1L), PersonId.of(2L), HouseholdId.of(1L));
     }
 
     private static WorldSimulation freshWorld(int size) {

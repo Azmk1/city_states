@@ -44,6 +44,15 @@ import java.util.Optional;
  * clock — no wage, inventory, schedule, dialogue or AI state, and no lifecycle stage: kinship is
  * the only family fact there is.
  *
+ * <p><b>Biological sex is recorded, and it is the last thing a person has that is not a
+ * relationship or a place.</b> It is a coarse, persistent, biological classification whose
+ * <i>absence is unknown</i> and is never a value: a person the model cannot describe biologically
+ * says so, and no operation invents the answer from a name, a parent slot, a spouse position, a
+ * household role, an occupation, a settlement, an age, a creation order or the clock. It is
+ * <b>immutable</b> here — no operation revises it, exactly as none revises a birth tick or a name —
+ * and it is emphatically not a capability, a gender, a social role or a legal status. See
+ * {@link BiologicalSex} for the vocabulary and for everything that value deliberately does not mean.
+ *
  * @param id stable logical identity
  * @param name display name; stripped on construction
  * @param settlementId the settlement this person belongs to
@@ -55,12 +64,14 @@ import java.util.Optional;
  * @param birthAt the logical time this person was born, when it is known; never an age
  * @param location the logical settlement or household-home reference; never a position
  * @param occupation the role this person holds, and the building they hold it at when they have one
+ * @param biologicalSex this person's coarse biological classification, when it is known; never a
+ *     capability, never a gender, a social role or a legal status
  */
 public record Person(
         PersonId id, String name, SettlementId settlementId, boolean alive,
         long projectionEpoch, boolean projectionActive, List<PersonId> parents,
         Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
-        PersonLocation location, Occupation occupation) {
+        PersonLocation location, Occupation occupation, Optional<BiologicalSex> biologicalSex) {
 
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
@@ -77,6 +88,7 @@ public record Person(
         Objects.requireNonNull(birthAt, "birthAt");
         Objects.requireNonNull(location, "location");
         Objects.requireNonNull(occupation, "occupation");
+        Objects.requireNonNull(biologicalSex, "biologicalSex");
         if (projectionEpoch < 0L) {
             throw new IllegalArgumentException("projection epoch must not be negative but was " + projectionEpoch);
         }
@@ -113,14 +125,14 @@ public record Person(
     public Person(PersonId id, String name, SettlementId settlementId,
             long projectionEpoch, boolean projectionActive) {
         this(id, name, settlementId, true, projectionEpoch, projectionActive, List.of(), Optional.empty(),
-                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
     /** Compatibility constructor for person values before kinship was persisted. */
     public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
             long projectionEpoch, boolean projectionActive) {
         this(id, name, settlementId, alive, projectionEpoch, projectionActive, List.of(), Optional.empty(),
-                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
     /** Compatibility constructor for person values before a birth time could be recorded. */
@@ -128,7 +140,7 @@ public record Person(
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse) {
         this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
-                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+                Optional.empty(), PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
     /** Compatibility constructor for person values with a birth time but no semantic location. */
@@ -136,7 +148,7 @@ public record Person(
             long projectionEpoch, boolean projectionActive, List<PersonId> parents,
             Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt) {
         this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
-                birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+                birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
     }
 
     /**
@@ -150,7 +162,23 @@ public record Person(
             Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
             PersonLocation location) {
         this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
-                birthAt, location, Occupation.UNASSIGNED);
+                birthAt, location, Occupation.UNASSIGNED, Optional.empty());
+    }
+
+    /**
+     * Compatibility constructor for person values with an occupation but no recorded biology.
+     *
+     * <p>That is a real shape too: it is exactly a schema 20 person, which is what every person in
+     * every world written before schema 21 is. Its biological sex is <b>unknown</b> and stays
+     * unknown, because nothing in such a file can recover it — the same reading an absent birth tick
+     * gets, and for the same reason. See {@code docs/adr/0040-reproductive-identity.md}.
+     */
+    public Person(PersonId id, String name, SettlementId settlementId, boolean alive,
+            long projectionEpoch, boolean projectionActive, List<PersonId> parents,
+            Optional<PersonId> canonicalSpouse, Optional<SimulationTime> birthAt,
+            PersonLocation location, Occupation occupation) {
+        this(id, name, settlementId, alive, projectionEpoch, projectionActive, parents, canonicalSpouse,
+                birthAt, location, occupation, Optional.empty());
     }
 
     /** Starts a new projection generation. Package-private; only {@link Persons} exposes the operation. */
@@ -162,14 +190,14 @@ public record Person(
             throw new IllegalStateException("projection epoch exhausted for person " + id);
         }
         return new Person(id, name, settlementId, true, projectionEpoch + 1L, true, parents, canonicalSpouse,
-                birthAt, location, occupation);
+                birthAt, location, occupation, biologicalSex);
     }
 
     /** Invalidates the current physical generation without changing the logical person. */
     Person endMaterialization() {
         return projectionActive
                 ? new Person(id, name, settlementId, alive, projectionEpoch, false, parents, canonicalSpouse,
-                        birthAt, location, occupation)
+                        birthAt, location, occupation, biologicalSex)
                 : this;
     }
 
@@ -180,7 +208,7 @@ public record Person(
     Person die() {
         return alive
                 ? new Person(id, name, settlementId, false, projectionEpoch, false, parents, canonicalSpouse,
-                        birthAt, location, occupation)
+                        birthAt, location, occupation, biologicalSex)
                 : this;
     }
 
@@ -191,14 +219,14 @@ public record Person(
         updatedParents.addAll(parents);
         updatedParents.add(parent);
         return new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                updatedParents, canonicalSpouse, birthAt, location, occupation);
+                updatedParents, canonicalSpouse, birthAt, location, occupation, biologicalSex);
     }
 
     /** Stores the spouse link on the lower-id endpoint only. */
     Person withCanonicalSpouse(PersonId spouse) {
         Objects.requireNonNull(spouse, "spouse");
         return new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                parents, Optional.of(spouse), birthAt, location, occupation);
+                parents, Optional.of(spouse), birthAt, location, occupation, biologicalSex);
     }
 
     /** Returns this same identity at a validated semantic location. */
@@ -206,7 +234,7 @@ public record Person(
         Objects.requireNonNull(newLocation, "newLocation");
         return location.equals(newLocation) ? this
                 : new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                        parents, canonicalSpouse, birthAt, newLocation, occupation);
+                        parents, canonicalSpouse, birthAt, newLocation, occupation, biologicalSex);
     }
 
     /**
@@ -220,7 +248,7 @@ public record Person(
         Objects.requireNonNull(newOccupation, "newOccupation");
         return occupation.equals(newOccupation) ? this
                 : new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
-                        parents, canonicalSpouse, birthAt, location, newOccupation);
+                        parents, canonicalSpouse, birthAt, location, newOccupation, biologicalSex);
     }
 
     /**

@@ -27,6 +27,7 @@ import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.resource.ResourceLedger;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -67,14 +68,14 @@ class DemographicTransactionTest {
     @Test
     void aCohortMovesEachSettlementsCountByItsOwnIdentities() {
         WorldSimulation world = world();
-        world.createPerson("Existing", AQUILEIA);
+        world.createPerson("Existing", AQUILEIA, Optional.empty());
 
         List<PersonDraft> drafts = new ArrayList<>();
         for (int index = 0; index < 50; index++) {
-            drafts.add(new PersonDraft("Aquileian " + index, AQUILEIA));
+            drafts.add(new PersonDraft("Aquileian " + index, AQUILEIA, Optional.empty()));
         }
         for (int index = 0; index < 30; index++) {
-            drafts.add(new PersonDraft("Ravennan " + index, RAVENNA));
+            drafts.add(new PersonDraft("Ravennan " + index, RAVENNA, Optional.empty()));
         }
         world.createPeople(drafts);
 
@@ -94,19 +95,19 @@ class DemographicTransactionTest {
     @Test
     void aRefusedCohortMovesNoCountAndConsumesNoId() {
         WorldSimulation world = world();
-        world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA),
-                new PersonDraft("Berta", AQUILEIA)));
+        world.createPeople(List.of(new PersonDraft("Aulus", AQUILEIA, Optional.empty()),
+                new PersonDraft("Berta", AQUILEIA, Optional.empty())));
         Settlement before = world.settlements().find(AQUILEIA).orElseThrow();
 
         assertThrows(IllegalArgumentException.class, () -> world.createPeople(List.of(
-                new PersonDraft("Corvus", AQUILEIA), new PersonDraft("Missing", SettlementId.of(404L)))));
+                new PersonDraft("Corvus", AQUILEIA, Optional.empty()), new PersonDraft("Missing", SettlementId.of(404L), Optional.empty()))));
 
         assertEquals(2L, population(world, AQUILEIA), "the whole batch failed with no partial commit");
         assertEquals(2, world.persons().size());
         assertEquals(before, world.settlements().find(AQUILEIA).orElseThrow(),
                 "the settlement record is the same value it was");
 
-        Person next = world.createPerson("Corvus", AQUILEIA);
+        Person next = world.createPerson("Corvus", AQUILEIA, Optional.empty());
         assertEquals(PersonId.of(3L), next.id(), "the refused identities were not consumed");
         assertEquals(3L, population(world, AQUILEIA));
     }
@@ -120,14 +121,14 @@ class DemographicTransactionTest {
     @Test
     void birthAndLogicalDeathEachMoveTheCountByOne() {
         WorldSimulation world = world();
-        Person lucia = world.createPerson("Lucia", AQUILEIA);
-        Person marco = world.createPerson("Marco", AQUILEIA);
+        Person lucia = world.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = world.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = world.createHousehold(AQUILEIA);
         world.addHouseholdMember(household.id(), lucia.id());
         world.addHouseholdMember(household.id(), marco.id());
         assertEquals(2L, population(world, AQUILEIA));
 
-        Person born = world.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person born = world.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         assertEquals(3L, population(world, AQUILEIA), "one more living identity exists");
         assertEquals(3L, world.livingPopulationOf(AQUILEIA));
         assertEquals(0L, world.demographicCoverageOf(AQUILEIA).orElseThrow().representationGap());
@@ -152,8 +153,8 @@ class DemographicTransactionTest {
     @Test
     void thePhysicalDeathHandoffMovesTheSameOnePerson() {
         WorldSimulation world = world();
-        Person person = world.createPerson("Aulus", RAVENNA);
-        world.createPerson("Berta", RAVENNA);
+        Person person = world.createPerson("Aulus", RAVENNA, Optional.empty());
+        world.createPerson("Berta", RAVENNA, Optional.empty());
         assertEquals(2L, population(world, RAVENNA));
 
         Person projected = world.materializePerson(person.id());
@@ -175,12 +176,12 @@ class DemographicTransactionTest {
     void theTransactionsRecordOnlyWhatHappened() {
         WorldSimulation world = world();
         world.restoreTick(1200L);
-        Person lucia = world.createPerson("Lucia", AQUILEIA);
-        Person marco = world.createPerson("Marco", AQUILEIA);
+        Person lucia = world.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = world.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = world.createHousehold(AQUILEIA);
         assertTrue(world.history().all().isEmpty(), "three creations wrote no history");
 
-        world.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        world.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         assertEquals(1, world.history().size());
         PersonBorn fact = (PersonBorn) world.history().all().get(0);
         assertEquals(SimulationTime.of(1200L), fact.at());
@@ -193,8 +194,8 @@ class DemographicTransactionTest {
         assertEquals(2, world.history().size());
         assertTrue(world.history().all().get(1) instanceof PersonDied);
 
-        List<Person> cohort = world.createPeople(List.of(new PersonDraft("Newcomer", AQUILEIA),
-                new PersonDraft("Another", AQUILEIA)));
+        List<Person> cohort = world.createPeople(List.of(new PersonDraft("Newcomer", AQUILEIA, Optional.empty()),
+                new PersonDraft("Another", AQUILEIA, Optional.empty())));
         assertEquals(2, world.history().size(), "a cohort is not a birth and records no fact");
         for (Person person : cohort) {
             assertTrue(person.birthAt().isEmpty(), "and its people have an unknown birth, not an invented one");
@@ -213,17 +214,17 @@ class DemographicTransactionTest {
     @Test
     void aRefusedSingleCreationLeavesBothTruthsUnchanged() {
         WorldSimulation world = world();
-        world.createPerson("Aulus", AQUILEIA);
+        world.createPerson("Aulus", AQUILEIA, Optional.empty());
         Settlement before = world.settlements().find(AQUILEIA).orElseThrow();
 
         assertThrows(IllegalArgumentException.class,
-                () -> world.createPerson("Nobody", SettlementId.of(404L)));
+                () -> world.createPerson("Nobody", SettlementId.of(404L), Optional.empty()));
 
         assertEquals(1L, population(world, AQUILEIA));
         assertEquals(1, world.persons().size());
         assertEquals(before, world.settlements().find(AQUILEIA).orElseThrow(),
                 "a refused creation leaves the settlement record the same value it was");
-        assertEquals(PersonId.of(2L), world.createPerson("Berta", AQUILEIA).id(),
+        assertEquals(PersonId.of(2L), world.createPerson("Berta", AQUILEIA, Optional.empty()).id(),
                 "the refused id was not consumed");
     }
 
@@ -235,8 +236,8 @@ class DemographicTransactionTest {
     @Test
     void aRefusedBirthLeavesBothTruthsUnchanged() {
         WorldSimulation world = world();
-        Person lucia = world.createPerson("Lucia", AQUILEIA);
-        Person marco = world.createPerson("Marco", AQUILEIA);
+        Person lucia = world.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = world.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = world.createHousehold(AQUILEIA);
         world.addHouseholdMember(household.id(), lucia.id());
         world.addHouseholdMember(household.id(), marco.id());
@@ -244,14 +245,14 @@ class DemographicTransactionTest {
 
         // The same person named twice.
         assertThrows(IllegalArgumentException.class,
-                () -> world.birthPerson("Self", lucia.id(), lucia.id(), household.id()));
+                () -> world.birthPerson("Self", Optional.empty(),  lucia.id(), lucia.id(), household.id()));
         // An unknown household.
         assertThrows(IllegalArgumentException.class,
-                () -> world.birthPerson("Ghost", lucia.id(), marco.id(), HouseholdId.of(404L)));
+                () -> world.birthPerson("Ghost", Optional.empty(),  lucia.id(), marco.id(), HouseholdId.of(404L)));
         // A dead parent.
         assertTrue(world.recordLogicalDeath(marco.id()));
         assertThrows(IllegalArgumentException.class,
-                () -> world.birthPerson("Orphan", lucia.id(), marco.id(), household.id()));
+                () -> world.birthPerson("Orphan", Optional.empty(),  lucia.id(), marco.id(), household.id()));
 
         assertEquals(1L, population(world, AQUILEIA), "Lucia alone is the living population");
         assertEquals(2, world.persons().size(), "no identity was born and none was consumed");
@@ -265,7 +266,7 @@ class DemographicTransactionTest {
     @Test
     void aRefusedDeathLeavesBothTruthsUnchanged() {
         WorldSimulation world = world();
-        Person aulus = world.createPerson("Aulus", AQUILEIA);
+        Person aulus = world.createPerson("Aulus", AQUILEIA, Optional.empty());
         assertTrue(world.recordLogicalDeath(aulus.id()));
         int facts = world.history().size();
 

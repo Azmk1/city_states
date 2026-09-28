@@ -139,7 +139,7 @@ class MeasureBirthWindowCostTest {
         for (int index = 0; index < window; index++) {
             Household household = households.get(index % households.size());
             long[] parents = parentsIn(household.settlementId().value());
-            proposals.add(new DemographicTransition.Birth("Child " + (index + 1),
+            proposals.add(new DemographicTransition.Birth("Child " + (index + 1), Optional.empty(), 
                     PersonId.of(parents[0]), PersonId.of(parents[1]), household.id()));
         }
         return proposals;
@@ -156,7 +156,7 @@ class MeasureBirthWindowCostTest {
         Fixture fixture = fixture(identities);
         List<PersonDraft> drafts = new ArrayList<>(window);
         for (int index = 1; index <= window; index++) {
-            drafts.add(new PersonDraft("Cohort " + index, fixture.households().get(0).settlementId()));
+            drafts.add(new PersonDraft("Cohort " + index, fixture.households().get(0).settlementId(), Optional.empty()));
         }
         long before = allocatedBytes();
         long start = System.nanoTime();

@@ -18,6 +18,7 @@ import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -561,6 +562,19 @@ final class SimulationDataCodec {
                             new WorldPosition(dimension, x, z), population, capacity, resources)));
 
 
+    /**
+     * A person's coarse biological classification, added in schema 21.
+     *
+     * <p>An absent field means the model does not know, permanently and for the same reason an absent
+     * birth tick does: nothing in an older file records it, and nothing in an older file can support
+     * a guess. A name this build does not know is a decode failure rather than an exception, because
+     * a person's biology silently becoming a different class is the worst possible reading of a
+     * corrupt file — see {@code docs/adr/0040-reproductive-identity.md}.
+     */
+    private static final MapCodec<Optional<BiologicalSex>> SEX_CODEC = namedEnum("biological sex",
+            BiologicalSex::byPersistedId, BiologicalSex::persistedId)
+            .optionalFieldOf(PersistedFields.PERSON_SEX);
+
     /** A logical person, including only the projection generation used to fence stale entities. */
     private static final Codec<Person> PERSON_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.PERSON_ID).forGetter(person -> person.id().value()),
@@ -576,11 +590,12 @@ final class SimulationDataCodec {
                     SPOUSE_CODEC.forGetter(Person::canonicalSpouse),
                     BIRTH_TIME_CODEC.forGetter(Person::birthAt),
                     PERSON_LOCATION_CODEC.forGetter(Person::location),
-                    OCCUPATION_CODEC.forGetter(Person::occupation))
+                    OCCUPATION_CODEC.forGetter(Person::occupation),
+                    SEX_CODEC.forGetter(Person::biologicalSex))
             .apply(instance, (id, name, settlement, alive, epoch, active, parents, spouse, birthAt, location,
-                    occupation) ->
+                    occupation, sex) ->
                     new Person(PersonId.of(id), name, SettlementId.of(settlement), alive, epoch, active,
-                            parents, spouse, birthAt, location, occupation)));
+                            parents, spouse, birthAt, location, occupation, sex)));
 
     /**
      * A founding fact. The settlement is nested whole rather than referenced by id, so the fact

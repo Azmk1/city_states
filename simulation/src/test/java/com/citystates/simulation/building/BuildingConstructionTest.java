@@ -23,6 +23,7 @@ import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -399,7 +400,7 @@ class BuildingConstructionTest {
     @Test
     void constructionLeavesSettlementsAndPeopleAlone() {
         WorldSimulation simulation = world();
-        Person person = simulation.createPerson("Lucia", SETTLEMENT);
+        Person person = simulation.createPerson("Lucia", SETTLEMENT, Optional.empty());
         Settlement before = simulation.settlements().find(SETTLEMENT).orElseThrow();
         List<Person> peopleBefore = simulation.persons().all();
         simulation.createBuilding(BuildingType.HALL, SETTLEMENT, WorldPosition.overworld(0, 0), 64);

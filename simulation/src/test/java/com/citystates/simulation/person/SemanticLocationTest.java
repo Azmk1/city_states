@@ -320,9 +320,9 @@ class SemanticLocationTest {
         Settlement settlement = simulation.foundSettlement("Aquileia", WorldPosition.overworld(16, 16));
         simulation.foundSettlement("Ravenna",
                 WorldPosition.of(WorldDimension.of("minecraft:the_nether"), -40, 200));
-        Person resident = simulation.createPerson("Lucia", settlement.id());
-        Person roommate = simulation.createPerson("Marco", settlement.id());
-        Person outsider = simulation.createPerson("Nia", settlement.id());
+        Person resident = simulation.createPerson("Lucia", settlement.id(), Optional.empty());
+        Person roommate = simulation.createPerson("Marco", settlement.id(), Optional.empty());
+        Person outsider = simulation.createPerson("Nia", settlement.id(), Optional.empty());
         Household household = simulation.createHousehold(settlement.id());
         simulation.addHouseholdMember(household.id(), resident.id());
         simulation.addHouseholdMember(household.id(), roommate.id());

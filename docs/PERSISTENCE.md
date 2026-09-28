@@ -80,6 +80,7 @@ payload is `SimulationData`:
 | `people[].parents` | list of long | Parent ids, in the order they were assigned; at most two. **Always written**, including when empty. Absent before schema 12, where it means no parents were recorded. |
 | `people[].spouse` | long | The spouse's id, present only on the pair's **lower-id endpoint**; the other endpoint stores nothing. **Absent** when the person has no spouse. |
 | `people[].birth_tick` | long | The simulation tick the person was born at. **Absent** when the birth time is unknown, which is permanent: a person that predates this field has no valid birth time, and neither the world's start nor a settlement's founding is one. |
+| `people[].sex` | string | Closed biological classification: `male`, `female` or `intersex`. **Absent** means unknown, which is permanent and is never filled in later — the same reading as an absent `birth_tick`, and never a default, a random value or a name inference. Added in schema 21; a person that predates it is unknown, because no older file says what anyone's biology was. An unrecognised name is unreadable, never substituted ([ADR-0040](adr/0040-reproductive-identity.md)). |
 | `history` | list of compound | Every recorded historical fact, oldest first. Absent before schema 3, where it means nothing was recorded. |
 | `history[].type` | string | Closed-union discriminator: `settlement_founded`, `person_died` or `person_born`. Absent before schema 8, where it means `settlement_founded`. |
 | `history[].at` | long | Simulation tick the fact became true at. |
@@ -120,12 +121,13 @@ them, so a reader
 learns the schema's shape from the file rather than from the version number plus an assumption.
 Defaultable
 scalar fields are explicit too: every person has `life_state` and an explicit `parents` list, and
-every history fact has `type`. Two fields are deliberately written only when they have a value,
+every history fact has `type`. Four fields are deliberately written only when they have a value,
 because their **absence** is their meaning: `people[].spouse` is one canonical link per pair and
 absent on everybody else, and `people[].birth_tick` is absent for a person whose birth time is
 unknown; `people[].location_household` is absent for `at_settlement`, because that state carries
-no household reference. Writing these absent references as defaults would invent distinctions the
-model does not have.
+no household reference; and `people[].sex` is absent for a person whose biology is unknown, which is a
+permanent truth about that person and not a gap in the file. Writing these absent references as
+defaults would invent distinctions the model does not have.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
 missing" silently dropped an empty `history` from every file this build wrote. The codec uses the
@@ -221,6 +223,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 18 | + `resources` on each settlement, as a list of `{kind, quantity}` | the resource-ledger build |
 | 19 | + `food_demand`, `food_allocated` and `food_shortage_days` on each household | the food-security build |
 | 20 | + `food_episode_demand` / `food_episode_allocated` on each household | the shortage-episode build |
+| 21 | + an optional `sex` on each person | the reproductive-identity build |
 
 ## When it is written
 
@@ -290,6 +293,18 @@ last day and the known streak are carried forward untouched: a household short f
 still short for nine days after the upgrade, and only a fact about its depth is missing. The totals
 become knowable again at the next day that ends the episode. See
 [ADR-0027](adr/0027-shortage-episodes.md).
+
+**The 20 → 21 step is `stampAs(21, data)`, and that is the whole of it.** Nothing in a schema-20 file
+says what any person's biology was, and every way of guessing would be an invention: a name says
+nothing, a parent slot is an assignment order, a spouse position is an id comparison, a household role
+and an occupation are facts about a life, an age is a subtraction, and a creation order is an accident
+of enumeration. So the step fabricates nothing and the decoder leaves the field **absent**, which is
+what tells the model that the biology is unknown rather than that the file predates a field it once had.
+The 177 identities of the development world came through that step as 177 unknown people, with **no
+population correction, no new identity and no new fact**; a restart afterwards reported no second
+upgrade and every value came back exactly, with the deliberately created known and unknown identities
+unchanged. The same rule `people[].birth_tick` has followed since schema 13: **absence is a fact, and
+a migration may only stamp the version** ([ADR-0040](adr/0040-reproductive-identity.md)).
 
 **The settlement food-stress view adds nothing at all**, and that is deliberate
 ([ADR-0028](adr/0028-settlement-food-stress.md)). It is a derivation over the household records
@@ -687,7 +702,7 @@ running (at most one save interval behind). Restarting should log the tick it re
 counts it loaded:
 
 ```
-City States simulation started at tick 648364 (data schema v20, 2 settlement(s), 41 person(s), 0 building(s), 1 household(s), 9 historical fact(s), 6 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, building construction: none, building projections: none, households: 0 with a home, 1 without, 7 member(s))
+City States simulation started at tick 660916 (data schema v21, 4 settlement(s), 186 person(s), 0 building(s), 5 household(s), 18 historical fact(s), 5 subsystem(s), seed=424242, persistent=true, invalidated projection(s)=0, population correction(s)=0, building construction: none, building projections: none, households: 0 with a home, 5 without, 16 member(s))
 ```
 
 **The persistence path itself is visible from the console, and worth watching.** `/citystates status`

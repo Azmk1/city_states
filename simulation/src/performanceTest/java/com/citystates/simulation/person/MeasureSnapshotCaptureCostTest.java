@@ -24,6 +24,7 @@ import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -132,7 +133,7 @@ class MeasureSnapshotCaptureCostTest {
         for (int tick = 0; tick < SimulationTime.TICKS_PER_DAY; tick++) {
             simulation.tick();
         }
-        simulation.birthPerson("Newborn", first.id(), second.id(), householdOf(simulation, first));
+        simulation.birthPerson("Newborn", Optional.empty(),  first.id(), second.id(), householdOf(simulation, first));
         assertTrue(simulation.recordLogicalDeath(second.id()));
         simulation.assignOccupation(first.id(), Occupation.laborer());
         simulation.placePersonAtSettlement(first.id());

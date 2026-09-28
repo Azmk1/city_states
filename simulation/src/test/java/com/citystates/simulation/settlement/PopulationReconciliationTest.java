@@ -140,7 +140,7 @@ class PopulationReconciliationTest {
                 settlement(RAVENNA, "Ravenna", 7L, 500L), settlement(VERONA, "Verona", 0L, 500L));
         Persons people = people(AQUILEIA, 3);
         for (int index = 1; index <= 2; index++) {
-            people.create("R" + index, RAVENNA);
+            people.create("R" + index, RAVENNA, Optional.empty());
         }
 
         WorldSimulation world = load(Settlements.restore(restored), people);
@@ -200,7 +200,7 @@ class PopulationReconciliationTest {
         assertEquals(4_800L, world.tickCount(), "and the clock is the file's, not a step's");
         assertTrue(world.history().all().isEmpty());
 
-        Person next = world.createPerson("Newcomer", AQUILEIA);
+        Person next = world.createPerson("Newcomer", AQUILEIA, Optional.empty());
         assertEquals(PersonId.of(5L), next.id());
         assertEquals(5L, population(world, AQUILEIA), "and the count follows it");
     }
@@ -235,8 +235,8 @@ class PopulationReconciliationTest {
         List<Settlement> settlements = List.of(settlement(AQUILEIA, "Aquileia", 40L, 500L),
                 settlement(RAVENNA, "Ravenna", 1L, 500L));
         Persons pool = people(AQUILEIA, 3);
-        pool.create("R1", RAVENNA);
-        pool.create("R2", RAVENNA);
+        pool.create("R1", RAVENNA, Optional.empty());
+        pool.create("R2", RAVENNA, Optional.empty());
         List<Person> identities = pool.all();
 
         WorldSimulation first = load(settlements, identities);
@@ -393,7 +393,7 @@ class PopulationReconciliationTest {
     private static Persons people(SettlementId settlementId, int count) {
         Persons people = Persons.empty();
         for (int index = 1; index <= count; index++) {
-            people.create("P" + index, settlementId);
+            people.create("P" + index, settlementId, Optional.empty());
         }
         return people;
     }

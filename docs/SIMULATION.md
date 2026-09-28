@@ -513,7 +513,8 @@ record Person(
     PersonId id, String name, SettlementId settlementId, boolean alive,
     long projectionEpoch, boolean projectionActive,
     List<PersonId> parents, Optional<PersonId> canonicalSpouse,
-    Optional<SimulationTime> birthAt, PersonLocation location)
+    Optional<SimulationTime> birthAt, PersonLocation location,
+    Occupation occupation, Optional<BiologicalSex> biologicalSex)
 ```
 
 `PersonLocation` currently has only two states: `AT_SETTLEMENT`, which uses the existing
@@ -529,6 +530,12 @@ No physical coordinates or loaded-state are part of the person.
   household, an entity or a location ([Kinship](#kinship)).
 - `birthAt` is a known point on the simulation clock or nothing at all, and a person's age is
   derived from it on demand. Nothing stores an age ([Temporal identity](#temporal-identity)).
+- `biologicalSex` is a **coarse, persistent, immutable biological classification** —
+  `MALE`, `FEMALE` or `INTERSEX` — or **nothing at all, which means unknown**. It is not
+  inferred from a name, a parent slot, a spouse position, a household role, an occupation, a
+  settlement, an age, a creation order or the clock, and it is never filled in later: a person
+  the model cannot describe biologically says so, permanently, exactly as a person with no
+  recorded birth time has no age ([Reproductive identity](#reproductive-identity)).
 - `projectionEpoch` advances on every materialization, whether V1 player-interest or explicit
   operator driven. A physical entity is valid only when its metadata carries the same id and current
   epoch.
@@ -544,13 +551,16 @@ No physical coordinates or loaded-state are part of the person.
 - Restart conservatively invalidates an active living projection before any physical entity is
   trusted; persisted death remains dead.
 - **Cohorts** create many identities in one bounded domain operation:
-  `createPeople(List<PersonDraft>)`, or the operator's `person cohort <name> <settlement> <count>`.
+  `createPeople(List<PersonDraft>)`, or the operator's
+  `person cohort <name> <settlement> <count> <sex>`.
   One call resolves every draft's settlement, allocates the ids in request order and rebuilds the
   people collection once, and it is all-or-none: an unknown settlement or a refused name fails the
   whole batch before anything is written, and a failed batch consumes no identity, leaves no gap and
   cannot have an id reused. Cost is the population plus the cohort, not their product — the
   single-record commit is quadratic, which is measured in [PERFORMANCE.md](PERFORMANCE.md) and is why
-  the operation exists ([ADR-0034](adr/0034-cohort-identity-creation.md)).
+  the operation exists ([ADR-0034](adr/0034-cohort-identity-creation.md)). Each draft carries the
+  biological classification the caller is asserting, so a cohort may hold any mixture of known and
+  unknown and no distribution is ever invented.
 - A cohort creates identity and nothing else: an unknown birth time, no parents, no spouse, no
   household membership, no home, no occupation, no projection and no history fact. It is deliberately
   *not* a birth, and it is not a demographic rule: nothing calls it on a cadence, no policy produces
@@ -560,10 +570,12 @@ No physical coordinates or loaded-state are part of the person.
   ([the authoritative population](#the-authoritative-population)).
 - `birthPerson(...)` is the only operation that creates a person with a known birth time: it checks
   every condition first, then creates the identity at the current tick, assigns both parents, joins
-  the household and appends one `PersonBorn` fact — or changes nothing. `createPerson` still produces
-  a birth-unknown person and records nothing ([Birth](#birth)), and a cohort-created identity cannot
-  be the subject of a birth fact, because `PersonBorn` requires the fact's tick to be the person's own
-  recorded birth time.
+  the household and appends one `PersonBorn` fact — or changes nothing. The newborn's biological
+  classification is **stated by the caller** and committed with everything else in the same
+  transaction; the transaction draws no value and judges no parent pair by theirs. `createPerson`
+  still produces a birth-unknown person and records nothing ([Birth](#birth)), and a cohort-created
+  identity cannot be the subject of a birth fact, because `PersonBorn` requires the fact's tick to be
+  the person's own recorded birth time.
 - Semantic location is logical persisted state, separate from physical placement. A new or migrated
   person starts `AT_SETTLEMENT`, anchored by its existing settlement association. An explicit pure-core
   operation may place a household member `AT_HOME(householdId)` only if the household exists, the
@@ -719,25 +731,36 @@ A birth is the one operation that creates a person with a known birth time. It i
 transaction on `WorldSimulation`, not five calls that can half-happen:
 
 ```java
-WorldSimulation.birthPerson(String name, PersonId firstParentId, PersonId secondParentId,
-        HouseholdId householdId) -> Person
+WorldSimulation.birthPerson(String name, Optional<BiologicalSex> biologicalSex,
+        PersonId firstParentId, PersonId secondParentId, HouseholdId householdId) -> Person
 ```
 
 - **Everything is checked before anything is written.** The household and both parents exist, the
   parents are distinct people, both are alive, and history can accept a fact dated now. A refusal
   throws with the reason and changes nothing at all: no identity is consumed, no parent link is
-  written, no membership moves and no fact is appended.
+  written, no membership moves, no classification is assigned and no fact is appended.
 - **The birth time is the operation's tick**, never a caller's choice, and the newborn's settlement
   is the household's.
-- **A parent needs no other relation.** Parents need not be spouses, need not be members of the
-  newborn's household, and need not even live in its settlement. The model records that two ids are
-  the parents of a third and nothing more.
+- **The newborn's biological classification is the caller's, stated not drawn.** The transaction
+  takes it as an argument — a value, or a deliberate unknown, which is what a founding or an import
+  needs — and records it in the same commit as everything else above. It draws no value, because a
+  low-level identity operation that draws is one whose atomicity depends on a policy decision, and a
+  refused birth would have consumed a draw
+  ([Reproductive identity](#reproductive-identity)).
+- **A parent needs no other relation, and no particular biology.** Parents need not be spouses, need
+  not be members of the newborn's household, and need not even live in its settlement. The model
+  records that two ids are the parents of a third and nothing more — and, deliberately, it does **not**
+  refuse a pair whose stored classifications a fertility rule would have declined, because this same
+  transaction serves a founding population, an import and operator tooling, and only one of those four
+  callers has a notion of compatibility. Who may conceive is a policy predicate that does not exist.
 - **A dead person cannot be recorded as a parent of somebody born later**, which points the same way
   as the rule that keeps a dead person out of a household. Keeping the relations somebody already had
   is unaffected.
 - **Exactly one history fact is appended**, a `PersonBorn` carrying the newborn as the birth created
-  them — id, name, settlement, exact birth time and both parent ids. Later events never rewrite the
-  snapshot ([History](#history)).
+  them — id, name, settlement, exact birth time, both parent ids and whatever the caller stated about
+  their biology. Later events never rewrite the snapshot ([History](#history)). The fact does not
+  carry a classification field of its own: it snapshots the whole `Person`, so the value rides along
+  inside a snapshot that was already there and cannot disagree with the record.
 - **The developer path is unchanged.** `createPerson` still makes a birth-unknown person and records
   nothing, so a test or an operator can make an abstract adult without pretending a birth happened.
 - **No growth rule.** Nothing calls a birth on a cadence: pregnancy, conception, fertility, who may
@@ -749,6 +772,56 @@ founding a settlement and creating a household; the newborn's record is construc
 carrying both parents, so each collection is rebuilt once per birth rather than once per relation.
 The components and the cost are measured in
 [PERFORMANCE.md](PERFORMANCE.md#measured-a-birth-is-one-transaction).
+
+## Reproductive identity
+
+A person carries a coarse, persistent, **immutable** biological classification, or the absence of one.
+That is the whole of it.
+
+```java
+enum BiologicalSex { MALE, FEMALE, INTERSEX }   // persisted as male / female / intersex
+Person.biologicalSex() -> Optional<BiologicalSex>
+```
+
+- **Unknown is the absence of the field, not a fourth constant.** There is no `UNKNOWN` member,
+  because "this schema predates the field" and "this person's biology is not recorded" are told
+  apart by the schema version rather than by a value pretending to be a fact. A person created
+  before the field existed is unknown forever, exactly as a person with no recorded birth time has
+  no age ([Temporal identity](#temporal-identity)).
+- **It is descriptive and nothing reads a permission off it.** This is a biological classification
+  and it is **not** a gender identity, **not** a social gender role, **not** a legal sex or legal
+  status, **not** fertility eligibility, **not** gestational capability and **not** a health state —
+  in either direction. There is deliberately no `canPregnant()`, no `canFertilize()` and no
+  `isFertile()`: a capability is a biological fact *combined with* an age, a health state and a
+  policy window, all of which move, so storing one would persist a derived value free to disagree
+  with its inputs. The same separation a life stage draws
+  ([ADR-0037](adr/0037-life-stages.md)).
+- **`INTERSEX` is not one homogeneous reproductive role.** It is the single coarse bucket for a
+  development that is not one of the two typical ones, and it stands for no particular anatomy, no
+  particular physiology and no particular outcome. It exists so such a person is recorded truthfully
+  rather than filed under one of the other two or as unknown, both of which would be false — and
+  **no rule may read a single capability off it**. A later slice with a caller for more resolution may
+  narrow it; the vocabulary is a closed enum persisted as a string, so widening it is a constant plus
+  a schema decision and no destructive migration.
+- **Unknown is strictly better than invented, and nothing infers it.** Not from a name, a parent
+  slot, a spouse position, a household role, an occupation, a settlement, an age, a creation order or
+  the clock. A migrated world is a world of unknown people, not a world of guessed ones. The
+  migration from schema 20 **stamps the version and manufactures nothing**.
+- **Every creation path takes the value explicitly, and none of them picks one.** `Persons.create`,
+  `createCohort` (through `PersonDraft`), `createBorn`, `createPerson`, `createPeople` and
+  `birthPerson` all take it, and there is no overload that supplies a default — a caller that has
+  nothing to say passes an explicit unknown, which is a statement rather than a fallback. The
+  operator commands `person create`, `person cohort` and `person birth` therefore require a `<sex>`
+  argument whose value is `male`, `female`, `intersex` or the explicit keyword `unknown`, and
+  `person info` prints `biological sex: unknown` honestly rather than omitting the line.
+- **It is immutable, and that is stated so a later slice does not add a setter by drift.** No
+  operation revises it, exactly as none revises a birth tick, a name or a parent link. Every mutator
+  that already existed — death, both projection transitions, a parent or spouse assignment, a
+  location change, an occupation — carries it through untouched, and a saved world keeps it exactly,
+  with unknown still unknown ([PERSISTENCE.md](PERSISTENCE.md)).
+- **Nothing generates one yet.** No frequency, no distribution, no draw and no `SimulationRandom` call
+  exist; the first rule that produces people by itself owes its own decision
+  ([ADR-0040](adr/0040-reproductive-identity.md)).
 
 ## Logical death
 
@@ -982,6 +1055,7 @@ Absent, with the reasoning recorded rather than forgotten:
 | Absent | Why |
 | --- | --- |
 | Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own — the seam a rule will decide through exists and carries no policy ([ADR-0038](adr/0038-demographic-seam.md)) — and what an age *means* is one coarse derived stage nothing acts on: there are no aging effects, no lifespan or mortality cadence, no causes of death, no pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
+| Gender, social role, legal status, health and reproductive capability | A person now records a coarse biological classification ([Reproductive identity](#reproductive-identity)) and that is the whole of what the model knows about a body. It is **not** a gender identity, a social gender role, a legal sex, a legal majority, a fertility eligibility, a gestational capability or a health state, and nothing may read a social, legal or occupational attribute off it in either direction — a descriptive biological fact that quietly becomes a permission is how a model acquires a policy it never decided. No pregnancy, no gestational subject, no genotype and no inherited trait exist, so a later pregnancy must **store** who gestated rather than infer it from a parent's stored biology. There is also no capability method at all: `BiologicalSex` has no `canPregnant()` ([ADR-0040](adr/0040-reproductive-identity.md)). |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |
 | Hunger, starvation, nutrition, health, mortality from shortage | Consumption exists and a shortfall is computed, so a settlement can end a day at zero food — and then nothing happens. There is no shortage counter, no hunger state, no health effect and no effect on population, birth or death, and no history fact records that a settlement was short. The gap is the *consequence* of running out, not the accounting of it, and it is a modelling decision about people ([ADR-0024](adr/0024-household-consumption.md)). |
 | Age, pregnancy, profession and household-size effects on demand; rationing, unequal distribution, household pantries, charity, theft, taxation | The demand rule is one unit per living member per day and the stock is pooled at the settlement. A shortage is now *divided* in proportion to household size, so the model can say **which** households went without and by how much — but it still cannot say who inside a household ate, because the split is not modelled. No ration, no priority, no eligibility test and no social order exist: proportionality is the one rule that needed no judgement about who to favour, and choosing a different one is a decision about what the model optimises ([ADR-0025](adr/0025-household-food-allocation.md)). |

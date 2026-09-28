@@ -598,7 +598,7 @@ class SettlementFoodStressTest {
         Household household = world.createHousehold(SettlementId.of(settlement));
         for (int index = 0; index < memberCount; index++) {
             Person person = world.createPerson("H" + settlement + "-" + index + "-"
-                    + household.id().value(), SettlementId.of(settlement));
+                    + household.id().value(), SettlementId.of(settlement), Optional.empty());
             household = world.addHouseholdMember(household.id(), person.id());
         }
         return household;

@@ -2,6 +2,7 @@ package com.citystates.simulation.person;
 
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * One identity a cohort is asked to create: a name and the settlement the person belongs to, and
@@ -28,14 +29,27 @@ import java.util.Objects;
  * committed — which is the behaviour that matters, and the reason validation is not a property of
  * the draft.
  *
+ * <p><b>The biological sex is an explicit part of the request, and a draft may say
+ * {@link Optional#empty()}.</b> There is no convenience constructor that fills it in, because a
+ * draft is somebody <i>asserting</i> a fact about a person who does not exist yet, and an assertion
+ * the model made on the caller's behalf would be a fabrication — the very thing a birth-unknown
+ * identity exists to avoid. Saying "unknown" is a real and legitimate answer: it is what a founding
+ * population, an imported history and a developer fixture all have, and the cohort path therefore
+ * creates both known and unknown people in one commit without inventing a distribution between
+ * them. A cohort is not a population model; who exists, and with what recorded, is the caller's
+ * decision and the model's is to record it.
+ *
  * @param name what the person is called; the same rules as any other creation path
  * @param settlementId the one settlement this person belongs to, which must exist by the time the
  *     cohort is committed
+ * @param biologicalSex the coarse biological classification to record, or empty when the caller does
+ *     not know it
  */
-public record PersonDraft(String name, SettlementId settlementId) {
+public record PersonDraft(String name, SettlementId settlementId, Optional<BiologicalSex> biologicalSex) {
 
     public PersonDraft {
         Objects.requireNonNull(name, "name");
         Objects.requireNonNull(settlementId, "settlementId");
+        Objects.requireNonNull(biologicalSex, "biologicalSex");
     }
 }

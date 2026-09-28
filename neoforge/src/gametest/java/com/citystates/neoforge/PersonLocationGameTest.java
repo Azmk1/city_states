@@ -79,7 +79,7 @@ final class PersonLocationGameTest {
                     homePosition.getX(), homePosition.getZ());
 
             var settlement = simulation.foundSettlement("Semantic Location GameTest", settlementAnchor);
-            Person person = simulation.createPerson("Home Resident", settlement.id());
+            Person person = simulation.createPerson("Home Resident", settlement.id(), Optional.empty());
             Household household = simulation.createHousehold(settlement.id());
             simulation.addHouseholdMember(household.id(), person.id());
             Building home = simulation.createBuilding(BuildingType.HALL, settlement.id(), homeAnchor,
@@ -137,7 +137,7 @@ final class PersonLocationGameTest {
             BlockPos workplacePosition = helper.absolutePos(LOCAL_WORKPLACE);
             WorldPosition workplaceAnchor = new WorldPosition(dimension,
                     workplacePosition.getX(), workplacePosition.getZ());
-            Person worker = simulation.createPerson("Worker", settlement.id());
+            Person worker = simulation.createPerson("Worker", settlement.id(), Optional.empty());
             Household workerHousehold = simulation.createHousehold(settlement.id());
             simulation.addHouseholdMember(workerHousehold.id(), worker.id());
             Building home2 = simulation.createBuilding(BuildingType.HALL, settlement.id(), homeAnchor,
@@ -182,7 +182,7 @@ final class PersonLocationGameTest {
                     workplaceAnchor.x() + UNLOADED_OFFSET, workplaceAnchor.z());
             Building farWorkplace = simulation.createBuilding(BuildingType.HALL, settlement.id(),
                     farWorkAnchor, workplacePosition.getY());
-            Person farWorker = simulation.createPerson("Far Worker", settlement.id());
+            Person farWorker = simulation.createPerson("Far Worker", settlement.id(), Optional.empty());
             Household farWorkerHousehold = simulation.createHousehold(settlement.id());
             simulation.addHouseholdMember(farWorkerHousehold.id(), farWorker.id());
             // Its own home: one building is the home of at most one household.
@@ -218,7 +218,7 @@ final class PersonLocationGameTest {
 
             WorldPosition farHomeAnchor = new WorldPosition(dimension,
                     homeAnchor.x() + UNLOADED_OFFSET, homeAnchor.z());
-            Person farResident = simulation.createPerson("Far Resident", settlement.id());
+            Person farResident = simulation.createPerson("Far Resident", settlement.id(), Optional.empty());
             Household farHousehold = simulation.createHousehold(settlement.id());
             simulation.addHouseholdMember(farHousehold.id(), farResident.id());
             Building farHome = simulation.createBuilding(BuildingType.HALL, settlement.id(), farHomeAnchor,
@@ -245,7 +245,7 @@ final class PersonLocationGameTest {
                     homePosition.getY(), homePosition.getZ());
             WorldPosition obstructedWorldAnchor = new WorldPosition(dimension,
                     obstructedAnchor.getX(), obstructedAnchor.getZ());
-            Person obstructedResident = simulation.createPerson("Obstructed Resident", settlement.id());
+            Person obstructedResident = simulation.createPerson("Obstructed Resident", settlement.id(), Optional.empty());
             Household obstructedHousehold = simulation.createHousehold(settlement.id());
             simulation.addHouseholdMember(obstructedHousehold.id(), obstructedResident.id());
             Building obstructedHome = simulation.createBuilding(BuildingType.HALL, settlement.id(),

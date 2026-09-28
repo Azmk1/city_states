@@ -20,6 +20,7 @@ import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
@@ -185,7 +186,7 @@ class MeasureDirtyStateCostTest {
                     .filter(Person::alive)
                     .toList();
             if (living.size() >= 2) {
-                simulation.birthPerson("Newborn", living.get(0).id(), living.get(1).id(),
+                simulation.birthPerson("Newborn", Optional.empty(),  living.get(0).id(), living.get(1).id(),
                         household.id());
                 return;
             }

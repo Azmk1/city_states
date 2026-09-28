@@ -281,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0, A1, A2, A3, A4.1 and A4.2 `COMPLETE / FROZEN`; A4.3 is the frontier.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0, A1, A2, A3, A4.1, A4.2 and A4.3 `COMPLETE / FROZEN`; A4.4 is `CURRENT NEXT`.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -300,7 +300,7 @@ need, and the substrate they all read.
 | A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | `COMPLETE / FROZEN` — [ADR-0036](adr/0036-human-time.md) |
 | A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | `COMPLETE / FROZEN` — [ADR-0037](adr/0037-life-stages.md) |
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
-| A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed twice by its own research** — see below; A4.1 and A4.2 `COMPLETE / FROZEN`, A4.3 is the frontier |
+| A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed twice by its own research** — see below; A4.1, A4.2 and A4.3 `COMPLETE / FROZEN`, A4.4 is `CURRENT NEXT` |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
 
@@ -427,10 +427,10 @@ measurements it took earned **prerequisites instead of a slice**.
 | --- | --- | --- |
 | A4.1 — Fertility V1 research | Decide the contract: who is even a candidate, how often fertility is evaluated, what deterministic inputs decide a birth, and whether the resulting volume can be committed | `COMPLETE / FROZEN` — [ADR-0039](adr/0039-fertility-v1.md); two harnesses committed, no production code |
 | A4.2 — Reproductive identity | The ontology A4.1's own record named as missing: whether the durable human record must state a person's reproductive biology for a later natural birth to be biologically coherent, and if so in what representation, with what unknown, and at what cost | `COMPLETE / FROZEN` — [ADR-0040](adr/0040-reproductive-identity.md); one harness committed, no production state |
-| A4.3 — Reproductive identity, implemented | The decided field: `Optional<BiologicalSex>` on `Person`, the `sex` codec field, schema 21 with absence read as unknown, a stated value at birth and at operator-created identities, and the operator line | KNOWN ENOUGH TO IMPLEMENT — **the current frontier**; [ADR-0040](adr/0040-reproductive-identity.md) specifies it |
-| A4.4 — A name for a person a rule creates | The missing authorization: a model-owned *provision* of a valid model name — deterministic, replay-stable, explicit that it is a label and not a cultural claim — because the canonical birth transaction requires a name and the core has no source for one | KNOWN ENOUGH TO IMPLEMENT (a decision) — **requires the authorization recorded below, which this era has not yet given** |
+| A4.3 — Reproductive identity, implemented | The decided field: `Optional<BiologicalSex>` on `Person`, the `sex` codec field, schema 21 with absence read as unknown, a stated value at birth and at operator-created identities, and the operator line | `COMPLETE / FROZEN` — [ADR-0040](adr/0040-reproductive-identity.md) [as built](adr/0040-reproductive-identity.md#a43-as-built); the era's first implemented reopening of a frozen Roadmap I surface |
+| A4.4 — A name for a person a rule creates | The missing authorization: a model-owned *provision* of a valid model name — deterministic, replay-stable, explicit that it is a label and not a cultural claim — because the canonical birth transaction requires a name and the core has no source for one | KNOWN ENOUGH TO IMPLEMENT (a decision) — **`CURRENT NEXT`**; **requires the authorization recorded below, which this era has not yet given** |
 | A4.5 — The batched birth commit | The batch A3 recorded a trigger for, now earned by measurement: one commit for a window of births — identities, memberships, each affected settlement's count and one fact per child — with a committed-or-refused outcome per proposal | KNOWN ENOUGH TO IMPLEMENT (mechanism; no policy) — [ADR-0039](adr/0039-fertility-v1.md) point 10 specifies it |
-| A4.6 — Fertility V1 policy | The rule itself: an existing canonical pair, compatible biology, its own age window, one addressable draw per window, spacing derived from the pair's children | **blocked behind A4.3, A4.4 and A4.5**, and its contract is already written in [ADR-0039](adr/0039-fertility-v1.md) as amended by [ADR-0040](adr/0040-reproductive-identity.md) |
+| A4.6 — Fertility V1 policy | The rule itself: an existing canonical pair, compatible biology, its own age window, one addressable draw per window, spacing derived from the pair's children | **blocked behind A4.4 and A4.5**, and its contract is already written in [ADR-0039](adr/0039-fertility-v1.md) as amended by [ADR-0040](adr/0040-reproductive-identity.md) — whose two facts A4.3 now supplies: the classification, and the address its draw must use |
 
 **The four answers.** *Who is a candidate?* An existing **canonical pair** — not a person and not a
 household — identified by the lower endpoint's id, with both members alive, both with a known birth inside
@@ -469,7 +469,8 @@ the 1,271 MiB prepared candidate, so ADR-0030's sparse-storage trigger does not 
 storage redesign the blocker must not be used to smuggle in. It is, however, the **first reopening of a
 frozen Roadmap I surface by this era**, on the fifth ground in [`ROADMAP.md` §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens)
 — a ground §15 had predicted in advance by naming "a sex" as the cohort detail a real demographic caller
-would eventually need. A4.3 is that decision implemented; nothing is implemented by the research itself.
+would eventually need. A4.3 is that decision implemented; nothing is implemented by the research itself
+— see [A4.3 as built](#a43-as-built) below.
 
 **The campaign's scale-risk sentence, measured.** This campaign's *Scale risks* paragraph says
 demographic rules "must be
@@ -528,6 +529,75 @@ day-boundary and capture measurements.
 A's remaining slices. If A1's decision turns out to change the meaning of an existing measurement,
 that is a reopening candidate for a frozen surface and must go through
 [ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens).
+
+### A4.3 as built
+
+`COMPLETE / FROZEN`. **What it delivered is one optional field, its persistence, and a stated value at every
+place a person is created** — and one correction, which is the most useful thing in the slice. A person now
+says, truthfully, what the model knows about their biology or that it does not know it; a birth records that
+along with identity, parents, household, count and fact in the same transaction; and a saved world keeps it.
+
+| | |
+| --- | --- |
+| **The decision** | [ADR-0040](adr/0040-reproductive-identity.md) remains governing — nothing in the implementation went past it, so there is no implementation ADR. The [as-built section](adr/0040-reproductive-identity.md#a43-as-built) is the record of what the code does |
+| **The value** | `BiologicalSex` — `MALE`, `FEMALE`, `INTERSEX`, persisted `male` / `female` / `intersex`. **Unknown is the absence of the field and is never a fourth constant.** `INTERSEX` exists so a person whose development is not one of the two typical ones is recorded rather than filed under one of them or as unknown, both of which would be false — and **no rule may read a single capability off it** |
+| **The field** | `Optional<BiologicalSex> biologicalSex`, the twelfth component of `Person`, immutable with no setter, carried through every existing mutator. It is a coarse biological classification and **nothing else**: not gender identity, not a social gender role, not legal sex, not fertility eligibility, not gestational capability, not health |
+| **The schema** | **21**, with `people[].sex` omitted when unknown. The 20 → 21 step is a pure `stampAs(21, data)` — it stamps the version, invents no value, and derives nothing from the clock or the file's contents. An unknown name in the file is a decode failure, so a value this build does not know cannot be quietly read as a different one |
+| **The creation APIs** | every path that asserts a new person now takes the value explicitly — `Persons.create`, `createCohort` (via `PersonDraft`), `createBorn`, `createPerson`, `createPeople`, `birthPerson` — and **no overload picks one**. A caller with nothing to say passes an explicit unknown, which is a statement, not a fallback. `person create`, `person cohort` and `person birth` all take a required `<sex>` argument with an explicit `unknown` keyword, and a missing or misspelled argument is a parse error |
+| **The birth transaction** | unchanged except for the new argument, and still enforcing only its own parent invariants. **It does not judge a parent pair's biological classification**, because it also serves a founding population, an import and operator tooling, and only one of those four callers has a notion of compatibility. A refused birth consumes no id, no assignment, no membership, no count and no fact |
+| **The history** | `PersonBorn` is unchanged and still has two components: it already snapshots the whole newborn `Person`, so the value rides along inside a snapshot that was always there. No second representation, and no sex invented for a fact that predates the field |
+| **The correction, and it is the reason this section exists** | [ADR-0040](adr/0040-reproductive-identity.md) point 9 said the future draw would be addressed by **the newborn's own id**. That is impossible, and the API said so: the id does not exist until the transaction allocates it, and a refused birth allocates none — so an id-addressed draw would make a newborn's biology depend on whether its own proposal was accepted. A4.3 adopted **direction A**: the address is **(canonical pair id, window boundary tick, the pair's birth ordinal within that window)**, three inputs that exist before `birthPerson` is called. No id-reservation mechanism was added to obtain a convenient address, and the ADR's text is marked where it was wrong rather than quietly rewritten |
+| **What it did not do** | no frequency, distribution, draw or stream; no compatibility predicate; no pregnancy, genetics, naming, batch commit or health; no social or legal reading in either direction; no Campaign B behaviour |
+
+**The properties it was judged on.** Each concrete value is creatable and birthable; unknown is creatable and
+birthable and is never a default; a cohort mixes known and unknown without inventing a distribution; the value
+survives occupation, placement, death and save/restart unchanged; **a name, a parent slot, a spouse position,
+a household role, an occupation, a settlement, an age and a creation order each fail to produce one**; a refused
+creation and a refused birth each consume no id, no assignment, no fact and no count; two `FEMALE` parents and
+a `MALE` newborn commit, because the transaction does not own compatibility; a schema-20 world loads with every
+legacy person unknown and produces no population correction, no identity and no fact; a schema-21 world
+round-trips all three values *and* unknown, and re-reading its people in any order changes nothing; the
+vocabulary has three members, `byPersistedId` refuses `unknown`, `MALE` and the empty string, and no `Persons`
+method contains the word "sex". 916 tests, no failures, `:simulation` still Minecraft-free
+([`ReproductiveIdentityTest`](TESTING.md#core-unit-tests)).
+
+**The real server, because persistence and operator output both changed.** A schema-20 world was started on a
+dedicated server, upgraded once, and reported **all 177 pre-existing persons as `biological sex: unknown`** with
+**zero population corrections and no new history** — the legacy identities were not rewritten to make the world
+look populated with values. Deliberate fixtures were then created by command: known male, female and intersex,
+and an explicit `unknown`; a birth with a female newborn, a birth with an unknown one, and a birth whose two
+recorded parents are both male — all committed. `save-all` promoted one candidate, the restart reported
+**schema v21 with 186 persons and no second upgrade line**, and every value came back exactly, unknown still
+unknown.
+
+#### Roadmap I Person/persistence surface REOPENED BY EVIDENCE
+
+Recorded here rather than implied, because [`ROADMAP.md` §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens)
+requires a reopening to be written down and §15 had named this caller in advance. **Roadmap I's history is not
+rewritten**: nothing below changes a Roadmap I decision, and `Person`'s identity, kinship, temporal, location,
+occupation and death semantics are exactly as that era left them.
+
+- **Evidence.** `ROADMAP.md` §15 lists, as a thing that would falsify Roadmap I, "a real demographic caller that
+  needs detail on a cohort member — an age, a sex, a household — would change the draft's shape and reopen E3".
+  A1 answered the *age* half by deriving an age from a stored birth tick. **A4.1 is the caller for the *sex* half**,
+  and it is the first time that entry has fired: a fertility rule that must decide whether a pair could conceive
+  has no fact to read, and a world that can create a child from any two living people and cannot afterwards say
+  whether that birth was coherent is a truthfulness defect in the model, not a missing feature in a rule.
+- **Smallest change.** **One optional immutable field on a frozen record, plus its persistence plumbing.** A
+  three-value enum, one `Optional` component carried through the mutators that already existed, one optional
+  codec field, one version stamp, a required argument on three commands, and the argument the birth transaction
+  and the A3 seam already needed a place for. **No new capability, no second field, no derived copy, no index,
+  no new record shape, no new operation, no thread and no framework.**
+- **Re-verification.** The four things a reopening of a frozen surface has to earn back, each checked rather than
+  asserted. **Identity**: a person is still `max(existing) + 1`, still independent of any entity UUID, still the
+  same record the persistence authority means. **Persistence**: schema 20 loads, every legacy person is unknown,
+  the migration is a pure stamp, schema 21 round-trips known *and* unknown, restore order is irrelevant, and a
+  restart on a real server changed no value. **Demographic authority**: the count is still a projection of the
+  identities, and the upgrade produced **no population correction** — the check the whole reopening could
+  most easily have broken. **Scale boundary**: the measured +7.6–8.7 B bare and +23.4–24.7 B stored per
+  identity stands, 0.7%–1.9% of the 1,271 MiB prepared candidate at a million, and **ADR-0030's sparse-storage
+  trigger still does not fire** — a field every person carries is the opposite of sparse detail, so this is not
+  the storage redesign the blocker must not be used to smuggle in.
 
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
@@ -903,7 +973,7 @@ evidence, and evidence is the only thing that reopens a frozen surface.**
 | The synchronous fallback is very expensive (≈12 s) | a campaign makes the fallback common rather than exceptional — for example a rule that forces a flush at a boundary | any, but only via measurement |
 | Prepared-candidate transient memory (1,271 MiB at 1M) | a campaign raises the per-person byte cost enough to change the required heap at the declared target | F, E (in-transit state) |
 | `WorldHistory.all()` copy is the capture's whole non-constant part (3.9 ms of 4.47 ms) | a real rule makes history grow per life event until the capture is the binding cost | A (a birth and a death per life, over decades) |
-| Person storage is object-heavy (≈420 B) | sparse detail becomes necessary — ADR-0030 already records this as the second condition for universal identity | none in this era. The **record shape is unchanged** — A4.2's decision adds one field to every person and measured it at 23.4–24.7 B, which is not sparse detail and does not fire the trigger; it does mean this cell's "deliberately unchanged" now reads as "unchanged in shape, and extended once by a recorded decision" |
+| Person storage is object-heavy (≈420 B) | sparse detail becomes necessary — ADR-0030 already records this as the second condition for universal identity | none in this era. The **record shape is unchanged** — A4.3 adds one field to every person, decided by A4.2 and measured at 23.4–24.7 B, which is not sparse detail and does not fire the trigger; this cell's "deliberately unchanged" now reads as "unchanged in shape, and extended once by a recorded decision" |
 | One million is a capacity target, not a processing budget | a new rule scans all identities on an ordinary path | A, D, E — the three campaigns whose rules are the most natural per-person loops |
 | Physical embodiment scale is unspecified | a campaign makes projection volume a decision rather than a consequence | G |
 | Household creation and founding are quadratic — deferred on "a real bulk caller" | a rule creates households or settlements at volume | B (households), G (settlements) |
@@ -1094,7 +1164,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 4 | `106bbfd` | Life stages: `CHILD`/`ADULT`/`ELDER` as a derived reading of an age, with the model's one age dependency — no stored stage, no subsystem, no schema change | A2 |
 | 5 | `c036f8f` | The demographic seam: a rule decides and a canonical transaction commits, with no rule registered, no batch primitive, no index and no schema change | A3 |
 | 6 | `7363ee1` | Fertility V1 research: the candidate is an existing canonical pair on a 30-day window, and the measurement earned two prerequisites — a batched birth commit and an authorized source of names — instead of a policy | A4.1 |
-| 7 | *(stamped by the next revision that touches this file)* | Reproductive identity research: the durable record states no reproductive biology, so a natural birth's coherence is unanswerable; one honestly-unknown stored fact is decided, and compatibility is left to fertility rather than the birth transaction — the era's first reopening of a frozen Roadmap I surface | A4.2 |
+| 7 | `f7de6f5` | Reproductive identity research: the durable record states no reproductive biology, so a natural birth's coherence is unanswerable; one honestly-unknown stored fact is decided, and compatibility is left to fertility rather than the birth transaction — the era's first reopening of a frozen Roadmap I surface, decided before it was taken | A4.2 |
+| 8 | *(stamped by the next revision that touches this file)* | Reproductive identity, implemented: the field, the schema-21 field and stamp-only migration, a stated value at every creation path, the operator argument, the history snapshot that needed no change — and one correction, because the record's proposed randomness address was a newborn id that cannot exist before the transaction that would draw for it commits | A4.3 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

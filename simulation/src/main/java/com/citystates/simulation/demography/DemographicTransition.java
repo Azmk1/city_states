@@ -1,8 +1,10 @@
 package com.citystates.simulation.demography;
 
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.PersonId;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * One demographic transition a rule has decided should happen, and that has <b>not happened yet</b>.
@@ -14,12 +16,12 @@ import java.util.Objects;
  * because a decision nobody committed is not something the world knows.
  *
  * <p><b>It carries the canonical transaction's own arguments and nothing else.</b> A {@link Birth}
- * holds the four things {@code WorldSimulation.birthPerson} takes — a name, two parent ids and a
- * household — and a {@link Death} holds the one thing {@code recordLogicalDeath} takes. That is
- * deliberate on both sides: no settlement is carried because the birth transaction derives it from the
- * household, and no birth time is carried because the transaction dates the birth at the current tick
- * rather than at a time a caller chooses. A proposal that carried more would be a second, softer
- * definition of what a birth is.
+ * holds the things {@code WorldSimulation.birthPerson} takes — a name, the newborn's biological
+ * classification, two parent ids and a household — and a {@link Death} holds the one thing
+ * {@code recordLogicalDeath} takes. That is deliberate on both sides: no settlement is carried because
+ * the birth transaction derives it from the household, and no birth time is carried because the
+ * transaction dates the birth at the current tick rather than at a time a caller chooses. A proposal
+ * that carried more would be a second, softer definition of what a birth is.
  *
  * <p><b>Why a name is in here, and who owns choosing one.</b> The canonical birth transaction needs a
  * name, so a birth proposal carries one — this seam does not invent names, and it deliberately does not
@@ -34,17 +36,26 @@ public sealed interface DemographicTransition
     /**
      * A person should be born.
      *
-     * <p>The same four arguments the birth transaction takes, because it is the same transaction. Every
+     * <p>The same arguments the birth transaction takes, because it is the same transaction. Every
      * condition it checks still applies when this is committed: the household and both named parents
      * must exist, the parents must be distinct and alive, the name must be one the model accepts, and
      * history must be able to accept a fact dated now. A proposal that fails any of them is refused at
      * commit time and writes nothing — there is no partial birth and no consumed identity.
+     *
+     * <p><b>The newborn's biological classification is stated by the rule, not derived here.</b> It is
+     * in this record for the same reason the name is: the canonical transaction cannot invent it, so
+     * either the rule states it or the mechanism fabricates a fact about a person who does not exist
+     * yet. {@link Optional#empty()} is a legitimate answer — a rule with nothing truthful to say says
+     * so — and nothing in this seam interprets the value, judges whether the two named parents could
+     * produce this child, or turns it into a capability. That predicate belongs to the fertility
+     * policy that would propose such a birth, and to nothing here.
      */
-    record Birth(String name, PersonId firstParentId, PersonId secondParentId, HouseholdId householdId)
-            implements DemographicTransition {
+    record Birth(String name, Optional<BiologicalSex> biologicalSex, PersonId firstParentId,
+            PersonId secondParentId, HouseholdId householdId) implements DemographicTransition {
 
         public Birth {
             Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(biologicalSex, "biologicalSex");
             Objects.requireNonNull(firstParentId, "firstParentId");
             Objects.requireNonNull(secondParentId, "secondParentId");
             Objects.requireNonNull(householdId, "householdId");

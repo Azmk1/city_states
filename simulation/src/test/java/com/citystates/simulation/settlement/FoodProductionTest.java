@@ -24,6 +24,7 @@ import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -343,7 +344,7 @@ class FoodProductionTest {
         SettlementId id = SettlementId.of(1L);
         Household household = world.createHousehold(id);
         var hall = world.createBuilding(BuildingType.HALL, id, ANCHOR, 64);
-        Person worker = world.createPerson("Aulus", id);
+        Person worker = world.createPerson("Aulus", id, Optional.empty());
         world.addHouseholdMember(household.id(), worker.id());
         world.assignHouseholdHome(household.id(), hall.id());
         world.assignOccupation(worker.id(), Occupation.laborer(hall.id()));

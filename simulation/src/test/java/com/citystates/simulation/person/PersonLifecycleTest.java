@@ -20,6 +20,7 @@ import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class PersonLifecycleTest {
@@ -40,8 +41,8 @@ class PersonLifecycleTest {
     void personIdentityIsDeterministicAndNamesAreNotIdentity() {
         Persons people = Persons.empty();
 
-        Person first = people.create("Lucia", SettlementId.of(1L));
-        Person second = people.create("Lucia", SettlementId.of(1L));
+        Person first = people.create("Lucia", SettlementId.of(1L), Optional.empty());
+        Person second = people.create("Lucia", SettlementId.of(1L), Optional.empty());
 
         assertEquals(PersonId.of(1L), first.id());
         assertEquals(PersonId.of(2L), second.id());
@@ -57,7 +58,7 @@ class PersonLifecycleTest {
         Persons restored = Persons.restore(List.of(ten, twenty));
 
         assertEquals(List.of(ten, twenty), restored.all());
-        assertEquals(21L, restored.create("Verona", SettlementId.of(1L)).id().value());
+        assertEquals(21L, restored.create("Verona", SettlementId.of(1L), Optional.empty()).id().value());
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
                 () -> Persons.restore(List.of(ten, new Person(
@@ -84,8 +85,8 @@ class PersonLifecycleTest {
     void currentProjectionDeathRetainsExactIdentityAndRecordsExactlyOnce() {
         WorldSimulation simulation = simulation(Persons.empty());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person target = simulation.createPerson("Lucia", SettlementId.of(1L));
-        Person bystander = simulation.createPerson("Ravenna", SettlementId.of(1L));
+        Person target = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        Person bystander = simulation.createPerson("Ravenna", SettlementId.of(1L), Optional.empty());
         Person materialized = simulation.materializePerson(target.id());
         simulation.restoreTick(40L);
 
@@ -114,7 +115,7 @@ class PersonLifecycleTest {
     void staleProjectionCannotKillAndDematerializationIsNotDeath() {
         WorldSimulation simulation = simulation(Persons.empty());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person created = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         Person stale = simulation.materializePerson(created.id());
         Person current = simulation.materializePerson(created.id());
 
@@ -137,7 +138,7 @@ class PersonLifecycleTest {
         WorldSimulation beforeReload = simulation(Persons.empty());
         beforeReload.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
         Person materialized = beforeReload.materializePerson(
-                beforeReload.createPerson("Lucia", SettlementId.of(1L)).id());
+                beforeReload.createPerson("Lucia", SettlementId.of(1L), Optional.empty()).id());
         assertTrue(beforeReload.recordPersonDeath(materialized.id(), materialized.projectionEpoch()));
 
         SimulationData saved = new SimulationData(
@@ -158,7 +159,7 @@ class PersonLifecycleTest {
     void logicalPersonSurvivesSaveAndReloadWithoutAnyEntity() {
         WorldSimulation simulation = simulation(Persons.empty());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person person = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person person = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
 
         SimulationData saved = new SimulationData(
                 SimulationData.CURRENT_VERSION,
@@ -180,7 +181,7 @@ class PersonLifecycleTest {
         Persons people = Persons.empty();
         WorldSimulation simulation = simulation(people);
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person person = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person person = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         Settlement before = simulation.settlements().all().get(0);
 
         advanceDays(simulation, 1L);
@@ -197,7 +198,7 @@ class PersonLifecycleTest {
     void materializeDematerializeRematerializeKeepsTheSameLogicalIdentity() {
         WorldSimulation simulation = simulation(Persons.empty());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person created = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
 
         Person first = simulation.materializePerson(created.id());
         Person abstractAgain = simulation.dematerializePerson(created.id());
@@ -218,7 +219,7 @@ class PersonLifecycleTest {
     void repeatedMaterializeFencesTheOlderProjection() {
         WorldSimulation simulation = simulation(Persons.empty());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
-        Person created = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person created = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
 
         Person first = simulation.materializePerson(created.id());
         Person second = simulation.materializePerson(created.id());
@@ -237,7 +238,7 @@ class PersonLifecycleTest {
         WorldSimulation beforeRestart = simulation(people);
         beforeRestart.foundSettlement("Aquileia", WorldPosition.overworld(0, 0));
         Person materialized = beforeRestart.materializePerson(
-                beforeRestart.createPerson("Lucia", SettlementId.of(1L)).id());
+                beforeRestart.createPerson("Lucia", SettlementId.of(1L), Optional.empty()).id());
 
         SimulationData saved = new SimulationData(
                 SimulationData.CURRENT_VERSION, 0L, SimulationData.DEFAULT_SEED,

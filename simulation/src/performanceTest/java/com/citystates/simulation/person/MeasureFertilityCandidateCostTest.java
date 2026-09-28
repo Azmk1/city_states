@@ -318,7 +318,7 @@ class MeasureFertilityCandidateCostTest {
                 Optional<Household> home = fixture.context().households().householdOf(pairId);
                 long draw = fixture.context().demography().draw(1_000_000L, STREAM, pairId.value());
                 if (draw == 0L && home.isPresent()) {
-                    proposals.add(new DemographicTransition.Birth("child", pairId,
+                    proposals.add(new DemographicTransition.Birth("child", Optional.empty(),  pairId,
                             person.canonicalSpouse().orElseThrow(), home.orElseThrow().id()));
                 }
             }

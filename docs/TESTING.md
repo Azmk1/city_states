@@ -100,7 +100,7 @@ was nonzero.
 | `MeasureIdentityDailyCostTest` | the five production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
 | `MeasureFertilityCandidateCostTest` | every shape's candidate is a live person with a known age inside the window and a live paired partner; the spacing aggregation changes who is a candidate not at all; household-first finds a **subset** of the person pass's pairs, because sharing a household is an extra condition; and a pair is proposed at most once in a window | characterization only — **no production code implements a fertility rule**, so there is nothing here to be the only check of. It exists to price the shapes A4 must choose between, and its own assertions are what stop it measuring an empty candidate list ([ADR-0039](adr/0039-fertility-v1.md)) |
 | `MeasureBirthWindowCostTest` | every proposal in a window commits, each newborn carries the window's own birth tick, both parents in the proposal's order and the household the proposal named; one `PersonBorn` fact is appended per birth and none for a window that only decided; and every settlement still counts exactly its living identities afterwards | the transaction's own correctness is `BirthTest`'s and the seam's is `DemographicSeamTest`'s — this harness changes no production code and times the unchanged canonical transaction, so it cannot weaken either |
-| `MeasureReproductiveIdentityCostTest` | the vocabulary a record reaches is a constant pool rather than a per-person copy — a million records may reach the three shared constants and never a copy of one — and each shape reaches exactly the part of the vocabulary its own generator produces, so a class that could not be represented at all, or a value that was lost, fails the run | characterization only — **no production code carries the attribute**, so there is nothing here to be the only check of. It prices a representation [ADR-0040](adr/0040-reproductive-identity.md) decided, and the record-shape anchor it varies from is `Person`'s own component list, so a change to that list has to be reflected here or the increment stops meaning the attribute |
+| `MeasureReproductiveIdentityCostTest` | the vocabulary a record reaches is a constant pool rather than a per-person copy — a million records may reach the three shared constants and never a copy of one — and each shape reaches exactly the part of the vocabulary its own generator produces, so a class that could not be represented at all, or a value that was lost, fails the run | characterization only — it varies a **synthetic** record that reproduces `Person`'s component list rather than driving the real one, so it is not the only check of the production field; that is `ReproductiveIdentityTest`. It prices a representation [ADR-0040](adr/0040-reproductive-identity.md) decided and A4.3 built, and the record-shape anchor it varies from is `Person`'s own component list, so a change to that list has to be reflected here or the increment stops meaning the attribute |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 | `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `SubsistenceDriftSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same five production subsystems by id |
 | `MeasureSavePipelineCostTest` (adapter) | the file that was written decodes back to the world that wrote it, encoding the same document twice produces byte-identical output, and each marginal pair differs by exactly a thousand records of the family it measures and nothing else | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, `SimulationDataRoundTripTest` |
@@ -323,6 +323,16 @@ Each of these has at least one test that fails if the property is broken.
 | A schema 13 world gains no birth facts, even for a person whose birth time is known | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A person born through the transaction is exactly the person that comes back after a save, reload and restart | `BirthTest`, `SimulationDataCodecTest` |
 | A birth committed by the focused one-record path is canonically identical to the create-then-assign-then-join composition it replaced, down to the next allocated id | `BirthTest` |
+| A person's biological classification is one immutable optional fact: each value is creatable, cohortable and birthable, **unknown is creatable and birthable and is never a default**, and no `Persons` method contains the word "sex" | `ReproductiveIdentityTest` |
+| Nothing infers a classification: not a name, a parent slot, a spouse position, a household role, an occupation, a settlement, an age or a creation order | `ReproductiveIdentityTest` |
+| The value is carried through every existing transition — birth, occupation, placement, projection, death — and a `PersonBorn` fact snapshots the person **without a second representation**, so the fact still has exactly two components | `ReproductiveIdentityTest`, `BirthTest` |
+| Canonical birth records the classification but **does not judge the parent pair by it**: two `FEMALE` parents and a `MALE` newborn commit, because compatibility is fertility's predicate | `ReproductiveIdentityTest` |
+| A refused birth consumes no identity, no classification, no membership, no count and no fact, and a failed cohort consumes no id for any member | `ReproductiveIdentityTest`, `BirthTest` |
+| A schema 20 world loads with **every** person unknown, and the migration changes no identity, no settlement and no history — even for a person carrying a spouse, parents, a household, a home, an occupation and a birth time, i.e. every tempting inference has material | `SimulationDataMigrationsTest` |
+| A schema 21 file round-trips all three values **and** unknown, restore order is irrelevant, and a name this build does not know — `unknown`, `other`, `MALE`, empty — makes the file unreadable rather than something else | `SimulationDataCodecTest` |
+| The vocabulary is exactly three values with no `UNKNOWN` constant, and `byPersistedId` refuses a name it does not know | `ReproductiveIdentityTest` |
+| No capability method exists: `BiologicalSex` has no `canPregnant`, `canFertilize` or `isFertile` | `ReproductiveIdentityTest` |
+| Every person-creation command requires a classification or the explicit `unknown` keyword, and `person info` reports it — unknown printed as unknown, never as a gender | `SimulationCommandsTest` |
 | A settlement is state, not a system: it receives no per-tick work | `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | Time passing moves no population: a year of logical days leaves the count at the identities | `SettlementPopulationAuthorityTest`, `SimulationDataRoundTripTest` |
@@ -1788,6 +1798,50 @@ is here to show the line on real state, including the honest unknown.
 A1's); only `simulation.dat` is ever read. `server.properties` was left exactly as it was found
 (`level-name=world-coverage`) — this run did not move it.
 
+### A4.3 reproductive identity, on a real server (2026-09-28)
+
+Two boots and one restart on the same `world-coverage` world, headless with nobody connected and driven
+over RCON, after backing the file up (`simulation.dat.a4.3-backup`, the pre-upgrade schema-20 file). It
+exists because A4.3 is the **first slice in this era to change the schema and the operator surface at
+once**, and because the property worth watching is a negative one: a migration that has to stamp a
+version it cannot fill in honestly.
+
+- **It upgraded once, and the legacy identities came through unknown rather than guessed.**
+`Upgraded simulation data from schema v20 to v21`, then
+`data schema v21, 4 settlement(s), 177 person(s), 0 building(s), 4 household(s), 15 historical fact(s),
+5 subsystem(s), seed=424242, population correction(s)=0`. **`person info 175` and `person info 177`
+both printed `biological sex: unknown`** — and 177 is the child A1's run born with a known birth tick,
+so the field was not filled from the one person in this world that has the most material to infer from.
+**The 177 identities, the 15 historical facts and the four settlements are unchanged**: the step stamped
+the version and manufactured nothing.
+- **A command with no classification is a parse error, not a guess.** `person create A4NoSex 1` was
+refused with the command's own argument error, and `person create A4Bad 1 notasex` was refused for the
+same reason — there is no spelling of "let the model decide".
+- **Each value and the explicit unknown were created, and read back.** Persons 178–181 were created as
+`male`, `female`, `intersex` and `unknown`, and each `person info` read its own value back, with
+`unknown` printed as `unknown` rather than omitted or guessed.
+- **A birth commits the value with everything else, and does not judge the parents.** Household 5 was
+created; `person birth A4BornF female 178 183 5` committed person 184, and
+`person birth A4BornU unknown 178 183 5` committed person 185 — and then
+`person birth A4SameClass intersex 178 183 5` committed person 186 **from two recorded parents who are
+both `male`**. That birth is the evidence the contract is real: the transaction records that two ids
+are the parents of a third and does not own fertility
+([ADR-0040](adr/0040-reproductive-identity.md)).
+- **`/save-all` was durable and the restart upgraded nothing.** The status line read
+`schema: v21 in the save state, v21 written by this build`; the shutdown promoted one candidate at tick
+660533, generation 16; and the next boot reported
+`data schema v21, 186 person(s), 5 household(s), 18 historical fact(s)` with **no second `Upgraded` line**
+and `population correction(s)=0`. Every classification came back exactly, including the three legacy
+unknowns and the deliberate `unknown` newborn — **unknown stayed unknown across the round trip**, which
+is the one thing a save format most easily loses and the reason both the value and its absence are
+tested.
+- **The world's demographic truth did not move except where it was told to.** `citystates list` reported
+Aquileia 51 of 198, FarAnchor 20 of 200, GapPositive 0 of 200 and GapEqual 108 of 200 — the counts the
+pre-upgrade world had, plus exactly the fixtures created above.
+- **What the world was left with, and what it was not.** Persons 178–186 and household 5 remain in the
+`world-coverage` copy, as the E4.3, F5, A1 and A2 runs left their own; the pre-upgrade file is beside it
+as `simulation.dat.a4.3-backup`; `server.properties` was left as found; the server was stopped cleanly.
+
 ## What these layers have already caught
 
 **A thirteenth dedicated-server pass on 2026-09-26 covered the shortage episode**, again on a copy of
@@ -2642,4 +2696,12 @@ tested" from "not testable yet"; this section is the former.
   tie-break is on `HouseholdId` and is asserted through the allocations it produces rather than
   through the ranking itself, which is a private detail of one method
   ([ADR-0025](adr/0025-household-food-allocation.md));
+- no test for *which classification a newborn should get*, for *whether a given pair could conceive*, or
+  for *correcting a recorded classification*, because none of the three exists. The value is stated by
+  a caller and never generated, so there is no distribution to test and no frequency to defend; the
+  compatibility predicate belongs to a fertility rule that has not been written; and the field is
+  immutable by decision, so a wrong value in a file stays wrong until a slice with a caller decides
+  what repair means. What *is* tested is that the value is stored, stated, carried, round-tripped,
+  refused when malformed, and never inferred
+  ([ADR-0040](adr/0040-reproductive-identity.md));
 

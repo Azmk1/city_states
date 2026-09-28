@@ -79,7 +79,7 @@ class SimulationSnapshotTest {
         long settlementsBefore = captured.settlements().size();
 
         // A birth changes three collections at once: a person, a household's membership and history.
-        fixture.simulation.birthPerson("Newborn", fixture.first, fixture.second, fixture.household);
+        fixture.simulation.birthPerson("Newborn", Optional.empty(),  fixture.first, fixture.second, fixture.household);
         fixture.simulation.creditResource(fixture.settlement, com.citystates.simulation.resource.ResourceKind.FOOD, 5L);
 
         SimulationSnapshot after = fixture.simulation.captureSnapshot();

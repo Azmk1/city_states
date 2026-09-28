@@ -37,6 +37,7 @@ import com.citystates.simulation.household.FoodSecurity.ShortageEpisode;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -1141,6 +1142,83 @@ class SimulationDataCodecTest {
     }
 
     // ----------------------------------------------------------------------------------------
+    // Reproductive classification: schema 21
+    // ----------------------------------------------------------------------------------------
+
+    @Test
+    void roundTripsEveryRecordedBiologicalClassificationAndWritesUnknownOnesAsAbsence() {
+        SimulationData data = dataWithBiologicalClassifications();
+
+        CompoundTag encoded = encode(data);
+
+        assertEquals("male", person(encoded, 0).getString(PersistedFields.PERSON_SEX).orElseThrow());
+        assertEquals("intersex", person(encoded, 1).getString(PersistedFields.PERSON_SEX).orElseThrow());
+        assertFalse(person(encoded, 2).contains(PersistedFields.PERSON_SEX),
+                "an unknown classification is structural absence, not a default written out");
+
+        SimulationData decoded = decode(encoded);
+
+        assertEquals(data, decoded);
+        assertEquals(Optional.of(BiologicalSex.MALE), decoded.people().get(0).biologicalSex());
+        assertEquals(Optional.of(BiologicalSex.INTERSEX), decoded.people().get(1).biologicalSex());
+        assertTrue(decoded.people().get(2).biologicalSex().isEmpty(),
+                "and the unknown-versus-known distinction survives a save and a load");
+    }
+
+    /**
+     * The v20-to-v21 link through real NBT: every legacy person loads with an unknown
+     * classification, and everything else about them comes back exactly.
+     *
+     * <p>The fixture is chosen so every tempting inference has something to infer from — a name, a
+     * spouse, a parent, a known birth time — and the assertion is that none of it produced a value.
+     * The unknown survives as unknown rather than being normalised away, which is the whole claim.
+     */
+    @Test
+    void schemaTwentyPeopleLoadWithUnknownBiologicalClassifications() {
+        CompoundTag writtenByVersionTwenty = encode(dataWithBiologicalClassifications());
+        writtenByVersionTwenty.putInt(PersistedFields.DATA_VERSION, 20);
+        ListTag people = writtenByVersionTwenty.getList(PersistedFields.PEOPLE).orElseThrow();
+        for (Tag tag : people) {
+            ((CompoundTag) tag).remove(PersistedFields.PERSON_SEX);
+        }
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionTwenty));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertTrue(migrated.people().stream().allMatch(person -> person.biologicalSex().isEmpty()),
+                "a pre-schema-21 person has no recorded biology and is not given one");
+        assertEquals(3, migrated.people().size(), "and no person was created, removed or reordered");
+    }
+
+    @Test
+    void aClassificationThisBuildDoesNotKnowMakesTheFileUnreadable() {
+        for (String written : List.of("unknown", "other", "MALE", "")) {
+            CompoundTag corrupt = encode(dataWithBiologicalClassifications());
+            person(corrupt, 0).putString(PersistedFields.PERSON_SEX, written);
+
+            assertUndecodable(corrupt,
+                    "a person recorded as \"" + written + "\" must not decode as some other"
+                            + " classification, and must not be silently read as unknown");
+        }
+    }
+
+    private static SimulationData dataWithBiologicalClassifications() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Person father = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_400L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.of(BiologicalSex.MALE));
+        Person mother = new Person(PersonId.of(2L), "Lucia", SettlementId.of(1L), true, 0L, false,
+                List.of(PersonId.of(1L)), Optional.empty(), Optional.of(SimulationTime.of(2_500L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.of(BiologicalSex.INTERSEX));
+        Person unknown = new Person(PersonId.of(3L), "Rhea", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.empty(), PersonLocation.atSettlement(),
+                Occupation.UNASSIGNED, Optional.empty());
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(father, mother, unknown), List.of(), List.of(), List.of());
+    }
+
+    // ----------------------------------------------------------------------------------------
     // Resources: schema 18
     // ----------------------------------------------------------------------------------------
 
@@ -1330,7 +1408,7 @@ class SimulationDataCodecTest {
                 List.of());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
         Person materialized = simulation.materializePerson(
-                simulation.createPerson("Lucia", SettlementId.of(1L)).id());
+                simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty()).id());
         simulation.restoreTick(40L);
         if (!simulation.recordPersonDeath(materialized.id(), materialized.projectionEpoch())) {
             throw new AssertionError("the current projection death must be recorded");
@@ -1348,7 +1426,7 @@ class SimulationDataCodecTest {
                         new SimulationRandom(SEED), people),
                 List.of());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        simulation.createPerson("Lucia", SettlementId.of(1L));
+        simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         return new SimulationData(
                 SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED,
                 simulation.settlements().all(), people.all(), history.all());
@@ -1364,12 +1442,12 @@ class SimulationDataCodecTest {
                         new SimulationRandom(SEED), people, Buildings.empty(), households),
                 List.of());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L));
-        Person marco = simulation.createPerson("Marco", SettlementId.of(1L));
+        Person lucia = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
+        Person marco = simulation.createPerson("Marco", SettlementId.of(1L), Optional.empty());
         Household household = simulation.createHousehold(SettlementId.of(1L));
         simulation.addHouseholdMember(household.id(), lucia.id());
         simulation.restoreTick(2_400L);
-        simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         return new SimulationData(
                 SimulationData.CURRENT_VERSION, simulation.tickCount(), SEED,
                 simulation.settlements().all(), people.all(), simulation.buildings().all(),

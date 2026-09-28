@@ -89,6 +89,21 @@ public final class PersistedFields {
      */
     public static final String PERSON_BIRTH_TICK = "birth_tick";
 
+    /**
+     * A person's coarse biological classification, by its persisted name; absent when it is unknown.
+     *
+     * <p>Added in schema 21. Absence is not a default and cannot be filled in later, for the same
+     * reason an absent birth tick is not: every person that predates this field has no recorded
+     * biology, and nothing in such a file can recover one. A household a person belongs to, a
+     * spouse they hold, the slot they occupy in a parent list, a name and an occupation are all
+     * evidence of who somebody is and of nothing about their body, and a model that guessed from
+     * them would be inventing the one fact this field exists to keep honest. A known value is
+     * written as its persisted name and an unknown one by omitting the field.
+     *
+     * @see com.citystates.simulation.person.BiologicalSex
+     */
+    public static final String PERSON_SEX = "sex";
+
     /** The logical-building list. Absent before schema 9, where it meant no buildings existed. */
     public static final String BUILDINGS = "buildings";
 

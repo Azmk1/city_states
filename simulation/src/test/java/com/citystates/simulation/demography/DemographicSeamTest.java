@@ -113,7 +113,7 @@ class DemographicSeamTest {
         long populationBefore = fixture.populationOf(AQUILEIA);
 
         fixture.context().demography().propose(
-                new DemographicTransition.Birth("Giulia", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()));
 
         List<Person> peopleAfterProposal = fixture.world().persons().all();
@@ -140,7 +140,7 @@ class DemographicSeamTest {
         List<HistoricalFact> historyBefore = fixture.world().history().all();
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(
-                List.of(new DemographicTransition.Birth("Giulia", fixture.first().id(),
+                List.of(new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(),
                         fixture.second().id(), fixture.household().id())));
 
         DemographicOutcome.Committed committed = assertInstanceOf(DemographicOutcome.Committed.class,
@@ -190,7 +190,7 @@ class DemographicSeamTest {
         List<HistoricalFact> historyBefore = fixture.world().history().all();
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(
-                List.of(new DemographicTransition.Birth("Nobody", fixture.first().id(), fixture.second().id(),
+                List.of(new DemographicTransition.Birth("Nobody", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         HouseholdId.of(999L))));
 
         DemographicOutcome.Refused refused = assertInstanceOf(DemographicOutcome.Refused.class, outcomes.get(0));
@@ -200,7 +200,7 @@ class DemographicSeamTest {
         assertEquals(historyBefore, fixture.world().history().all(), "and appends no fact");
         assertEquals(2L, fixture.populationOf(AQUILEIA));
 
-        Person next = fixture.world().createPerson("After", AQUILEIA);
+        Person next = fixture.world().createPerson("After", AQUILEIA, Optional.empty());
         assertEquals(fixture.second().id().value() + 1L, next.id().value(),
                 "and consumed no identity, so the next person gets the id the refusal did not");
     }
@@ -212,7 +212,7 @@ class DemographicSeamTest {
 
         List<DemographicOutcome> deathFirst = fixture.world().commitDemographicTransitions(List.of(
                 new DemographicTransition.Death(dying),
-                new DemographicTransition.Birth("Orphan", dying, fixture.second().id(), fixture.household().id())));
+                new DemographicTransition.Birth("Orphan", Optional.empty(),  dying, fixture.second().id(), fixture.household().id())));
 
         assertInstanceOf(DemographicOutcome.Committed.class, deathFirst.get(0));
         DemographicOutcome.Refused refusedBirth = assertInstanceOf(DemographicOutcome.Refused.class,
@@ -237,7 +237,7 @@ class DemographicSeamTest {
         PersonId dying = fixture.first().id();
 
         List<DemographicOutcome> birthFirst = fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Orphan", dying, fixture.second().id(), fixture.household().id()),
+                new DemographicTransition.Birth("Orphan", Optional.empty(),  dying, fixture.second().id(), fixture.household().id()),
                 new DemographicTransition.Death(dying)));
 
         assertInstanceOf(DemographicOutcome.Committed.class, birthFirst.get(0));
@@ -254,11 +254,11 @@ class DemographicSeamTest {
         Fixture fixture = fixture(List.of());
 
         List<DemographicOutcome> outcomes = fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("First", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("First", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
-                new DemographicTransition.Birth("Second", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("Second", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
-                new DemographicTransition.Birth("Third", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("Third", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id())));
 
         Person first = ((DemographicOutcome.Committed) outcomes.get(0)).person();
@@ -327,7 +327,7 @@ class DemographicSeamTest {
     void thePopulationCountNeverMovesWithoutAnIdentityBehindIt() {
         Fixture fixture = fixture(List.of());
         fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
                 new DemographicTransition.Death(fixture.second().id())));
 
@@ -363,7 +363,7 @@ class DemographicSeamTest {
 
         assertEquals(List.of(), fixture.world().subsystemIds(),
                 "nothing is registered, so no subsystem can be doing the committing");
-        fixture.context().demography().propose(new DemographicTransition.Birth("Giulia",
+        fixture.context().demography().propose(new DemographicTransition.Birth("Giulia", Optional.empty(), 
                 fixture.first().id(), fixture.second().id(), fixture.household().id()));
         fixture.world().tick();
 
@@ -379,14 +379,14 @@ class DemographicSeamTest {
                 Persons.empty(), Buildings.empty(), Households.empty());
         WorldSimulation simulation = new WorldSimulation(context, List.of());
         simulation.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        Person first = simulation.createPerson("Lucia", AQUILEIA);
-        Person second = simulation.createPerson("Marco", AQUILEIA);
+        Person first = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person second = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), first.id());
         simulation.addHouseholdMember(household.id(), second.id());
         int before = counter.calls;
 
-        context.demography().propose(new DemographicTransition.Birth("Giulia", first.id(), second.id(),
+        context.demography().propose(new DemographicTransition.Birth("Giulia", Optional.empty(),  first.id(), second.id(),
                 household.id()));
         simulation.tick();
 
@@ -398,7 +398,7 @@ class DemographicSeamTest {
     void aCommittedTransitionSurvivesASaveAndARestart() {
         Fixture fixture = fixture(List.of());
         fixture.world().commitDemographicTransitions(List.of(
-                new DemographicTransition.Birth("Giulia", fixture.first().id(), fixture.second().id(),
+                new DemographicTransition.Birth("Giulia", Optional.empty(),  fixture.first().id(), fixture.second().id(),
                         fixture.household().id()),
                 new DemographicTransition.Death(fixture.first().id())));
         SimulationData document = fixture.world().captureSnapshot().document();
@@ -454,8 +454,8 @@ class DemographicSeamTest {
                 Persons.empty(), Buildings.empty(), Households.empty());
         WorldSimulation world = new WorldSimulation(context, subsystems);
         world.foundSettlement("Aquileia", WorldPosition.overworld(64, -32));
-        Person first = world.createPerson("Lucia", AQUILEIA);
-        Person second = world.createPerson("Marco", AQUILEIA);
+        Person first = world.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person second = world.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = world.createHousehold(AQUILEIA);
         world.addHouseholdMember(household.id(), first.id());
         world.addHouseholdMember(household.id(), second.id());

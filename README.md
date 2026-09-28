@@ -67,7 +67,10 @@ There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inhe
 hiring, wage or economy simulation, no starvation, hunger, nutrition, spoilage, market,
 trade or transport, no household pantry or rationing, no population growth that runs by itself, no
 lifespan, mortality cadence or cause of death, and no calendar or era. A person does have one coarse,
-derived reading of their age — `CHILD`, `ADULT` or `ELDER` — and nothing acts on it yet.
+derived reading of their age — `CHILD`, `ADULT` or `ELDER` — and nothing acts on it yet, and one coarse
+**stored** biological classification (`male`, `female`, `intersex`, or honestly unknown) that nothing acts
+on either and from which nothing infers a gender, a role, a capability or an eligibility
+([ADR-0040](docs/adr/0040-reproductive-identity.md)).
 
 ## Target platform
 
@@ -397,14 +400,14 @@ level. Not gameplay, and deliberately not a framework.
 /citystates info <id>                   one settlement, including the history about it
 /citystates labor <settlement-id>       living workers, by occupation kind and by workplace
 /citystates found <name> <x> <z> [dimension]
-/citystates person create <name> <settlement-id>
-/citystates person cohort <name> <settlement-id> <count>
+/citystates person create <name> <settlement-id> <sex>
+/citystates person cohort <name> <settlement-id> <count> <sex>
                                         many identities in one commit, named "<name> 1".."<name> N";
                                         no birth, household, occupation or history is invented
-/citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
+/citystates person birth <name> <sex> <first-parent-id> <second-parent-id> <household-id>
 /citystates person info <id>                   including household, parents, children, spouse, birth,
-                                                 lifetime, the derived age and life stage, and the
-                                                 derived routine phase and eligibility
+                                                 lifetime, the derived age and life stage, the derived
+                                                 routine phase and eligibility, and biological sex
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>
@@ -433,15 +436,25 @@ level. Not gameplay, and deliberately not a framework.
 # food would be divided. `household info` shows one household's own share.
 ```
 
+`<sex>` is `male`, `female`, `intersex` or the explicit keyword `unknown`, and it is **required** on the three
+commands that create a person: the model never picks a person's biological classification for them, and
+`unknown` is a statement rather than a default, so a world the model cannot describe biologically says so.
+`person info` prints `biological sex: male` or `biological sex: unknown` — never "gender", and never a
+guess. See [ADR-0040](docs/adr/0040-reproductive-identity.md).
+
 `found` defaults to `minecraft:overworld` and goes through `WorldSimulation.foundSettlement`, so a
 settlement created from a command is indistinguishable from one the simulation created: same
 identity allocation, same founding fact, same save path. There is no command for deleting,
 renaming, moving or editing a settlement, because the simulation has no such operation to call.
 
 The nine `person` subcommands remain the explicit debugging surface; `person birth` is the one that
-runs the birth transaction, so the identity, both parent links, the household membership and the fact
-are committed by the model together, and a refused birth reports the model's own reason and changes
-nothing at all. `person place` is how an operator sets a semantic location: the settlement one is the
+runs the birth transaction, so the identity, both parent links, the household membership, the newborn's
+stated biological classification and the fact are committed by the model together, and a refused birth
+reports the model's own reason and changes nothing at all — including consuming no identity. It does not
+check that the two parents could biologically conceive: that is a fertility predicate, and the same
+transaction also serves a founding population, an import and this command
+([ADR-0040](docs/adr/0040-reproductive-identity.md)). `person place` is how an operator sets a semantic
+location: the settlement one is the
 person's own association, and the home one names a household the person must belong to and that must
 have a home, so a refused placement says which rule refused it and the reply states that the location
 holds no coordinates. Nothing is loaded, projected or moved to do it. `person die` is the command
@@ -621,19 +634,22 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   such a feature will reach the world through is the demographic seam: a rule observes and proposes,
   and only the canonical birth and death transactions commit
   ([ADR-0038](docs/adr/0038-demographic-seam.md)). The research for the first of them decided what a
-  fertility rule would be — an existing pair, a 30-day window, its own age window and one draw per pair
+  fertility  rule would be — an existing pair, a 30-day window, its own age window and one draw per pair
   per window — and found that it cannot be written yet: at the era's target scale a window's births are
   hundreds and one transaction at a time costs seconds in a single tick, and **nobody has authorized a
   source of names**,
   which every birth requires and the core does not have
   ([ADR-0039](docs/adr/0039-fertility-v1.md)). A second research slice then found the gap underneath that one:
-  a person records no reproductive biology at all, so the model can create a child from any two living
-  people and cannot afterwards say whether that birth was coherent. It decided the durable answer — one
+  a person recorded no reproductive biology at all, so the model could create a child from any two living
+  people and could not afterwards say whether that birth was coherent. It decided the durable answer — one
   stored value whose **absence is unknown**, over a vocabulary that admits an atypical development so the
   representation is not a trap — and kept the compatibility question where it belongs, on the fertility
   rule rather than on the birth transaction, which also serves a founding population, operator tooling
   and imported history
-  ([ADR-0040](docs/adr/0040-reproductive-identity.md)). Nothing of that is built yet.
+  ([ADR-0040](docs/adr/0040-reproductive-identity.md)). **That decision is now built**: a person carries
+  `Optional<BiologicalSex>` over `MALE`/`FEMALE`/`INTERSEX`, a schema-20 world loads with every existing
+  person honestly unknown and no population correction, and the three creation commands require the value
+  or an explicit `unknown`. Still nothing generates one — no frequency, no draw and no fertility rule.
 - **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
   terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
   a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging

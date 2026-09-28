@@ -17,6 +17,7 @@ import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.BiologicalSex;
 import com.citystates.simulation.person.HumanTime;
 import com.citystates.simulation.person.LifeStage;
 import com.citystates.simulation.person.Occupation;
@@ -466,13 +467,19 @@ public final class WorldSimulation {
      * birth, claims no parents and joins no household, and a person it creates has no birth time at
      * all. That is what lets a test or an operator make an abstract adult without pretending a birth
      * happened, and it is why a birth fact can never point at one of these.
+     *
+     * <p>The caller's {@code biologicalSex} is recorded verbatim, including
+     * {@link Optional#empty()}. Nothing here infers it from the name, the settlement or anything
+     * else: an identity created here is an assertion by the caller about somebody who does not exist
+     * yet, and an assertion the model made on the caller's behalf would be a fabrication.
      */
-    public Person createPerson(String name, SettlementId settlementId) {
+    public Person createPerson(String name, SettlementId settlementId,
+            Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(settlementId, "settlementId");
         if (!context.settlements().find(settlementId).isPresent()) {
             throw new IllegalArgumentException("no settlement with id " + settlementId.value());
         }
-        Person person = context.persons().create(name, settlementId);
+        Person person = context.persons().create(name, settlementId, biologicalSex);
         context.settlements().applyLivingPopulationChanges(Map.of(settlementId, 1L));
         return person;
     }
@@ -486,7 +493,9 @@ public final class WorldSimulation {
      * persistent persons with an unknown birth time, no parents, no spouse, no household, no home,
      * no occupation and no historical fact — every one of those remains what it was: acquired later,
      * through the domain operation that owns it, or never. A cohort is emphatically <i>not</i> a
-     * birth, and no {@code PersonBorn} fact is recorded, because no birth happened.
+     * birth, and no {@code PersonBorn} fact is recorded, because no birth happened. Each draft's
+     * biological sex is recorded exactly as the draft stated it, so a cohort may create known and
+     * unknown people in one commit without the model inventing a distribution between them.
      *
      * <p>It exists because creating people one at a time through {@code person create} is quadratic:
      * each single commit copies the whole collection, so growing a population to <i>n</i> costs
@@ -550,6 +559,26 @@ public final class WorldSimulation {
      * records that two ids are the parents of a third, and nothing more — which is what keeps this
      * operation from smuggling in a family rule nobody decided.
      *
+     * <p><b>The newborn's biological sex is the caller's, and the transaction records it without
+     * judging it.</b> The clock knows when a birth happened and never who the child is, so the value
+     * is an argument — which may be {@link Optional#empty()}, as it is for a founding population and
+     * an imported history. And the transaction does <b>not</b> check that the two parents could
+     * produce this child: that predicate belongs to `Roadmap II / Campaign A`'s fertility policy,
+     * and a birth recorded here may be a founding, an import or a command, none of which is a
+     * conception. A world holding such a birth is correct, not a defect.
+     *
+     * <p><b>What a future autonomous policy must address its draw by.</b> The id of the newborn does
+     * not exist until this method allocates it, and a refused birth consumes none, so a draw keyed on
+     * a prospective id would have to guess a number that may never be issued — that is the
+     * circularity this argument exists to close, and it is why the transaction does not reserve or
+     * expose an id to make one possible. The address is instead the pair and the window: the
+     * canonical pair id, the evaluation window's boundary tick, and that pair's own birth ordinal
+     * within the window, taken through
+     * {@code SimulationContext.demography().draw(..)} exactly as every other addressed draw is. No
+     * traversal order, no id, no mutable RNG state and nothing about the newborn is involved, so the
+     * same window yields the same value whether or not the commit succeeds, and a restart cannot
+     * produce a second opportunity. See {@code docs/adr/0040-reproductive-identity.md}.
+     *
      * <p><b>The dead-parent rule, stated rather than implied:</b> a dead person cannot be recorded as
      * a parent of somebody born later. A death is final and a person who has died cannot be part of a
      * birth that happens after it; the model's other rule about the dead points the same way, because
@@ -560,11 +589,12 @@ public final class WorldSimulation {
      * @throws IllegalArgumentException if the household or either parent is unknown, the parents are
      *     the same person or either is dead, or history cannot accept a fact dated now
      */
-    public Person birthPerson(String name, PersonId firstParentId, PersonId secondParentId,
-            HouseholdId householdId) {
+    public Person birthPerson(String name, Optional<BiologicalSex> biologicalSex, PersonId firstParentId,
+            PersonId secondParentId, HouseholdId householdId) {
         Objects.requireNonNull(firstParentId, "firstParentId");
         Objects.requireNonNull(secondParentId, "secondParentId");
         Objects.requireNonNull(householdId, "householdId");
+        Objects.requireNonNull(biologicalSex, "biologicalSex");
         Household household = requireHousehold(householdId);
         Person firstParent = requirePerson(firstParentId);
         Person secondParent = requirePerson(secondParentId);
@@ -581,7 +611,7 @@ public final class WorldSimulation {
         });
 
         Person born = context.persons().createBorn(name, household.settlementId(), now,
-                List.of(firstParentId, secondParentId));
+                List.of(firstParentId, secondParentId), biologicalSex);
         // The demographic half of the birth is the identity and the settlement's count, committed
         // together before anything else: one more living person exists, so the projection of living
         // people says one more. Household membership and the historical fact are not demographic and
@@ -1478,8 +1508,8 @@ public final class WorldSimulation {
         try {
             return switch (transition) {
                 case DemographicTransition.Birth birth -> new DemographicOutcome.Committed(birth,
-                        birthPerson(birth.name(), birth.firstParentId(), birth.secondParentId(),
-                                birth.householdId()));
+                        birthPerson(birth.name(), birth.biologicalSex(), birth.firstParentId(),
+                                birth.secondParentId(), birth.householdId()));
                 case DemographicTransition.Death death -> {
                     if (!recordLogicalDeath(death.personId())) {
                         yield new DemographicOutcome.Refused(death, "person " + death.personId().value()

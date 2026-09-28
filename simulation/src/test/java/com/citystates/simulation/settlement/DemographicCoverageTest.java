@@ -116,7 +116,7 @@ class DemographicCoverageTest {
     @Test
     void aLivingPersonRaisesTheRepresentedCountAndTheCountWithIt() {
         WorldSimulation world = world(settlement(1L, 100L));
-        world.createPerson("Aulus", SettlementId.of(1L));
+        world.createPerson("Aulus", SettlementId.of(1L), Optional.empty());
 
         DemographicCoverage coverage = coverage(world, 1L);
 
@@ -132,8 +132,8 @@ class DemographicCoverageTest {
     @Test
     void aDeadPersonLeavesTheLivingCountAndRemainsARetainedIdentity() {
         WorldSimulation world = world(settlement(1L, 100L));
-        Person living = world.createPerson("Aulus", SettlementId.of(1L));
-        PersonId deadId = world.createPerson("Berta", SettlementId.of(1L)).id();
+        Person living = world.createPerson("Aulus", SettlementId.of(1L), Optional.empty());
+        PersonId deadId = world.createPerson("Berta", SettlementId.of(1L), Optional.empty()).id();
         assertTrue(world.recordLogicalDeath(deadId));
 
         DemographicCoverage coverage = coverage(world, 1L);
@@ -157,7 +157,7 @@ class DemographicCoverageTest {
     void aHouseholdedLivingPersonCountsExactlyOnceAndConsumes() {
         WorldSimulation world = world(settlement(1L, 100L));
         SettlementId settlementId = SettlementId.of(1L);
-        Person member = world.createPerson("Aulus", settlementId);
+        Person member = world.createPerson("Aulus", settlementId, Optional.empty());
         Household household = world.createHousehold(settlementId);
         world.addHouseholdMember(household.id(), member.id());
 
@@ -178,9 +178,9 @@ class DemographicCoverageTest {
     void aDeadHouseholdMemberIsNeitherLivingNorAConsumer() {
         WorldSimulation world = world(settlement(1L, 100L));
         SettlementId settlementId = SettlementId.of(1L);
-        Person stays = world.createPerson("Aulus", settlementId);
-        PersonId dies = world.createPerson("Berta", settlementId).id();
-        world.createPerson("Corvus", settlementId);
+        Person stays = world.createPerson("Aulus", settlementId, Optional.empty());
+        PersonId dies = world.createPerson("Berta", settlementId, Optional.empty()).id();
+        world.createPerson("Corvus", settlementId, Optional.empty());
         Household household = world.createHousehold(settlementId);
         world.addHouseholdMember(household.id(), stays.id());
         world.addHouseholdMember(household.id(), dies);
@@ -203,11 +203,11 @@ class DemographicCoverageTest {
     void theLivingIdentitiesPartitionAcrossAMixtureOfHouseholdedAndUnhouseholded() {
         WorldSimulation world = world(settlement(1L, 137L));
         SettlementId settlementId = SettlementId.of(1L);
-        Person householdedLivingOne = world.createPerson("Aulus", settlementId);
-        Person householdedLivingTwo = world.createPerson("Berta", settlementId);
-        PersonId householdedDead = world.createPerson("Corvus", settlementId).id();
-        Person unhouseholdedLiving = world.createPerson("Daria", settlementId);
-        PersonId unhouseholdedDead = world.createPerson("Egnatius", settlementId).id();
+        Person householdedLivingOne = world.createPerson("Aulus", settlementId, Optional.empty());
+        Person householdedLivingTwo = world.createPerson("Berta", settlementId, Optional.empty());
+        PersonId householdedDead = world.createPerson("Corvus", settlementId, Optional.empty()).id();
+        Person unhouseholdedLiving = world.createPerson("Daria", settlementId, Optional.empty());
+        PersonId unhouseholdedDead = world.createPerson("Egnatius", settlementId, Optional.empty()).id();
         Household household = world.createHousehold(settlementId);
         world.addHouseholdMember(household.id(), householdedLivingOne.id());
         world.addHouseholdMember(household.id(), householdedLivingTwo.id());
@@ -270,7 +270,7 @@ class DemographicCoverageTest {
     void equalCountsProduceAZeroGap() {
         WorldSimulation world = world(settlement(1L, 7L));
         for (int index = 1; index <= 7; index++) {
-            world.createPerson("P" + index, SettlementId.of(1L));
+            world.createPerson("P" + index, SettlementId.of(1L), Optional.empty());
         }
 
         DemographicCoverage coverage = coverage(world, 1L);
@@ -319,14 +319,14 @@ class DemographicCoverageTest {
     @Test
     void insertionOrderDoesNotChangeTheCoverage() {
         WorldSimulation first = world(settlement(1L, 5L));
-        Person householdedFirst = first.createPerson("Aulus", SettlementId.of(1L));
-        first.createPerson("Berta", SettlementId.of(1L));
+        Person householdedFirst = first.createPerson("Aulus", SettlementId.of(1L), Optional.empty());
+        first.createPerson("Berta", SettlementId.of(1L), Optional.empty());
         Household firstHousehold = first.createHousehold(SettlementId.of(1L));
         first.addHouseholdMember(firstHousehold.id(), householdedFirst.id());
 
         WorldSimulation second = world(settlement(1L, 5L));
-        second.createPerson("Berta", SettlementId.of(1L));
-        Person householdedSecond = second.createPerson("Aulus", SettlementId.of(1L));
+        second.createPerson("Berta", SettlementId.of(1L), Optional.empty());
+        Person householdedSecond = second.createPerson("Aulus", SettlementId.of(1L), Optional.empty());
         Household secondHousehold = second.createHousehold(SettlementId.of(1L));
         second.addHouseholdMember(secondHousehold.id(), householdedSecond.id());
 
@@ -382,9 +382,9 @@ class DemographicCoverageTest {
     void aSaveAndReloadProducesEqualCoverage() {
         WorldSimulation world = world(settlement(1L, 12L));
         SettlementId settlementId = SettlementId.of(1L);
-        Person householded = world.createPerson("Aulus", settlementId);
-        PersonId dead = world.createPerson("Berta", settlementId).id();
-        world.createPerson("Corvus", settlementId);
+        Person householded = world.createPerson("Aulus", settlementId, Optional.empty());
+        PersonId dead = world.createPerson("Berta", settlementId, Optional.empty()).id();
+        world.createPerson("Corvus", settlementId, Optional.empty());
         Household household = world.createHousehold(settlementId);
         world.addHouseholdMember(household.id(), householded.id());
         world.addHouseholdMember(household.id(), dead);
@@ -413,8 +413,8 @@ class DemographicCoverageTest {
     void derivingTheViewMutatesNothingAndRecordsNoFact() {
         WorldSimulation world = world(settlement(1L, 40L));
         SettlementId settlementId = SettlementId.of(1L);
-        Person member = world.createPerson("Aulus", settlementId);
-        PersonId dead = world.createPerson("Berta", settlementId).id();
+        Person member = world.createPerson("Aulus", settlementId, Optional.empty());
+        PersonId dead = world.createPerson("Berta", settlementId, Optional.empty()).id();
         Household household = world.createHousehold(settlementId);
         world.addHouseholdMember(household.id(), member.id());
         world.addHouseholdMember(household.id(), dead);
@@ -444,10 +444,10 @@ class DemographicCoverageTest {
         WorldSimulation world = world(settlement(1L, 10L), settlement(2L, 20L));
         SettlementId firstId = SettlementId.of(1L);
         SettlementId secondId = SettlementId.of(2L);
-        Person firstHouseholded = world.createPerson("Aulus", firstId);
-        world.createPerson("Berta", firstId);
-        Person secondHouseholded = world.createPerson("Corvus", secondId);
-        world.createPerson("Daria", secondId);
+        Person firstHouseholded = world.createPerson("Aulus", firstId, Optional.empty());
+        world.createPerson("Berta", firstId, Optional.empty());
+        Person secondHouseholded = world.createPerson("Corvus", secondId, Optional.empty());
+        world.createPerson("Daria", secondId, Optional.empty());
         Household firstHousehold = world.createHousehold(firstId);
         Household secondHousehold = world.createHousehold(secondId);
         world.addHouseholdMember(firstHousehold.id(), firstHouseholded.id());

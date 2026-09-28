@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.citystates.simulation.settlement.SettlementId;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
@@ -140,7 +141,7 @@ class MeasureIdentityFootprintCostTest {
         Persons persons = Persons.empty();
         long start = System.nanoTime();
         for (int index = 1; index <= size; index++) {
-            persons.create("Aulus Verus", settlement);
+            persons.create("Aulus Verus", settlement, Optional.empty());
         }
         long elapsed = System.nanoTime() - start;
         assertEquals(size, persons.size());

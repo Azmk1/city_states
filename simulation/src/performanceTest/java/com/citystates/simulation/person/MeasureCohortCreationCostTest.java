@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -125,7 +126,7 @@ class MeasureCohortCreationCostTest {
             long allocatedBefore = allocatedBytes();
             long start = System.nanoTime();
             for (int index = 1; index <= size; index++) {
-                simulation.createPerson("P" + index, settlementOf(index));
+                simulation.createPerson("P" + index, settlementOf(index), Optional.empty());
             }
             long elapsed = System.nanoTime() - start;
             Round measured = new Round(elapsed, allocatedBytes() - allocatedBefore);
@@ -247,7 +248,7 @@ class MeasureCohortCreationCostTest {
         List<PersonDraft> drafts = new ArrayList<>(size);
         for (int index = 1; index <= size; index++) {
             long id = existing + index;
-            drafts.add(new PersonDraft("P" + id, settlementOf(id)));
+            drafts.add(new PersonDraft("P" + id, settlementOf(id), Optional.empty()));
         }
         return drafts;
     }

@@ -27,6 +27,7 @@ import com.citystates.simulation.resource.ResourceKind;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -124,7 +125,7 @@ class HouseholdConsumptionTest {
         // demand, which makes a settlement's demand a lower bound rather than its whole population.
         WorldSimulation world = world(1);
         household(world, 1, 2);
-        world.createPerson("Homeless", SettlementId.of(1L));
+        world.createPerson("Homeless", SettlementId.of(1L), Optional.empty());
         stock(world, 100);
 
         tickOneDay(world);
@@ -214,7 +215,7 @@ class HouseholdConsumptionTest {
     @Test
     void aSettlementWithNoHouseholdsEatsNothing() {
         WorldSimulation world = world(1);
-        world.createPerson("Unhoused", SettlementId.of(1L));
+        world.createPerson("Unhoused", SettlementId.of(1L), Optional.empty());
         stock(world, 100);
 
         tickOneDay(world);
@@ -692,7 +693,7 @@ class HouseholdConsumptionTest {
         Household household = world.createHousehold(SettlementId.of(settlement));
         for (int index = 0; index < memberCount; index++) {
             Person person = world.createPerson("H" + settlement + "-" + index + "-"
-                    + household.id().value(), SettlementId.of(settlement));
+                    + household.id().value(), SettlementId.of(settlement), Optional.empty());
             world.addHouseholdMember(household.id(), person.id());
         }
         return household;

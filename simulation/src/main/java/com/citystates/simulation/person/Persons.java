@@ -80,28 +80,40 @@ public final class Persons {
                 immutableSnapshot(spouseOwnerById), highestId + 1L);
     }
 
-    /** Creates one person with the next deterministic id and an unknown birth time. */
-    public Person create(String name, SettlementId settlementId) {
-        return create(name, settlementId, Optional.empty());
+    /**
+     * Creates one person with the next deterministic id, an unknown birth time and the biological
+     * sex the caller states.
+     *
+     * <p>The sex is a required argument and may be {@link Optional#empty()}. That is the whole of
+     * the model's authority over it: whoever is asserting a new person says what is recorded about
+     * them, and saying "unknown" is a real answer this method accepts rather than a gap it fills.
+     * See {@link PersonDraft} for why there is no overload that picks one.
+     */
+    public Person create(String name, SettlementId settlementId, Optional<BiologicalSex> biologicalSex) {
+        return create(name, settlementId, Optional.empty(), biologicalSex);
     }
 
     /**
-     * Creates one person with the next deterministic id, born at the given time.
+     * Creates one person with the next deterministic id, born at the given time, carrying the
+     * biological sex the caller states.
      *
      * <p>The same allocation the unknown-birth path uses — this model has one identity source, not
      * two — differing only in the birth time the record carries. The birth operation on
      * {@code WorldSimulation} is the intended caller; nothing here checks that the time is the
      * current clock, which is a rule of the domain operation rather than of storage.
      */
-    public Person create(String name, SettlementId settlementId, SimulationTime birthAt) {
+    public Person create(String name, SettlementId settlementId, SimulationTime birthAt,
+            Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(birthAt, "birthAt");
-        return create(name, settlementId, Optional.of(birthAt));
+        return create(name, settlementId, Optional.of(birthAt), biologicalSex);
     }
 
-    private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt) {
+    private Person create(String name, SettlementId settlementId, Optional<SimulationTime> birthAt,
+            Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(settlementId, "settlementId");
+        Objects.requireNonNull(biologicalSex, "biologicalSex");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, List.of(),
-                Optional.empty(), birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+                Optional.empty(), birthAt, PersonLocation.atSettlement(), Occupation.UNASSIGNED, biologicalSex);
         return commitNew(List.of(person)).get(0);
     }
 
@@ -126,8 +138,9 @@ public final class Persons {
      * <p><b>What a cohort is not.</b> It creates identities and nothing else. No birth time, no
      * parents, no spouse, no household membership, no occupation, no home and no history fact is
      * invented here — the created people carry exactly the state {@link #create} gives one person,
-     * including an unknown birth time, which is a legitimate state of this model and not a missing
-     * value to be filled in. A birth is still {@link #createBorn} through
+     * including an unknown birth time and whatever biological sex each draft states, which is a
+     * legitimate state of this model and not a missing value to be filled in. A birth is still
+     * {@link #createBorn} through
      * {@code WorldSimulation.birthPerson}, and it still records the real time, the real parents, the
      * real household and the {@code PersonBorn} fact. Nothing about that distinction is weakened by
      * this operation existing beside it.
@@ -148,7 +161,7 @@ public final class Persons {
             Objects.requireNonNull(draft, "draft");
             newcomers.add(new Person(PersonId.of(id), draft.name(), draft.settlementId(), true, 0L,
                     false, List.of(), Optional.empty(), Optional.empty(),
-                    PersonLocation.atSettlement(), Occupation.UNASSIGNED));
+                    PersonLocation.atSettlement(), Occupation.UNASSIGNED, draft.biologicalSex()));
             id++;
         }
         return commitNew(newcomers);
@@ -173,6 +186,14 @@ public final class Persons {
      * already existed and no existing person can name an id that has never been allocated. The
      * record itself still refuses more than two parents, a repeated parent and a self-parent.
      *
+     * <p>The newborn's biological sex is the last argument because it is a fact the transaction
+     * cannot derive: the clock knows when a birth happened, never who the child is. The caller
+     * states it, and may state {@link Optional#empty()} — a founding population and an imported
+     * history both have no recorded biology, and this records what it is given rather than inventing
+     * a value. It does not check that the two parents could produce this child: that is fertility
+     * policy, and this transaction also serves a founding and an import, which have nothing to do
+     * with fertility.
+     *
      * <p>This is not a general transaction engine, and {@link #create} and {@link #assignParent}
      * remain the path for every other use: changing an existing person's kinship, or creating an
      * abstract person, still goes through the operations that own those invariants.
@@ -181,13 +202,14 @@ public final class Persons {
      *     invalid (name, birth time, or parent list shape)
      */
     public Person createBorn(String name, SettlementId settlementId, SimulationTime birthAt,
-            List<PersonId> parents) {
+            List<PersonId> parents, Optional<BiologicalSex> biologicalSex) {
         Objects.requireNonNull(settlementId, "settlementId");
         Objects.requireNonNull(birthAt, "birthAt");
         Objects.requireNonNull(parents, "parents");
+        Objects.requireNonNull(biologicalSex, "biologicalSex");
         Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, parents,
                 Optional.empty(), Optional.of(birthAt), PersonLocation.atSettlement(),
-                Occupation.UNASSIGNED);
+                Occupation.UNASSIGNED, biologicalSex);
         for (PersonId parent : parents) {
             require(parent);
         }

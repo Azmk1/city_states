@@ -42,10 +42,10 @@ class KinshipTest {
     @Test
     void twoParentsKeepAssignmentOrderAndDerivedChildrenAreInPersonCreationOrder() {
         WorldSimulation simulation = world();
-        Person child = simulation.createPerson("Child", AQUILEIA);
-        Person firstParent = simulation.createPerson("First", AQUILEIA);
-        Person secondParent = simulation.createPerson("Second", AQUILEIA);
-        Person laterChild = simulation.createPerson("Later", AQUILEIA);
+        Person child = simulation.createPerson("Child", AQUILEIA, Optional.empty());
+        Person firstParent = simulation.createPerson("First", AQUILEIA, Optional.empty());
+        Person secondParent = simulation.createPerson("Second", AQUILEIA, Optional.empty());
+        Person laterChild = simulation.createPerson("Later", AQUILEIA, Optional.empty());
 
         simulation.assignParent(child.id(), secondParent.id());
         simulation.assignParent(child.id(), firstParent.id());
@@ -61,10 +61,10 @@ class KinshipTest {
     @Test
     void rejectsSelfDuplicateMissingThirdParentAndDirectAncestryCyclesWithoutMutation() {
         WorldSimulation simulation = world();
-        Person child = simulation.createPerson("Child", AQUILEIA);
-        Person parent = simulation.createPerson("Parent", AQUILEIA);
-        Person other = simulation.createPerson("Other", AQUILEIA);
-        Person third = simulation.createPerson("Third", AQUILEIA);
+        Person child = simulation.createPerson("Child", AQUILEIA, Optional.empty());
+        Person parent = simulation.createPerson("Parent", AQUILEIA, Optional.empty());
+        Person other = simulation.createPerson("Other", AQUILEIA, Optional.empty());
+        Person third = simulation.createPerson("Third", AQUILEIA, Optional.empty());
 
         assertThrows(IllegalArgumentException.class, () -> simulation.assignParent(child.id(), child.id()));
         assertThrows(IllegalArgumentException.class,
@@ -76,7 +76,7 @@ class KinshipTest {
                 () -> simulation.assignParent(other.id(), child.id()),
                 "assigning child as ancestor of an ancestor would close the direct cycle");
         simulation.assignParent(child.id(), third.id());
-        Person fourth = simulation.createPerson("Fourth", AQUILEIA);
+        Person fourth = simulation.createPerson("Fourth", AQUILEIA, Optional.empty());
         assertThrows(IllegalArgumentException.class, () -> simulation.assignParent(child.id(), fourth.id()));
 
         assertEquals(List.of(parent.id(), third.id()), simulation.parentsOf(child.id()).orElseThrow());
@@ -88,8 +88,8 @@ class KinshipTest {
     @Test
     void spouseIsSymmetricAndHasOneCanonicalStoredEndpoint() {
         WorldSimulation simulation = world();
-        Person first = simulation.createPerson("First", AQUILEIA);
-        Person second = simulation.createPerson("Second", AQUILEIA);
+        Person first = simulation.createPerson("First", AQUILEIA, Optional.empty());
+        Person second = simulation.createPerson("Second", AQUILEIA, Optional.empty());
 
         simulation.establishSpouse(second.id(), first.id());
 
@@ -103,10 +103,10 @@ class KinshipTest {
     @Test
     void rejectsSelfMarriageMissingPeopleAndAnySecondSpouseWithoutChangingExistingPairs() {
         WorldSimulation simulation = world();
-        Person first = simulation.createPerson("First", AQUILEIA);
-        Person second = simulation.createPerson("Second", AQUILEIA);
-        Person third = simulation.createPerson("Third", AQUILEIA);
-        Person fourth = simulation.createPerson("Fourth", AQUILEIA);
+        Person first = simulation.createPerson("First", AQUILEIA, Optional.empty());
+        Person second = simulation.createPerson("Second", AQUILEIA, Optional.empty());
+        Person third = simulation.createPerson("Third", AQUILEIA, Optional.empty());
+        Person fourth = simulation.createPerson("Fourth", AQUILEIA, Optional.empty());
 
         assertThrows(IllegalArgumentException.class, () -> simulation.establishSpouse(first.id(), first.id()));
         assertThrows(IllegalArgumentException.class,
@@ -125,9 +125,9 @@ class KinshipTest {
     @Test
     void kinshipSurvivesDeathWithoutTouchingHouseholdsOrOtherWorldState() {
         WorldSimulation simulation = world();
-        Person parent = simulation.createPerson("Parent", AQUILEIA);
-        Person spouse = simulation.createPerson("Spouse", AQUILEIA);
-        Person child = simulation.createPerson("Child", AQUILEIA);
+        Person parent = simulation.createPerson("Parent", AQUILEIA, Optional.empty());
+        Person spouse = simulation.createPerson("Spouse", AQUILEIA, Optional.empty());
+        Person child = simulation.createPerson("Child", AQUILEIA, Optional.empty());
         simulation.assignParent(child.id(), parent.id());
         simulation.establishSpouse(parent.id(), spouse.id());
         Household household = simulation.createHousehold(AQUILEIA);
@@ -152,9 +152,9 @@ class KinshipTest {
     @Test
     void relationshipsAreUnrelatedToHouseholdMembershipAndResidence() {
         WorldSimulation simulation = world();
-        Person parent = simulation.createPerson("Parent", AQUILEIA);
-        Person child = simulation.createPerson("Child", AQUILEIA);
-        Person spouse = simulation.createPerson("Spouse", AQUILEIA);
+        Person parent = simulation.createPerson("Parent", AQUILEIA, Optional.empty());
+        Person child = simulation.createPerson("Child", AQUILEIA, Optional.empty());
+        Person spouse = simulation.createPerson("Spouse", AQUILEIA, Optional.empty());
         simulation.assignParent(child.id(), parent.id());
         simulation.establishSpouse(parent.id(), spouse.id());
         List<Household> before = simulation.households().all();
@@ -172,10 +172,10 @@ class KinshipTest {
     @Test
     void relationshipsSurviveSaveReloadExactlyIncludingADeadParentAndCanonicalSpouse() {
         WorldSimulation simulation = world();
-        Person parent = simulation.createPerson("Parent", AQUILEIA);
-        Person coParent = simulation.createPerson("Co-parent", AQUILEIA);
-        Person child = simulation.createPerson("Child", AQUILEIA);
-        Person spouse = simulation.createPerson("Spouse", AQUILEIA);
+        Person parent = simulation.createPerson("Parent", AQUILEIA, Optional.empty());
+        Person coParent = simulation.createPerson("Co-parent", AQUILEIA, Optional.empty());
+        Person child = simulation.createPerson("Child", AQUILEIA, Optional.empty());
+        Person spouse = simulation.createPerson("Spouse", AQUILEIA, Optional.empty());
         simulation.assignParent(child.id(), coParent.id());
         simulation.assignParent(child.id(), parent.id());
         simulation.establishSpouse(spouse.id(), parent.id());

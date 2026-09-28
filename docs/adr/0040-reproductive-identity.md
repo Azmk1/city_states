@@ -1,7 +1,9 @@
 # ADR-0040: A person's reproductive biology is one honestly-unknown stored fact, and whether two people can conceive is fertility's rule
 
 Date: 2026-09-28
-Status: accepted (R&D — the ontology is decided; **no production state, no generation, and no fertility policy exists**)
+Status: accepted (Roadmap II / Campaign A / A4.2; the ontology is decided, and **implemented** by A4.3 —
+see [A4.3 as built](#a43-as-built)). **No generation and no fertility policy exist**, and nothing below is
+restated or revised by that implementation.
 
 ## Context
 
@@ -138,7 +140,14 @@ fertility owns, and the canonical birth transaction records parentage without ju
    The *distribution* over the vocabulary is a policy decision and this slice makes none: no frequency, no draw,
    no stream, no `SimulationRandom` call, nothing implemented. When that decision is taken it will use A3's
    addressed draw, so it will be a pure function of the persisted seed, one stream constant, the commit tick and
-   the newborn's own id — independent of traversal order, loadedness, name and any mutable RNG state.
+   a **pre-birth address** — independent of traversal order, loadedness, name and any mutable RNG state.
+   *Amended by A4.3, 2026-09-28:* this paragraph originally named **the newborn's own id** as that address,
+   which is not a possible one — the id does not exist until the transaction allocates it, and a refused
+   birth allocates none, so a draw addressed by it would make the number depend on whether a proposal
+   succeeded. A4.3 found that in the API and fixed the record: the address is **the canonical pair id, the
+   window's boundary tick, and the pair's birth ordinal within that window** — three inputs that all exist
+   before the transaction is called. The rest of this point stands unchanged. See
+   [A4.3 as built](#a43-as-built).
 
 10. **The field is immutable, and that is stated so a later slice does not add a setter by drift.** No operation
     revises a person's biology, exactly as none revises a birth tick, a name or a parent link. A recorded value
@@ -179,9 +188,11 @@ fertility owns, and the canonical birth transaction records parentage without ju
     **not** measured: the file is written compressed, so the uncompressed arithmetic (a 3-character key plus a 5-to-
     11-character value per person) is not the figure that reaches a disk, and a guess is recorded as a guess.
 
-14. **Nothing is implemented by this record.** No production field, no `BiologicalSex` type, no codec, no schema
-    bump, no migration, no transaction change, no operator line, no test that asserts behaviour, and no fertility
-    policy. The one artefact is a committed measurement harness.
+14. **Nothing is implemented by this record — as of A4.2.** No production field, no `BiologicalSex` type, no
+    codec, no schema bump, no migration, no transaction change, no operator line, no test that asserts
+    behaviour, and no fertility policy. The one artefact is a committed measurement harness. A4.3 implemented
+    every item on that list except the fertility policy, which was never this record's to implement; what it
+    built, and the one correction it had to make above, are in [A4.3 as built](#a43-as-built).
 
 ## Consequences
 
@@ -231,3 +242,41 @@ fertility owns, and the canonical birth transaction records parentage without ju
   pregnancy is modelled and when; anything about gender, culture, language, health or mortality; and whether a
   person's biology is ever revisable. Each is a slice with a caller, and none is smuggled in by a plausible-looking
   constant.
+
+## A4.3 as built
+
+The decision above is implemented exactly as written, and nothing below revises it. What a
+**research** record is not, this section is: it says what the code now does, so a reader does not have to
+infer it. The one place the code could not follow the record is [point 9](#decision)'s address, and the
+correction is marked there.
+
+| | |
+| --- | --- |
+| **The value** | `BiologicalSex` — `MALE`, `FEMALE`, `INTERSEX`, persisted as `male`, `female`, `intersex`. `byPersistedId` throws on a name it does not know, so a file carrying one is unreadable rather than read as something else. There is no `UNKNOWN` constant and no capability method: no `canPregnant()`, no `canFertilize()`, no `isFertile()` |
+| **The field** | `Person`'s twelfth component, `Optional<BiologicalSex> biologicalSex`. Absence is unknown. It is immutable — no setter, no mutator revises it — and every existing mutator (`die`, `beginMaterialization`, `endMaterialization`, `withParent`, `withCanonicalSpouse`, `atLocation`, `withOccupation`) carries it through unchanged. An eleventh-argument compatibility constructor builds a schema-20 person as unknown, so nothing had to invent a value to keep compiling |
+| **Persistence** | schema **21**; `people[].sex`, an `optionalFieldOf` over a named-enum codec. A file without the field decodes to unknown; a file with an unrecognised name fails to decode. The 20 → 21 step is `stampAs(21, data)` and nothing else: it stamps the version, manufactures no value, and derives nothing from the clock or the file's contents |
+| **Creation** | every path that asserts a new person now takes the value explicitly: `Persons.create`, `createCohort` (through `PersonDraft`), `createBorn`, `WorldSimulation.createPerson`, `createPeople`, and `birthPerson`. **No overload picks a value and no default exists** — a caller that has nothing to say passes `Optional.empty()`, and that is a statement, not a fallback |
+| **The seam** | `DemographicTransition.Birth` carries the stated value, because A3's four-field vocabulary could not express the decision its own transaction now requires. This is the one change to another record's contract and it is recorded in the [index's supersession table](README.md#who-superseded-whom) |
+| **The operator surface** | `person create <name> <settlement> <sex>`, `person cohort <name> <settlement> <count> <sex>` and `person birth <name> <sex> <firstParent> <secondParent> <household>`, where `<sex>` is one of `male`, `female`, `intersex` or the explicit keyword `unknown`. A missing or misspelled argument is a parse error, not a guess. `person info` prints `biological sex: male` or `biological sex: unknown` — never "gender", and unknown is printed as unknown |
+| **History** | `PersonBorn` is unchanged and still has exactly two components: it snapshots the whole newborn `Person`, so the value rides along inside the snapshot that already exists. There is no second copy of the value in the fact, and no historical sex is invented for a fact written before the field existed |
+| **The birth transaction** | otherwise untouched, and it still enforces only its own universal parent invariants. **It does not judge a parent pair by their biological classification** — two `FEMALE` parents and a `MALE` newborn commit, because founding, import and tooling call the same transaction and only one of those four callers has a notion of compatibility. A refused birth consumes no id, no assignment, no fact, no membership and no count |
+| **The addressing for A4.6** | fixed at (canonical pair id, window boundary tick, pair's birth ordinal within that window), drawn through `SimulationContext.demography().draw(...)` and passed into `birthPerson`. The newborn's prospective `PersonId` is deliberately **not** the address, and **no id-reservation mechanism was added** to make it one — the transaction allocates ids and a refusal allocates none, so an id-addressed draw would make the number depend on the proposal's fate |
+
+**What it did not do.** No frequency, no distribution, no draw, no stream, no `SimulationRandom` call and no
+registered policy. No capability, no gender, no social or legal reading, in either direction. No
+compatibility predicate. No pregnancy, no genetics, no naming, no batch commit, no health, no Campaign B
+behaviour. `INTERSEX` is not a fertility class and nothing reads one off it. `:simulation` remains
+Minecraft-free.
+
+**The evidence.** 916 tests, zero failures, `checkNoMinecraftReferences` green; the new
+`ReproductiveIdentityTest` plus migration and codec cases; and a real dedicated server that loaded a
+schema-20 world, reported **all 177 existing persons as `biological sex: unknown`** with **no population
+correction and no new history**, was given deliberate known and unknown fixtures, saved as schema 21 and
+restarted into the same values with **no second upgrade line**. The memory figures in point 13 were
+measured before the field existed and are re-confirmed against the built record; ADR-0030's sparse-storage
+trigger still does not fire.
+
+**The cost of the decision, paid in the place the record predicted it.** 302 call sites across 34 test,
+gametest and harness files had to *say* what biology each person has rather than inherit a default, and
+the operator's three creation commands grew a required argument. That is the churn [Consequences](#consequences)
+recorded in advance, and it is the price of a caller that may not be able to say so.

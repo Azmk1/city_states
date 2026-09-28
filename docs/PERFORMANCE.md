@@ -852,8 +852,10 @@ nothing.
 `MeasureReproductiveIdentityCostTest`, run with `--info`. The question was A4.2's, and it is the
 question a person on a roadmap ought to ask before agreeing to change a frozen record: **what does one more
 piece of a person's identity cost, in a representation `ROADMAP-II.md` §10 records as object-heavy at ≈420 B
-per identity?** No field is implemented and no policy exists — this prices a representation that
-[ADR-0040](adr/0040-reproductive-identity.md) decided and the next slice will build.
+per identity?** No field existed when this was measured — this prices a representation that
+[ADR-0040](adr/0040-reproductive-identity.md) decided, and A4.3 has since built exactly that field
+(`Optional<BiologicalSex>`, the twelfth `Person` component) without changing the numbers below. The
+figures are re-confirmed against the built record; no policy exists.
 
 **What is measured, and what is not.** The attribute does not exist, so there is no real `Person` to measure.
 Each shape below reproduces `Person`'s component list exactly and the variants differ from that anchor by
@@ -893,6 +895,12 @@ not the figure that reaches a disk, and a guess is recorded as a guess rather th
 And the harness asserts its own vocabulary property — every record reaches the *same shared* instance, and
 the row that exercises a present value reaches all three constants — so a million identities holding a million
 copies of the class, which would make every figure above stale, fails the run instead.
+
+**As built, this is the cost the model now pays, and it did not fire a trigger.** A4.3 added the field as
+decided, and the arithmetic above is unchanged: a person costs 24 B more than it did, 5.7% of the recorded
+≈420 B and 1.9% of the 1,271 MiB prepared candidate at a million identities. The declared heap capacity does
+not change, and ADR-0030's sparse-storage trigger still does not fire. The *unknown* world is the cheaper
+one at +7.6–8.0 B, which is worth knowing as a second reason a migration must not fill this field in.
 
 ## Measured: a semantic location is a field read and a three-hop resolve
 

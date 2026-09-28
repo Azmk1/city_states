@@ -66,13 +66,13 @@ class BirthTest {
     @Test
     void aBirthCreatesOneIdentityWithTheCurrentTimeBothParentsAndAHousehold() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         simulation.restoreTick(1_234L);
 
-        Person born = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         assertEquals(PersonId.of(3L), born.id(), "one identity was allocated");
         assertEquals(3, simulation.persons().size(), "exactly one person was created");
@@ -95,13 +95,13 @@ class BirthTest {
     @Test
     void aBirthRecordsExactlyOnePersonBornFactCarryingTheNewbornSnapshot() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         int factsBefore = simulation.history().size();
 
         simulation.restoreTick(1_234L);
-        Person born = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         assertEquals(factsBefore + 1, simulation.history().size(), "one fact, not one per record written");
         PersonBorn fact = (PersonBorn) simulation.history().all().get(factsBefore);
@@ -123,12 +123,12 @@ class BirthTest {
     @Test
     void parentsNeedNotBeSpousesNorShareAHouseholdOrSettlement() {
         WorldSimulation simulation = world();
-        Person roman = simulation.createPerson("Roman", RAVENNA);
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person roman = simulation.createPerson("Roman", RAVENNA, Optional.empty());
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.restoreTick(500L);
 
-        Person born = simulation.birthPerson("Giulia", roman.id(), lucia.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  roman.id(), lucia.id(), household.id());
 
         assertEquals(AQUILEIA, born.settlementId(), "the household's settlement decides, not a parent's");
         assertEquals(List.of(roman.id(), lucia.id()), born.parents());
@@ -146,7 +146,7 @@ class BirthTest {
         WorldSimulation simulation = world();
         int factsBefore = simulation.history().size();
 
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
 
         assertTrue(marco.birthAt().isEmpty());
         assertEquals(factsBefore, simulation.history().size(), "creating a person is not a birth");
@@ -161,15 +161,15 @@ class BirthTest {
     @Test
     void aDeadPersonCannotBeRecordedAsAParent() {
         WorldSimulation simulation = world();
-        Person dead = simulation.createPerson("Roman", AQUILEIA);
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person dead = simulation.createPerson("Roman", AQUILEIA, Optional.empty());
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         Person projection = simulation.materializePerson(dead.id());
         assertTrue(simulation.recordPersonDeath(dead.id(), projection.projectionEpoch()));
         simulation.restoreTick(400L);
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", dead.id(), lucia.id(), household.id()));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  dead.id(), lucia.id(), household.id()));
 
         assertTrue(thrown.getMessage().contains(
                 "is dead and cannot be recorded as the parent of a person born later"), thrown.getMessage());
@@ -182,12 +182,12 @@ class BirthTest {
     @Test
     void aBirthNeedsTwoDistinctParents() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.restoreTick(100L);
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", lucia.id(), lucia.id(), household.id()));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), lucia.id(), household.id()));
 
         assertTrue(thrown.getMessage().contains("was named twice"), thrown.getMessage());
         assertEquals(1, simulation.persons().size());
@@ -197,21 +197,21 @@ class BirthTest {
     @Test
     void unknownParentsAndHouseholdsAreRefused() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.restoreTick(100L);
 
         IllegalArgumentException first = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", PersonId.of(99L), marco.id(), household.id()));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  PersonId.of(99L), marco.id(), household.id()));
         assertTrue(first.getMessage().contains("no person with id 99"), first.getMessage());
 
         IllegalArgumentException second = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", lucia.id(), PersonId.of(99L), household.id()));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), PersonId.of(99L), household.id()));
         assertTrue(second.getMessage().contains("no person with id 99"), second.getMessage());
 
         IllegalArgumentException missingHousehold = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", lucia.id(), marco.id(), HouseholdId.of(99L)));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), HouseholdId.of(99L)));
         assertTrue(missingHousehold.getMessage().contains("no household with id 99"),
                 missingHousehold.getMessage());
     }
@@ -227,11 +227,11 @@ class BirthTest {
     @Test
     void aRefusedBirthChangesNothingAtAllAndConsumesNoIdentity() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
-        Person dead = simulation.createPerson("Roman", AQUILEIA);
+        Person dead = simulation.createPerson("Roman", AQUILEIA, Optional.empty());
         Person projection = simulation.materializePerson(dead.id());
         simulation.recordPersonDeath(dead.id(), projection.projectionEpoch());
         simulation.restoreTick(700L);
@@ -240,18 +240,18 @@ class BirthTest {
         List<HistoricalFact> historyBefore = simulation.history().all();
 
         assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("A", lucia.id(), lucia.id(), household.id()));
+                () -> simulation.birthPerson("A", Optional.empty(),  lucia.id(), lucia.id(), household.id()));
         assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("B", lucia.id(), PersonId.of(99L), household.id()));
+                () -> simulation.birthPerson("B", Optional.empty(),  lucia.id(), PersonId.of(99L), household.id()));
         assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("C", dead.id(), marco.id(), household.id()));
+                () -> simulation.birthPerson("C", Optional.empty(),  dead.id(), marco.id(), household.id()));
 
         assertEquals(peopleBefore, simulation.persons().all(),
                 "no identity, no parent link and no birth time was written");
         assertEquals(householdsBefore, simulation.households().all(), "no membership was moved");
         assertEquals(historyBefore, simulation.history().all(), "no fact was appended");
 
-        Person born = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
         assertEquals(PersonId.of(4L), born.id(), "the failed attempts consumed no ids");
         assertEquals(Optional.of(SimulationTime.of(700L)), born.birthAt());
     }
@@ -283,7 +283,7 @@ class BirthTest {
                 List.of());
 
         IllegalArgumentException thrown = assertThrows(IllegalArgumentException.class,
-                () -> simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id()));
+                () -> simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id()));
 
         assertTrue(thrown.getMessage().contains("history already holds a fact at tick 5000"),
                 thrown.getMessage());
@@ -311,16 +311,16 @@ class BirthTest {
         WorldSimulation focused = world();
         WorldSimulation composed = world();
         for (WorldSimulation simulation : List.of(focused, composed)) {
-            simulation.createPerson("Lucia", AQUILEIA);
-            simulation.createPerson("Marco", AQUILEIA);
+            simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+            simulation.createPerson("Marco", AQUILEIA, Optional.empty());
             Household household = simulation.createHousehold(AQUILEIA);
             simulation.addHouseholdMember(household.id(), PersonId.of(1L));
             simulation.restoreTick(900L);
         }
 
-        Person born = focused.birthPerson("Giulia", PersonId.of(1L), PersonId.of(2L), HouseholdId.of(1L));
+        Person born = focused.birthPerson("Giulia", Optional.empty(),  PersonId.of(1L), PersonId.of(2L), HouseholdId.of(1L));
 
-        Person stepwise = composed.persons().create("Giulia", AQUILEIA, SimulationTime.of(900L));
+        Person stepwise = composed.persons().create("Giulia", AQUILEIA, SimulationTime.of(900L), Optional.empty());
         composed.persons().assignParent(stepwise.id(), PersonId.of(1L));
         stepwise = composed.persons().assignParent(stepwise.id(), PersonId.of(2L));
         composed.households().addMember(HouseholdId.of(1L), stepwise.id());
@@ -336,8 +336,8 @@ class BirthTest {
         assertEquals(composed.households().all(), focused.households().all());
         assertEquals(composed.history().all(), focused.history().all());
         assertEquals(composed.settlements().all(), focused.settlements().all());
-        assertEquals(composed.persons().create("Next", AQUILEIA).id(),
-                focused.persons().create("Next", AQUILEIA).id(),
+        assertEquals(composed.persons().create("Next", AQUILEIA, Optional.empty()).id(),
+                focused.persons().create("Next", AQUILEIA, Optional.empty()).id(),
                 "the next allocation is the same in both worlds");
     }
 
@@ -348,16 +348,16 @@ class BirthTest {
     @Test
     void aRefusedPersonSideCommitConsumesNoIdentityAndChangesNothing() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         List<Person> before = simulation.persons().all();
 
         assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
-                "Giulia", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id(), PersonId.of(99L))));
+                "Giulia", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id(), PersonId.of(99L)), Optional.empty()));
         assertThrows(IllegalArgumentException.class, () -> simulation.persons().createBorn(
-                "  ", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id())));
+                "  ", AQUILEIA, SimulationTime.of(10L), List.of(lucia.id()), Optional.empty()));
 
         assertEquals(before, simulation.persons().all(), "a refused commit writes no person");
-        assertEquals(PersonId.of(2L), simulation.createPerson("Marco", AQUILEIA).id(),
+        assertEquals(PersonId.of(2L), simulation.createPerson("Marco", AQUILEIA, Optional.empty()).id(),
                 "the refused commits consumed no identity");
     }
 
@@ -376,14 +376,14 @@ class BirthTest {
     @Test
     void theBirthTransactionReturnsTheOneRecordItCommitted() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         simulation.restoreTick(1_234L);
         int factsBefore = simulation.history().size();
 
-        Person returned = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person returned = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         Person stored = simulation.persons().find(returned.id()).orElseThrow();
         assertSame(returned, stored,
@@ -396,7 +396,7 @@ class BirthTest {
                 simulation.households().find(household.id()).orElseThrow().members(),
                 "exactly one membership was added");
         assertEquals(factsBefore + 1, simulation.history().size(), "exactly one fact was appended");
-        assertEquals(PersonId.of(4L), simulation.createPerson("Next", AQUILEIA).id(),
+        assertEquals(PersonId.of(4L), simulation.createPerson("Next", AQUILEIA, Optional.empty()).id(),
                 "exactly one identity was allocated");
     }
 
@@ -408,12 +408,12 @@ class BirthTest {
     @Test
     void aBirthSurvivesSaveAndReload() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         simulation.addHouseholdMember(household.id(), lucia.id());
         simulation.restoreTick(900L);
-        Person born = simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        Person born = simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         WorldSimulation reloaded = reload(simulation);
 
@@ -526,15 +526,15 @@ class BirthTest {
     @Test
     void aBirthRaisesTheSettlementsCountByOneAndLeavesEverythingElseAlone() {
         WorldSimulation simulation = world();
-        Person lucia = simulation.createPerson("Lucia", AQUILEIA);
-        Person marco = simulation.createPerson("Marco", AQUILEIA);
+        Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
+        Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
         Household household = simulation.createHousehold(AQUILEIA);
         Settlement before = simulation.settlements().find(AQUILEIA).orElseThrow();
         Person luciaBefore = simulation.persons().find(lucia.id()).orElseThrow();
         Person marcoBefore = simulation.persons().find(marco.id()).orElseThrow();
         simulation.restoreTick(300L);
 
-        simulation.birthPerson("Giulia", lucia.id(), marco.id(), household.id());
+        simulation.birthPerson("Giulia", Optional.empty(),  lucia.id(), marco.id(), household.id());
 
         Settlement after = simulation.settlements().find(AQUILEIA).orElseThrow();
         assertEquals(before.population() + 1L, after.population(),

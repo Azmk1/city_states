@@ -21,7 +21,7 @@ Two things make the table below usable rather than decorative:
 | --- | --- | --- | --- | --- | --- |
 | **Simulation kernel, clock and scheduling** | The tick counter, `SimulationTime` and the world's day length, the registered subsystem list, the cadence (`intervalTicks`) and ordering (`order()`) contract, `SimulationRandom` as a function of the persisted seed | Any domain rule; **what the clock means for a person** (that is the person domain's — `HumanTime`); any persistence or durability decision; anything Minecraft knows; any wall clock | [SIMULATION.md §The shape](SIMULATION.md#the-shape), [§The clock](SIMULATION.md#the-clock), [§Subsystems](SIMULATION.md#subsystems), [§Randomness](SIMULATION.md#randomness) | [0002](adr/0002-module-boundaries.md), [0010](adr/0010-deterministic-randomness.md) | `WorldSimulationTest`, `SimulationRandomTest`, `SimulationSnapshotTest`, `WorldCompositionTest` |
 | **Settlements** | Settlement identity and id allocation (`max(existing) + 1`), name, founding tick, `WorldPosition`, subsistence capacity, the resource ledger, the *storage* of the compatibility population field | Who exists (the identities own that); who lives where; what a place can sustain for a real reason; rename, move, merge or destruction (no owner exists) | [SIMULATION.md §Settlement](SIMULATION.md#settlement), [§`WorldPosition`](SIMULATION.md#worldposition) | [0004](adr/0004-settlements.md), [0005](adr/0005-dimension-aware-locations.md), [0009](adr/0009-subsistence-capacity.md), [0022](adr/0022-resource-ledger.md), [0035](adr/0035-demographic-authority.md) | `SettlementsTest`, `SettlementTest`, `SettlementFoundedTest`, `WorldPositionTest`, `WorldDimensionTest` |
-| **Persons and identity** | `Person`: id, name, settlement, liveness, projection epoch and flag, parents, canonical spouse, birth tick, semantic location, occupation; `HumanTime`, the one reading of the clock as a life — a human day, a human year, and a derived age; and `LifeStage`, the one reading of that age as `CHILD`/`ADULT`/`ELDER` with a derived age dependency | Whether anyone is born, dies, ages or moves (no policy exists); the settlement's count (derived); the entity (a projection); **what a stage may do** — reproductive, marital, occupational, military, legal, educational, health, retirement or leadership eligibility and age-based mortality are all policy that does not exist yet, and a stage grants none of them; **a source of names** — a name is supplied by an operator or an adapter, the model names nobody, and the provision A4.4 recommends is not authorized ([0039](adr/0039-fertility-v1.md)) | [SIMULATION.md §Person](SIMULATION.md#person), [§Temporal identity](SIMULATION.md#temporal-identity), [§Kinship](SIMULATION.md#kinship), [§Birth](SIMULATION.md#birth), [§Logical death](SIMULATION.md#logical-death) | [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0036](adr/0036-human-time.md), [0037](adr/0037-life-stages.md) | `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`, `LifeStageTest`, `KinshipTest`, `PersonCohortTest` |
+| **Persons and identity** | `Person`: id, name, settlement, liveness, projection epoch and flag, parents, canonical spouse, birth tick, semantic location, occupation, biological classification; `HumanTime`, the one reading of the clock as a life — a human day, a human year, and a derived age; `LifeStage`, the one reading of that age as `CHILD`/`ADULT`/`ELDER` with a derived age dependency; and `BiologicalSex`, the one reading of a body's development as `MALE`/`FEMALE`/`INTERSEX` **or unknown** | Whether anyone is born, dies, ages or moves (no policy exists); the settlement's count (derived); the entity (a projection); **what a stage may do** — reproductive, marital, occupational, military, legal, educational, health, retirement or leadership eligibility and age-based mortality are all policy that does not exist yet, and a stage grants none of them; **what a classification may do** — it is descriptive, so fertility, pairing, work, health and eligibility are all policy over it rather than facts read off it; **a source of names** — a name is supplied by an operator or an adapter, the model names nobody, and the provision A4.4 recommends is not authorized ([0039](adr/0039-fertility-v1.md)) | [SIMULATION.md §Person](SIMULATION.md#person), [§Reproductive identity](SIMULATION.md#reproductive-identity), [§Temporal identity](SIMULATION.md#temporal-identity), [§Kinship](SIMULATION.md#kinship), [§Birth](SIMULATION.md#birth), [§Logical death](SIMULATION.md#logical-death) | [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0036](adr/0036-human-time.md), [0037](adr/0037-life-stages.md), [0040](adr/0040-reproductive-identity.md) | `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`, `LifeStageTest`, `KinshipTest`, `PersonCohortTest`, `ReproductiveIdentityTest` |
 | **Demographics and population authority** | The invariant that a settlement's population *is* its living identities; the load-time reconciliation; the authoritative queries; the one commit shape that moves a count beside a person; **the demographic seam** — the read-only view a rule observes through, the ephemeral proposal vocabulary, and the commit that runs each proposal through a canonical transaction | Any demographic policy (fertility, mortality, migration, ageing — none is authorized, and no rule is registered); the compatibility field's codec representation; the coverage view's arithmetic | [SIMULATION.md §The authoritative population](SIMULATION.md#the-authoritative-population), [§No demographic subsystem](SIMULATION.md#no-demographic-subsystem) | [0029](adr/0029-demographic-coverage.md), [0030](adr/0030-identity-scale-and-demographic-authority.md), [0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md), [0038](adr/0038-demographic-seam.md) | `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`, `DemographicCoverageTest`, `DemographicSeamTest` |
 | **Households** | Household identity, membership and exclusivity (one household per person, one settlement per household), an optional home building, food-security memory | Food (the settlement's ledger owns it); kinship links (the person owns them); formation, splitting and dissolution (no policy exists) | [SIMULATION.md §Household](SIMULATION.md#household), [§A household remembers](SIMULATION.md#a-household-remembers-what-it-was-given) | [0014](adr/0014-households.md), [0026](adr/0026-household-food-security.md), [0027](adr/0027-shortage-episodes.md) | `HouseholdsTest`, `HouseholdFoodSecurityTest`, `FoodSecurityTest`, `HouseholdSummaryTest` |
 | **Kinship** | Parent links, and one canonical spouse per pair with a deterministic orientation (the lower id owns it) | Any lifecycle — no divorce, widowhood transition, adoption or second marriage; household membership; history facts | [SIMULATION.md §Kinship](SIMULATION.md#kinship) | [0015](adr/0015-kinship.md) | `KinshipTest`, `BirthTest` |
@@ -66,14 +66,13 @@ truth, what each side may observe, what each side may mutate, and what neither o
   and the load-time reconciliation. Nothing else — and a change that would take a count below zero is
   refused rather than clamped.
 - **The reconciliation owns the one compatibility boundary**: a file whose stored count disagrees with
-  its identities is corrected as it loads, reported per settlement, creating and deleting nobody.
-- **Neither owns demographic policy.** Nothing is born, dies, ages or moves on a cadence; that is
+  its identities is corrected as it loads, reported per settlement, creating and deleting nobody.- **Neither owns demographic policy.** Nothing is born, dies, ages or moves on a cadence; that is
   `Roadmap II / Campaign A`'s work and does not exist yet
   ([ADR-0035](adr/0035-demographic-authority.md)). Its research has now written the *contract* for the
-  first such rule without implementing it, and the three prerequisites that contract is blocked behind —
-  a person's stored reproductive biology, a source of names and a batched birth commit — have no owner
-  and no implementation either ([ADR-0039](adr/0039-fertility-v1.md),
-  [ADR-0040](adr/0040-reproductive-identity.md)).
+  first such rule without implementing it, and of the three prerequisites that contract was blocked
+  behind, **one now exists — a person's stored reproductive biology** ([ADR-0040](adr/0040-reproductive-identity.md))
+  — while a source of names and a batched birth commit still have no owner and no implementation
+  ([ADR-0039](adr/0039-fertility-v1.md)).
 
 ### Demographic policy ↔ canonical person transactions
 
@@ -83,7 +82,10 @@ truth, what each side may observe, what each side may mutate, and what neither o
   anyone to create or end a person, and the seam is what makes that structural: it is handed immutable
   records, so a rule written against it has no collection to write into.
 - **A proposal is not state.** It is ephemeral, persisted nowhere, and changes nothing by itself; a
-  proposal that is refused leaves no identity, no membership, no count change and no fact behind.
+  proposal that is refused leaves no identity, no membership, no count change, no biological
+  classification and no fact behind. A proposal **carries the newborn's stated classification**, because
+  a rule that must assert it had nowhere else to assert it; the seam interprets nothing and the commit
+  draws nothing ([ADR-0040](adr/0040-reproductive-identity.md)).
 - **The kernel owns when a rule runs and the rule owns what it decides.** Cadence is the ordinary
   `Subsystem` contract — one rule declares its own `intervalTicks()` and `order()` — so there is no
   demographic tick, no coordinator and no rule registry, and this era registers no demographic rule at
@@ -105,7 +107,15 @@ truth, what each side may observe, what each side may mutate, and what neither o
   record, it is unknown rather than absent-forever, it is never inferred from a name, a parent slot, a
   spouse position, a household role or an occupation, and it is **not** gender, not a social role and
   not a legal status — no rule may read eligibility of any kind off it, exactly as none may be read off a
-  life stage ([ADR-0040](adr/0040-reproductive-identity.md)).
+  life stage. It is also **not a capability**: there is no `canPregnant()` and no stored "may conceive",
+  because a capability is this value combined with an age, a health state and a window, all of which move,
+  and persisting it would store a derived value free to disagree with its inputs. Whoever creates a person
+  states the value or states that it is unknown; **the creation APIs never pick one**, and no value is
+  derived from the parents either ([ADR-0040](adr/0040-reproductive-identity.md)).
+- **One owner per fact, so no second copy can disagree.** The classification is stored once, on the person,
+  and `PersonBorn` reaches it by snapshotting that person rather than by carrying a field of its own. A
+  pair's compatibility is a *derivation over two person facts* and is therefore policy, which is why
+  nothing persists it.
 
 ### Households and kinship
 

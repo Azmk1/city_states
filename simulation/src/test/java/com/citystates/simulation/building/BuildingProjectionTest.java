@@ -362,7 +362,7 @@ class BuildingProjectionTest {
     @Test
     void projectionWorkLeavesSettlementsPeopleAndHistoryAlone() {
         WorldSimulation simulation = worldWithSettlement();
-        Person person = simulation.createPerson("Lucia", SettlementId.of(1L));
+        Person person = simulation.createPerson("Lucia", SettlementId.of(1L), Optional.empty());
         Settlement before = simulation.settlements().find(SettlementId.of(1L)).orElseThrow();
         int factsBefore = simulation.history().size();
         simulation.createBuilding(BuildingType.HALL, SettlementId.of(1L), WorldPosition.overworld(0, 0), 64);

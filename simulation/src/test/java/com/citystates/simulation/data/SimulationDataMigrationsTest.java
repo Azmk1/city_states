@@ -29,6 +29,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class SimulationDataMigrationsTest {
@@ -411,10 +412,11 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(20, migrated.dataVersion(),
-                "migrating from 17 runs the empty-ledger step, the food-security step and the"
-                        + " shortage-episode step, so the file lands on the current schema rather"
-                        + " than on the one this test names");
+        assertEquals(21, migrated.dataVersion(),
+                "migrating from 17 runs the empty-ledger step, the food-security step, the"
+                        + " shortage-episode step and the biological-classification step, so the"
+                        + " file lands on the current schema rather than on the one this test"
+                        + " names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -457,7 +459,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(20, migrated.dataVersion(), "schema 20 is this one, named so the step is findable");
+        assertEquals(21, migrated.dataVersion(), "schema 21 is this one, named so the step is findable");
         assertEquals(household, migrated.households().get(0),
                 "a schema 18 household is a schema 19 household that has never had a daily"
                         + " allocation, and nothing is written on its behalf");
@@ -749,6 +751,56 @@ class SimulationDataMigrationsTest {
         assertTrue(fresh.settlements().isEmpty());
         assertTrue(fresh.people().isEmpty());
         assertTrue(fresh.history().isEmpty());
+    }
+
+    /**
+     * A schema 20 world gains an <b>unknown</b> biological classification for every person, and
+     * nothing else.
+     *
+     * <p>The step is a pure stamp: the decoder has already read every absent {@code sex} field as an
+     * absent value, and there is nothing in a schema 20 file that could honestly supply one. The
+     * fixture is built so every tempting inference has something to infer from — a husband, a wife,
+     * a parent slot, a household, an occupation, a workplace, a birth time, a household home — and
+     * asserts that none of it produced a value. A step that filled one in would pass every other
+     * test in this file and fail here.
+     */
+    @Test
+    void migratesVersionTwentyGivingEveryPersonAnUnknownBiologicalClassification() {
+        Person knownBirth = new Person(PersonId.of(1L), "Aulus", SettlementId.of(1L), true, 1L, false,
+                List.of(PersonId.of(5L)), Optional.of(PersonId.of(2L)),
+                Optional.of(SimulationTime.of(400L)), PersonLocation.atWork(),
+                Occupation.laborer(BuildingId.of(1L)));
+        Person spouse = new Person(PersonId.of(2L), "Livia", SettlementId.of(1L), true, 1L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(420L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+        Person born = new Person(PersonId.of(5L), "Lucia", SettlementId.of(1L), true, 1L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(900L)),
+                PersonLocation.atSettlement(), Occupation.UNASSIGNED);
+        Building hall = new Building(BuildingId.of(1L), BuildingType.HALL, SettlementId.of(1L),
+                WorldPosition.overworld(100, 200), 70, new Construction(1L, 3L),
+                BuildingProjection.notStarted());
+        Household household = new Household(HouseholdId.of(1L), SettlementId.of(1L),
+                List.of(PersonId.of(1L), PersonId.of(2L), PersonId.of(5L)),
+                Optional.of(BuildingId.of(1L)));
+        Settlement town = settlementWithPopulation(1L, "Aquileia", 1200L, 137L);
+        SimulationData versionTwenty = new SimulationData(20, 48_000L, 4242L, List.of(town),
+                List.of(knownBirth, spouse, born), List.of(hall), List.of(household),
+                List.of(new SettlementFounded(SimulationTime.of(1200L), town)));
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwenty);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        for (Person person : migrated.people()) {
+            assertTrue(person.biologicalSex().isEmpty(),
+                    "person " + person.id().value() + " was given a biological classification it"
+                            + " never had: a spouse, a parent slot, a household, a home, an"
+                            + " occupation, a workplace and a birth time are all evidence of who"
+                            + " somebody is and of nothing about their body");
+        }
+        assertEquals(List.of(knownBirth, spouse, born), migrated.people(),
+                "and nothing else about any of them changed");
+        assertEquals(137L, migrated.settlements().get(0).population());
+        assertEquals(1, migrated.history().size());
     }
 
     private static Settlement settlement(long id, String name, long foundedAt) {

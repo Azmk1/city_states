@@ -1,5 +1,6 @@
 package com.citystates.neoforge;
 
+import java.util.Optional;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
@@ -63,8 +64,8 @@ final class PersonDeathGameTest {
             WorldPosition anchor = new WorldPosition(
                     WorldDimension.of(level.dimension().identifier().toString()), position.getX(), position.getZ());
             var settlement = simulation.foundSettlement("GameTest Aquileia", anchor);
-            Person target = simulation.createPerson("Lucia", settlement.id());
-            Person bystander = simulation.createPerson("Ravenna", settlement.id());
+            Person target = simulation.createPerson("Lucia", settlement.id(), Optional.empty());
+            Person bystander = simulation.createPerson("Ravenna", settlement.id(), Optional.empty());
             PersonProjector.MaterializationResult projection =
                     active.personProjector().materialize(active, level, position, target.id());
 

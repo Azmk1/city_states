@@ -54,9 +54,9 @@ the ADR is authoritative and the code is wrong.
 | [0035](0035-demographic-authority.md) | **The living identities are the population**, and the aggregate is a derived compatibility count of them — with the era's declared target scale | accepted, **implemented** (E4.2) and **complete** (E4.3) | Demographics | I / E |
 | [0036](0036-human-time.md) | A human day is the clock's own day, a human year is 365 days, and an age is derived on demand — never stored, never aged by a cadence, and never a calendar | accepted (implemented) | Persons and time | **II / A** |
 | [0037](0037-life-stages.md) | A life stage is `CHILD`/`ADULT`/`ELDER` read from that age on demand — three stages, exact whole-year boundaries, unknown is never `CHILD`, and age dependency means only "not yet an adult", never an elder | accepted (implemented) | Persons and time | **II / A** |
-| [0038](0038-demographic-seam.md) | A demographic rule decides and only a canonical transaction commits: a read-only seam, ephemeral proposals, a committed-or-refused outcome, addressed randomness, no batch, no index and no registered rule | accepted (implemented) | Demographics | **II / A** |
+| [0038](0038-demographic-seam.md) | A demographic rule decides and only a canonical transaction commits: a read-only seam, ephemeral proposals, a committed-or-refused outcome, addressed randomness, no batch, no index and no registered rule | accepted (implemented; one field added to `DemographicTransition.Birth` by A4.3) | Demographics | **II / A** |
 | [0039](0039-fertility-v1.md) | Fertility V1 is a rule about an existing canonical pair on a 30-day window, reading its own age window and never `LifeStage` — and it is **not implementable yet**: the measured window needs a batched birth commit, and no slice has authorized a source of names | accepted (R&D — contract decided, no policy implemented) | Demographics | **II / A** |
-| [0040](0040-reproductive-identity.md) | Reproductive biology is canonical `Person` truth as one `Optional` whose absence is unknown, over a three-value vocabulary that admits an atypical development — and whether two people can conceive is fertility's predicate, not an invariant of the birth transaction | accepted (R&D — ontology decided, no field, no generation, no policy implemented) | Persons and identity | **II / A** |
+| [0040](0040-reproductive-identity.md) | Reproductive biology is canonical `Person` truth as one `Optional` whose absence is unknown, over a three-value vocabulary that admits an atypical development — and whether two people can conceive is fertility's predicate, not an invariant of the birth transaction | accepted (implemented by A4.3; no generation, no policy) | Persons and identity | **II / A** |
 
 **All 40 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
@@ -73,6 +73,7 @@ narrowed, and this is where that is recorded.
 | [0007](0007-population.md) | The field's authority: a count is now a projection of the identities | [0035](0035-demographic-authority.md) |
 | [0009](0009-subsistence-capacity.md) | Capacity no longer bounds population at a daily step; the field, bounds, drift and ownership stand | [0035](0035-demographic-authority.md) (E4.3) |
 | [0016](0016-temporal-identity.md) | The "a birth is not yet history" consequence — a birth now records one fact | [0017](0017-birth-transaction.md) |
+| [0038](0038-demographic-seam.md) | The `DemographicTransition.Birth` vocabulary gains one field — the newborn's stated biological classification — because a rule that must state it had nowhere to state it. The seam's shape, its guarantees and its "a proposal is not state" invariant are unchanged | [0040](0040-reproductive-identity.md) (A4.3) |
 | [0016](0016-temporal-identity.md) | Its refusal to give elapsed ticks a human meaning — there is now one definition of a day, a year and an age | [0036](0036-human-time.md) |
 | [0029](0029-demographic-coverage.md) | The two-statement premise it made visible was decided, not left open | [0035](0035-demographic-authority.md) |
 | [0030](0030-identity-scale-and-demographic-authority.md) | Its central question | [0035](0035-demographic-authority.md) |
@@ -100,7 +101,12 @@ ADR-0039 is the era's first record of the *research* shape: it decides a contrac
 it, because the measurements it rests on earned two prerequisites instead of a policy. ADR-0040 is the second,
 and it is the first record to **reopen a frozen Roadmap I surface** — on the fifth ground in
 [`ROADMAP.md` §8](../ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens), which §15 had predicted
-in advance by naming "a sex" as the detail a real demographic caller would eventually need. The era's remaining
+in advance by naming "a sex" as the detail a real demographic caller would eventually need. That reopening was
+**recorded before it was taken**: A4.2 decided the ontology and refused to build it, and A4.3 built it as
+[the record's own as-built section](0040-reproductive-identity.md#a43-as-built) — including one correction to
+[point 9](0040-reproductive-identity.md#decision), whose proposed randomness address was a newborn id that cannot
+exist before the transaction that would draw for it commits. No new record was needed, because nothing beyond
+that decision changed. The era's remaining
 slices owe a decision each in the same way — demographic policy, labour allocation and migration are all
 authorized but undecided — so a reader
 looking for how Roadmap II does something should expect the answer to be in
