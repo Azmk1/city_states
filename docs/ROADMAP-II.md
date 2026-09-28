@@ -489,7 +489,7 @@ measurements it took earned **prerequisites instead of a slice**.
 | A4.4.1 — Name and identity-label semantics | The question the framing was hiding: what does `Person.name` actually mean, is it identity or metadata, and may it be honestly absent for a person a rule creates | `COMPLETE / FROZEN` — [ADR-0041](adr/0041-name-and-identity-label-semantics.md); one harness and one characterization test committed, no production change |
 | A4.4.2 — A person a rule creates may have no name | Implement ADR-0041: `Optional<String> name`, `people[].name` optional at schema 22 with a stamp-only step, `birthPerson`'s name argument optional, `person info` printing an honest `name: unknown` | `COMPLETE / FROZEN` — [ADR-0041](adr/0041-name-and-identity-label-semantics.md) [as built](adr/0041-name-and-identity-label-semantics.md#a442-as-built); the era's second implemented reopening of a frozen Roadmap I surface |
 | A4.5 — The batched birth commit | The batch A3 recorded a trigger for, now earned by measurement: one commit for a window of births — identities, memberships, each affected settlement's count and one fact per child — with a committed-or-refused outcome per proposal | `COMPLETE / FROZEN` — [ADR-0042](adr/0042-batched-canonical-birth.md) [as built](#a45-as-built); one rule with two entry shapes, staged publication, and a measured 870× at the window A4.1 called a prerequisite |
-| A4.6 — Fertility V1 policy | The rule itself: an existing canonical pair, compatible biology, its own age window, one addressable draw per window, spacing derived from the pair's children | `COMPLETE / FROZEN` — [ADR-0043](adr/0043-fertility-v1-policy.md) [as built](#a46-as-built); the first registered demographic rule, a hazard chosen by a four-build sweep, 398 real children in one window at a million identities for 0.27–0.49 s every ten real hours, and a named trigger for reopening the snapshot rebuild |
+| A4.6 — Fertility V1 policy | The rule itself: an existing canonical pair, compatible biology, its own age window, one addressable draw per window, spacing derived from the pair's children | `COMPLETE / FROZEN` — [ADR-0043](adr/0043-fertility-v1-policy.md) [as built](#a46-as-built); the first registered demographic rule, a hazard chosen by a four-build sweep, 398 real children in one window at a million identities for 0.27–0.53 s every ten real hours, and a named trigger for reopening the snapshot rebuild |
 
 **The four answers.** *Who is a candidate?* An existing **canonical pair** — not a person and not a
 household — identified by the lower endpoint's id, with both members alive, both with a known birth inside
@@ -803,9 +803,10 @@ because the 730-day spacing is what binds — so the constant was chosen on head
 magnitude, and the lowest value that still produces visible births won.
 
 **One window at the capacity target.** 398 real children, 69 ms of discovery and decision, 196 ms of
-commit, **265 ms total**, every ten real hours. A second run of the same harness the same day gave
-490 ms, with the counts and allocations identical and only the timings different — so the honest
-figure is **0.27–0.49 s**, and the decision below is taken on the slower one. A world with nothing to
+commit, **265 ms total**, every ten real hours — 720,000 ticks, one window per 30 logical days. Two
+further runs of the same harness the same day gave 490 ms and 530 ms, with the counts and allocations
+identical and only the timings different, so the honest figure is **0.27–0.53 s** and the decision
+below is taken on the slowest one. A world with nothing to
 decide costs 19.8 ms; a world where every pair is refused costs 89.6 ms. The snapshot rebuild is
 **acceptable Roadmap II debt with a named trigger** — over 1 s at the target, or more than one
 non-empty demographic commit in a single 30-day window, which is the shape that would actually waste
@@ -820,12 +821,11 @@ specified, and it is what A5, Campaign B and A6 exist to end.
 **The falsification pass found a lie in a measurement, not in the rule.** Registering a sixth subsystem
 left two measurement harnesses and one composition test still asserting a five-entry "production
 subsystem list" that had quietly stopped being the production list — and **nothing failed**, because
-each assertion compared a stale list with itself. The day being measured was therefore missing 3.33
-fertility windows. The harnesses were corrected to the production set rather than the assertion
-weakened, the day was re-measured with the sixth subsystem in it, and the new figures sit beside the
-old ones. [ADR-0043](adr/0043-fertility-v1-policy.md) records why a shared registration source was
-rejected instead — the assertion that was supposed to catch this could not have caught it by
-construction, and neither could a constant.
+each assertion compared a stale list with itself. The harnesses were corrected to the production set
+rather than the assertion weakened, the day was re-measured with the sixth subsystem in it, and the
+new figures sit beside the old ones. [ADR-0043](adr/0043-fertility-v1-policy.md) records why a shared
+registration source was rejected instead — the assertion that was supposed to catch this could not
+have caught it by construction, and neither could a constant.
 
 **A4 is complete; Campaign A is not.** Fertility is one half of generational turnover. Mortality is the
 other, and without it a living population cannot die and a world's growth is unbounded. See
@@ -1401,6 +1401,7 @@ stays short: one row per verified checkpoint, in the order they land.
 | 9 | `8734641` | Name and identity-label semantics: an audit finds a name is metadata and `PersonId` is the whole of identity, so a person a rule creates may have **no name**, no technical label is stored, no id is reserved to build one, and the roadmapped "name provision" is recorded as not needed — with the unnamed case measured as **cheaper** than today's world | A4.4.1 |
 | 10 | `ffdbe2d` | Make a person's human name optional, so a rule can create someone it cannot name: `Optional<String> name` at schema 22 with a stamp-only step, a birth that requires no name, and no stored label anywhere | A4.4.2 |
 | 11 | `9346629` | Commit a fertility window's births once, so the rule that will propose them can be sized: one rule with two entry shapes, staged publication, contiguous ids over the accepted subset, and a measured 870× at the window A4.1 called a prerequisite | A4.5 |
+| 12 | `25be2f7` | Let an existing pair have a child on its own: the first registered demographic rule, a hazard chosen by a four-build sweep, and a 30-day window — **the candidate checkpoint, superseded by the correction that follows it**, which found that its own documentation claimed a 7,200-tick cadence while the code ran on 720,000, and that two harnesses had stopped measuring the production subsystem set | A4.6 (candidate) |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

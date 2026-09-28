@@ -126,28 +126,42 @@ The constant was measured before it was frozen, by running **the production rule
 one per candidate — over a world of 400 pairs held inside the fertility window for 24 years, where
 the only limit on the rate is the spacing rule:
 
-| hazard per 1,000 | children per pair over 24 in-window years | children per pair per year |
-| ---: | ---: | ---: |
-| **50** | **6.77** | **0.282** |
-| 75 | 7.95 | 0.331 |
-| 100 | 8.66 | 0.361 |
-| 125 | 9.25 | 0.386 |
+| hazard per 1,000 | children per pair over 24 in-window years | children per pair per year | births per 1,000 living per year | mean gap between two children | median gap | spacing share of the gap | stochastic wait |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **50** | **6.77** | **0.282** | **25.33** | **1,266 d (3.47 y)** | **1,110 d (3.04 y)** | **58%** | **536 d (42%)** |
+| 75 | 7.95 | 0.331 | 29.83 | 1,097 d (3.00 y) | 990 d (2.71 y) | 67% | 367 d (33%) |
+| 100 | 8.66 | 0.361 | 32.81 | 1,014 d (2.78 y) | 930 d (2.55 y) | 72% | 284 d (28%) |
+| 125 | 9.25 | 0.386 | 34.98 | 955 d (2.62 y) | 900 d (2.47 y) | 76% | 225 d (24%) |
 
-**The sweep's most important result is how little the hazard moves.** A 2.5-fold change in the
-constant changes the output by 37%, not by anything like 2.5-fold, because 730-day spacing is what
-actually binds: past a point the pair is waiting out two years whatever the draw says, and the hazard
-stops being the control and becomes a second-order term. That is a fact about the interaction of two
-constants, it was not obvious in advance, and it is why this one is chosen on **headroom** rather
-than magnitude.
+A pair is offered **12 opportunities a year** — 365 days divided by a 30-day window — and produces a
+child roughly **every 3.5 years** at the frozen constant.
 
-**50 is the lowest of the four, and the reasoning is measured.** Campaign A has no mortality yet, so
-this hazard is currently the *only* thing growing the population, and every modifier a later campaign
-adds — scarcity consequences in [Campaign C](../ROADMAP-II.md), crowding, health — can only reduce
-it. A baseline chosen high is one already near its ceiling with nothing left for those policies to
-move: at 125 per thousand a later halving costs about 23% of the per-pair rate, where at 50 it costs
-about 34%, because a lower baseline spends more of its rate on the draw and less on the spacing wait.
-And 50 is not a dead rule — 6.77 children per couple across a 24-year span is comfortably visible,
-which is the other thing a conservative choice must not be.
+**Spacing and the hazard are two different limits, and the second table separates them.** A pair
+cannot draw at all until 730 days have passed since its last child; after that it faces one draw per
+window until it wins. So the gap is `floor + geometric wait`, and the measurement splits it: at 50 per
+thousand the 730-day floor is **58%** of the observed gap and the stochastic wait is **42%**. The
+hazard is therefore *not* a decorative constant — it owns nearly half the interval — and an earlier
+version of this record said the opposite, in the weaker form "the hazard barely moves the output". It
+does not barely move it: **a 2.5-fold change moves the mean gap by 24% and the children per pair by
+37%**. What the first version got right was the direction: spacing is the majority share at every
+candidate, and it grows from 58% to 76% as the hazard rises, so the two constants are not independent
+and a future slice that lowers the hazard is buying interval, not just children.
+
+**The shortest gap any of 400 pairs ever produced is 750 days, not 730.** Eligibility is decided on a
+30-day boundary and a birth is dated at a boundary, so the floor is quantised up to the next whole
+window: 25 windows, or 750 days. The policy constant is a lower bound and the realisable interval is
+slightly longer, which is the model being coarse on purpose and the number a reader should plan
+against. This is asserted by the harness rather than left to arithmetic.
+
+**Why 50, restated on the interval evidence rather than inherited.** Campaign A has no mortality yet,
+so this hazard is currently the *only* thing growing the population, and every modifier a later
+campaign adds — scarcity consequences in [Campaign C](../ROADMAP-II.md), crowding, health — can only
+reduce it. 50 is the candidate with the **largest stochastic share** (42% against 24% at 125), which
+means it is the one where the draw is doing the most work and a later campaign's modifiers have the
+most to move. It is also the slowest: 3.47 years between children rather than 2.62, so a conservative
+choice is paid for in interval, which is the honest currency for a population with no mortality to
+balance it. 6.77 children per couple across a 24-year span is comfortably visible, which is the other
+thing a conservative choice must not be.
 
 **These are City States model parameters, not statistics.** Nothing in the table comes from
 demographic literature and no output of this rule may be reported as an observed human fertility
@@ -222,10 +236,14 @@ numbers rather than on the raw figure:
 
 - **Cadence.** One window every 30 logical days is one window every **10 real hours** (a logical day
   is 20 minutes). It is not a per-tick cost, not a per-day cost, and not a per-hour cost.
-- **Amortised.** 265.3 ms per 10 hours is **0.0074 ms per real hour** — about 0.0000074 ms per
-  server tick. Three orders of magnitude below anything the project would notice.
-- **Worst single stall.** About **265 ms, once every ten real hours**. That is the number worth
-  remembering, and it is a quarter of a second, not the multi-second stall A4.1 feared.
+- **Amortised.** A window is 720,000 ticks, which is 36,000 real seconds at twenty ticks a second.
+  265.3 ms per window is **0.0074 ms per real second** (7.4 µs/s) and **0.00037 ms per server tick**;
+  the slower 529.5 ms run is 0.0147 ms per real second and 0.00074 ms per tick. Both are three orders
+  of magnitude below anything the project would notice, and both are per-second figures — an earlier
+  version of this record gave the per-second number with the unit "per real hour", which understated
+  the figure by a factor of 3,600 in the other direction and is corrected here.
+- **Worst single stall.** **265–490 ms, once every ten real hours.** That is the number worth
+  remembering, and it is under half a second, not the multi-second stall A4.1 feared.
 - **The 50 ms budget is not this budget.** [ADR-0031](0031-persistence-scale.md)'s 50 ms is a
   *persistence request* budget, and Roadmap I's target-scale contract does not make every server-thread
   task answer to it. Conflating the two would either condemn a four-hundred-birth commit or quietly
@@ -273,14 +291,14 @@ allocation is a stable 183 MiB either way, and that no conclusion in either reco
 difference.
 
 **The same correction applies to this ADR's own window figure, and is recorded beside it.** A4.6's
-whole-window measurement at a million identities was 265.3 ms; a second run of the identical harness
-later the same day gave **490.3 ms**, with 8,334 eligible pairs, 398 committed children and 183.7 MiB of
-commit allocation reproducing exactly. So the structural figures are deterministic and the timed ones
-are not, on the same machine, on the same day, which is now twice the finding rather than once. The
-snapshot verdict above is taken on the **slower** run — 490.3 ms against a 1 s trigger, 0.0136 ms
-amortised per real hour — because a debt decision should be made on the number a reader is most likely
-to hit, and both numbers are in
-[the record](../PERFORMANCE.md#the-same-window-measured-twice-on-the-same-day).
+whole-window measurement at a million identities was 265.3 ms; two further runs of the identical
+harness later the same day gave **490.3 ms** and **529.5 ms**, with 8,334 eligible pairs, 398 committed
+children and 183.7 MiB of commit allocation reproducing exactly. So the structural figures are
+deterministic and the timed ones are not, on the same machine, on the same day, which is now twice the
+finding rather than once. The snapshot verdict above is taken on the **slowest** run — 529.5 ms
+against a 1 s trigger, 0.0147 ms amortised per real second — because a debt decision should be made on
+the number a reader is most likely to hit, and all three numbers are in
+[the record](../PERFORMANCE.md#the-same-window-measured-three-times-on-the-same-day).
 
 ### What the falsification pass found: a harness that had quietly stopped measuring production
 
@@ -294,8 +312,12 @@ entire purpose is to stop a harness measuring a subset. `WorldCompositionTest` b
 kept their five entries, and each assertion compared a stale list with itself and passed.
 
 The consequence is a measurement that was wrong in the direction that flatters: a full in-game day is
-24,000 ticks and a fertility window is 7,200, so a production day contains **3.33 windows**, and the
-daily harness was not measuring any of them.
+24,000 ticks and a fertility window is 720,000, so a production day contains **one third of one
+window** and a 30-day production cycle contains exactly one — and the daily harness, which measures a
+single in-game day, was therefore measuring a day that fertility never touches. That is a much smaller
+omission than it first looks, and it is the honest size: a rule on a thirty-day cadence is
+**invisible in a one-day measurement**, and the only place its cost appears is in the window
+measurement below.
 
 **The fix is the smallest of the three considered: the harnesses were corrected to the production set.**
 Weakening the assertion was rejected — it is the only thing standing between a harness and a subset.
@@ -310,10 +332,60 @@ that keeps a measurement independent of the thing it measures.
 The price is a rule a person has to keep, stated here rather than in a comment: **the next subsystem
 is added to three lists in the same change**, or the measurement of a day quietly stops being a
 measurement of a day. The immediate effect on the recorded numbers is bounded and measured: with a
-pairless fixture the sixth subsystem adds its floor — 3.33 × 19.8 ms ≈ 66 ms at a million identities,
-about 4% of a day and well inside the run-to-run spread this repository already records for mutating
-passes. The [A4.6 re-run](../PERFORMANCE.md#the-a46-re-run-a-day-that-includes-a-demographic-rule) is
-recorded beside the five-subsystem figures rather than over them.
+pairless fixture the sixth subsystem adds nothing at all to a one-day measurement, because it is not
+due in one, and its floor appears once per 30-day cycle instead — **19.8 ms every thirty in-game
+days** at a million identities, which is 0.66 ms per in-game day, about 0.03% of a day. The
+[A4.6 re-run](../PERFORMANCE.md#the-a46-re-run-a-day-that-includes-a-demographic-rule) is recorded
+beside the five-subsystem figures rather than over them.
+
+## A correction to the first record of this ADR, and the evidence behind it
+
+**The first version of this record claimed the production rule evaluated every 7,200 ticks — that is,
+a hundred times more often than A4.1 decided. The code did not. The documentation did.**
+
+The interval has always been `EVALUATION_WINDOW_DAYS * SimulationTime.TICKS_PER_DAY`, and
+`SimulationTime.TICKS_PER_DAY` is 24,000, so the rule has run on a **720,000-tick** boundary — thirty
+in-game days, one window every ten real hours — since the moment it was written. Three independent
+things say so, and none of them is this record:
+
+1. **The source.** `FertilitySubsystem.intervalTicks()` returns
+   `FertilityV1Policy.EVALUATION_WINDOW_TICKS`, which is that product and nothing else.
+2. **A test that was already passing.** `FertilityV1Test.theCadenceIsThirtyOfTheClocksOwnDays`
+   asserts `30L * SimulationTime.TICKS_PER_DAY == intervalTicks()` and had been green since the first
+   commit of the slice.
+3. **The calibration itself.** `MeasureFertilityHazardTest` computes its own world from the same
+   constant and printed **12 windows a year** — a 30-day window, not a 3-hour one. Every figure in
+   the sweep above was produced at the correct cadence, which is why the numbers were not discarded
+   and re-derived.
+
+**Where the error came from.** It entered this record, and the slice's own report to the operator, as
+an arithmetic slip in prose: 30 days multiplied by 240 ticks per day, which is a number that appears
+nowhere in this repository. No code, no test, no harness and no measurement carried it. The
+consequence was not cosmetic — the snapshot-debt amortization in the first version of this record
+divided by a hundred windows an hour instead of twelve, understating the cost by two orders of
+magnitude — and the two figures that were wrong have been corrected in place with this section beside
+them, rather than by rewriting what was written.
+
+**What was added so the class of error cannot recur quietly.** Four tests, all of which pass against
+the code as it always was and would have failed against a rule with a 7,200-tick interval:
+
+- `theCadenceIsDerivedFromTheCanonicalDayAndResolvesToSevenHundredAndTwentyThousandTicks` pins the
+  **relationship** first and the resulting literal second, and asserts that the interval is a whole
+  multiple of the canonical day so a window is thirty whole days rather than thirty days plus a
+  remainder.
+- `thirtyLogicalDaysContainExactlyOneFertilityBoundary` and `aLogicalYearHoldsTwelveWindowsBecauseThirtyDoesNotDivideThreeHundredAndSixtyFive`
+  count **invocations of the production subsystem inside a real `WorldSimulation`**, so the production
+  dispatcher is what is under test. A test that recomputed `720_000 / 720_000` would have passed
+  against a broken scheduler, which is exactly how the wrong number survived in prose.
+- `aRestoredWorldBeginsAtTickOneAndItsFirstWindowIsAtSevenHundredAndTwentyThousand` audits the one
+  assumption nobody had stated: `restoreTick(t)` leaves `t + 1` as the next processed tick, so **tick
+  zero is never dispatched** and a restored world's first window is at 720,000, not at 0.
+
+**One more defect, found and fixed in the same pass and worth naming because it was mine.** The
+corrective work added a two-pair test with a second household constant, and that constant was
+`HouseholdId.of(2L)` — a value another constant in the same file already held under a different name.
+Two names for one household in one fixture is a trap: a test that means to give a pair *different*
+homes can pass for the wrong reason. It is now a single constant.
 
 ## What this slice deliberately does not do
 

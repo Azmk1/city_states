@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
+import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.WorldSimulation;
@@ -67,7 +68,6 @@ class FertilityV1Test {
 
     private static final SettlementId AQUILEIA = SettlementId.of(1L);
     private static final HouseholdId VILLA = HouseholdId.of(1L);
-    private static final HouseholdId COTTAGE = HouseholdId.of(2L);
     private static final HouseholdId ACROSS_THE_RIVER = HouseholdId.of(2L);
 
     /**
@@ -273,8 +273,8 @@ class FertilityV1Test {
         World world = new Fixture()
                 .adult(1L, "Amina", 25, BiologicalSex.FEMALE, VILLA)
                 .adult(2L, "Boris", 27, BiologicalSex.MALE, VILLA)
-                .adult(3L, "Cato", 24, BiologicalSex.MALE, COTTAGE)
-                .adult(4L, "Dora", 26, BiologicalSex.FEMALE, COTTAGE)
+                .adult(3L, "Cato", 24, BiologicalSex.MALE, ACROSS_THE_RIVER)
+                .adult(4L, "Dora", 26, BiologicalSex.FEMALE, ACROSS_THE_RIVER)
                 .pairs(1L, 2L, 3L, 4L);
 
         FertilitySubsystem.Evaluation evaluation = world.evaluate();
@@ -300,7 +300,7 @@ class FertilityV1Test {
 
         for (DemographicTransition proposal : world.proposals()) {
             DemographicTransition.Birth birth = (DemographicTransition.Birth) proposal;
-            assertEquals(birth.firstParentId().equals(PersonId.of(1L)) ? VILLA : COTTAGE,
+            assertEquals(birth.firstParentId().equals(PersonId.of(1L)) ? VILLA : ACROSS_THE_RIVER,
                     birth.householdId(),
                     "a child is born into the household its own parents share, and into no other");
             assertEquals(Optional.empty(), birth.name(), "an autonomous birth has no human name");
@@ -414,6 +414,39 @@ class FertilityV1Test {
         assertEquals(before, reloaded.evaluate(),
                 "a window is a pure function of the world, so reloading and asking again gives the same"
                         + " answer — which is what makes a save safe to take at a fertility boundary");
+    }
+
+    /**
+     * A restart on the tick immediately before a boundary decides the same thing as no restart.
+     *
+     * <p><b>This is the boundary that is easiest to get wrong and hardest to notice.</b> A save taken
+     * one tick before a window has to produce the identical window when it is reloaded, because the
+     * draw is addressed by the boundary tick and the boundary tick is where the reload's clock says
+     * it is. A reload that shifted the clock by one would either skip the window or run it with a
+     * different address, and both would be invisible: one world would simply have a different child.
+     * So both neighbours are checked against the same uninterrupted world rather than against a
+     * stored number, which is what makes this a determinism test and not a change-detector.
+     */
+    @Test
+    void aRestartOnTheTickBeforeABoundaryDecidesExactlyAsNoRestartWould() {
+        World uninterrupted = worldThatConceives();
+        uninterrupted.seekTo(WINDOW_TICK);
+        uninterrupted.runTick();
+
+        World reloadedOneTickBefore = worldThatConceives().savedAndReloaded();
+        reloadedOneTickBefore.seekTo(WINDOW_TICK - 1L);
+        reloadedOneTickBefore.runTick();
+        assertEquals(0L, reloadedOneTickBefore.birthsCommitted(),
+                "the tick before a boundary is not the boundary, and a reload must not move it");
+
+        reloadedOneTickBefore.runTick();
+
+        assertEquals(uninterrupted.newestChild().birthAt().orElseThrow().tick(),
+                reloadedOneTickBefore.newestChild().birthAt().orElseThrow().tick(),
+                "and the window after the reload produces a child dated at the same boundary tick as"
+                        + " the uninterrupted world, so a save taken next to a window is safe");
+        assertEquals(uninterrupted.birthsCommitted(), reloadedOneTickBefore.birthsCommitted(),
+                "with the same number of children, because a restart cannot add an opportunity");
     }
 
     @Test
@@ -550,6 +583,183 @@ class FertilityV1Test {
         assertEquals(30L * SimulationTime.TICKS_PER_DAY, new FertilitySubsystem().intervalTicks(),
                 "a cadence window is arithmetic rather than a calendar month, and it is built from the"
                         + " clock's own day length so a human day and a simulation day cannot drift");
+    }
+
+    // --- the cadence, pinned as a relationship and not as a number ----------------------------------
+
+    /**
+     * The interval is derived, and the number it derives to is asserted only as a consequence.
+     *
+     * <p><b>This class exists because a documentation error claimed the interval was 7,200.</b> The
+     * code was right and the prose was wrong, which is a softer failure with the same consequence:
+     * every reader of that record — including the next slice's author — was told the rule runs a
+     * hundred times more often than A4.1 decided, and the amortization argument built on it was
+     * therefore wrong by two orders of magnitude. Pinning the literal alone would not have caught
+     * that, and pinning the relationship alone would not have caught a wrong day length, so both are
+     * here and they are asserted in that order.
+     */
+    @Test
+    void theCadenceIsDerivedFromTheCanonicalDayAndResolvesToSevenHundredAndTwentyThousandTicks() {
+        long interval = new FertilitySubsystem().intervalTicks();
+
+        assertEquals(FertilityV1Policy.EVALUATION_WINDOW_DAYS * SimulationTime.TICKS_PER_DAY, interval,
+                "the interval is the window's day count times the clock's own day, and nothing else");
+        assertEquals(FertilityV1Policy.EVALUATION_WINDOW_TICKS, interval,
+                "the policy's own tick constant and the subsystem's declared interval are one number");
+        assertEquals(24_000L, SimulationTime.TICKS_PER_DAY,
+                "the canonical day is A1's, and this is the fact a wrong constant would have hidden");
+        assertEquals(720_000L, interval,
+                "30 logical days of a 24,000-tick day is 720,000 ticks — thirty in-game days, and one"
+                        + " window every ten real hours at twenty ticks a second. A number that is not"
+                        + " this one means the rule is running at a cadence nobody decided");
+        assertEquals(0L, interval % SimulationTime.TICKS_PER_DAY,
+                "every boundary therefore lands on a day boundary, so a window is thirty whole days"
+                        + " rather than thirty days plus a remainder");
+    }
+
+    /**
+     * One logical thirty-day period contains exactly one evaluation, and this observes the
+     * production dispatcher rather than re-deriving its arithmetic.
+     *
+     * <p>The bug class this guards against is a hundred evaluations per thirty days, which every
+     * count in the documentation would have caught had anyone run it. It counts invocations of the
+     * real subsystem inside a real {@code WorldSimulation}, so the scheduling guard itself is what is
+     * under test — a test that recomputed {@code 720_000 / 720_000} would pass against a broken
+     * dispatcher.
+     */
+    @Test
+    void thirtyLogicalDaysContainExactlyOneFertilityBoundary() {
+        CountingFertility counting = new CountingFertility();
+        WorldSimulation simulation = emptyWorld(counting);
+        simulation.restoreTick(0L);
+
+        for (long tick = 0L; tick < FertilityV1Policy.EVALUATION_WINDOW_TICKS; tick++) {
+            simulation.tick();
+        }
+
+        assertEquals(1L, counting.invocations(),
+                "thirty logical days is one window, and a rule that evaluated more often than this"
+                        + " would be choosing a cadence A4.1 did not decide");
+        assertEquals(FertilityV1Policy.EVALUATION_WINDOW_TICKS, simulation.tickCount(),
+                "and the tick that ran it is exactly thirty days in, not thirty days minus a remainder");
+    }
+
+    /** A logical year holds twelve windows and no more, because thirty does not divide 365. */
+    @Test
+    void aLogicalYearHoldsTwelveWindowsBecauseThirtyDoesNotDivideThreeHundredAndSixtyFive() {
+        CountingFertility counting = new CountingFertility();
+        WorldSimulation simulation = emptyWorld(counting);
+        simulation.restoreTick(0L);
+
+        for (long tick = 0L; tick < HumanTime.TICKS_PER_YEAR; tick++) {
+            simulation.tick();
+        }
+
+        assertEquals(HumanTime.DAYS_PER_YEAR / FertilityV1Policy.EVALUATION_WINDOW_DAYS,
+                counting.invocations(),
+                "a year is 365 days and a window is 30, so the boundary arithmetic leaves 5 days"
+                        + " unspent rather than inventing a thirteenth window or shortening one");
+        assertEquals(720_000L * 12L, SimulationTime.TICKS_PER_DAY * 360L,
+                "12 windows is 8,640,000 ticks, which is 360 of the year's 365 days — the shortfall is"
+                        + " the leftover days, and it is arithmetic rather than a rounding decision");
+    }
+
+    /**
+     * The first boundary a restored world sees is 720,000, because <b>tick zero is never processed</b>.
+     *
+     * <p>{@code restoreTick(t)} leaves {@code t + 1} as the next processed tick, so a world restored
+     * at zero begins at tick one and no amount of running produces a window until 720,000. This is
+     * stated rather than assumed because an off-by-one here would either skip the first window
+     * forever or double the first one, and because a fertility rule is the first thing in this
+     * repository where a boundary nobody saw would be invisible: no birth, no fact, no clue.
+     */
+    @Test
+    void aRestoredWorldBeginsAtTickOneAndItsFirstWindowIsAtSevenHundredAndTwentyThousand() {
+        CountingFertility counting = new CountingFertility();
+        WorldSimulation simulation = emptyWorld(counting);
+        simulation.restoreTick(0L);
+
+        assertEquals(0L, simulation.tickCount(),
+                "a restored world has processed nothing yet, and the next tick it will process is"
+                        + " one: tick zero is never dispatched, so a boundary at zero is a boundary"
+                        + " this world cannot observe");
+
+        simulation.restoreTick(719_999L);
+        simulation.tick();
+        assertEquals(720_000L, simulation.tickCount(), "the next processed tick is 720,000");
+        assertEquals(1L, counting.invocations(), "720,000 is the boundary, and the rule runs on it");
+        assertEquals(720_000L, counting.lastTick(), "and it is dated at the boundary tick itself");
+
+        simulation.restoreTick(1_439_998L);
+        simulation.tick();
+        assertEquals(1_439_999L, simulation.tickCount(), "and this is the ordinary tick before it");
+        assertEquals(1L, counting.invocations(),
+                "the tick before the next boundary is not the next boundary, and this is the"
+                        + " off-by-one that would make a rule run a hundred times or never");
+        simulation.tick();
+        assertEquals(2L, counting.invocations(),
+                "and the next window is 720,000 ticks later — thirty in-game days, not one and not a"
+                        + " calendar month");
+    }
+
+    /**
+     * A world with no opportunity at all still evaluates once per window, and never more often.
+     *
+     * <p>The dispatcher is the only thing deciding this, so an empty world is the cleanest subject:
+     * there is no candidate, no draw and no proposal, and the invocation count is therefore a pure
+     * reading of the cadence contract.
+     */
+    private static WorldSimulation emptyWorld(Subsystem subsystem) {
+        SimulationContext context = new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                Settlements.empty(), WorldHistory.empty(),
+                new SimulationRandom(SimulationData.DEFAULT_SEED), Persons.empty(), Buildings.empty(),
+                Households.empty());
+        return new WorldSimulation(context, List.of(subsystem));
+    }
+
+    /**
+     * The real rule, counted.
+     *
+     * <p>A decorator rather than a mock: it delegates every call to a production
+     * {@code FertilitySubsystem}, so what is counted is the production subsystem being dispatched
+     * by the production guard. A test that computed the interval itself would pass against a broken
+     * scheduler, and this one cannot.
+     */
+    private static final class CountingFertility implements Subsystem {
+
+        private final FertilitySubsystem delegate = new FertilitySubsystem();
+        private long invocations;
+        private long lastTick = -1L;
+
+        @Override
+        public String id() {
+            return delegate.id();
+        }
+
+        @Override
+        public long intervalTicks() {
+            return delegate.intervalTicks();
+        }
+
+        @Override
+        public int order() {
+            return delegate.order();
+        }
+
+        @Override
+        public void tick(SimulationContext context) {
+            invocations++;
+            lastTick = context.time().tick();
+            delegate.tick(context);
+        }
+
+        long invocations() {
+            return invocations;
+        }
+
+        long lastTick() {
+            return lastTick;
+        }
     }
 
     @Test

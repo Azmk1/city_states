@@ -944,8 +944,9 @@ created by an operator command has no birth time, so it is never a candidate, an
 development world will run this rule every thirty days to decide nothing.
 
 **The snapshot rebuild is acceptable debt, with a named trigger.** One window every 30 logical days is
-one every **10 real hours**, so 265.3 ms per window amortises to **0.0074 ms per real hour** — about
-0.0000074 ms per server tick — and the worst case is a quarter of a second, ten times a day. The
+one every **10 real hours** — 720,000 ticks, which is 36,000 real seconds at twenty ticks a second —
+so 265.3 ms per window amortises to **0.0074 ms per real second** (7.4 µs/s) and 0.00037 ms per server
+tick, and the worst case is a quarter of a second every ten hours. The
 50 ms figure in this document is a *persistence request* budget and is not this one; conflating them
 would either condemn a four-hundred-birth commit or quietly relax a number decided for something else.
 The trigger that reopens the representation is recorded in
@@ -954,30 +955,32 @@ The trigger that reopens the representation is recorded in
 actually waste the rebuild, and which a future mortality rule proposing deaths alongside fertility
 would create.
 
-### The same window, measured twice on the same day
+### The same window, measured three times on the same day
 
-Re-running the identical harness later the same evening, on the same idle machine, with nothing else
-changed:
+Re-running the identical harness later the same evening, twice more, on the same idle machine, with
+nothing else changed:
 
-| identities | first run, 2026-09-28 | second run, 2026-09-28 | pairs | eligible | committed | commit allocated |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10,000 | 5.1 ms | 12.6 ms | 2,000 | 84 | 4 | 1.8 MiB |
-| 100,000 | 50.7 ms | 65.5 ms | 20,000 | 834 | 32 | 19.5 MiB |
-| 1,000,000 | 265.3 ms | 490.3 ms | 200,000 | 8,334 | 398 | 183.7 MiB |
+| identities | run 1, 2026-09-28 | run 2, 2026-09-28 | run 3, 2026-09-28 | pairs | eligible | committed | commit allocated |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 5.1 ms | 12.6 ms | 14.1 ms | 2,000 | 84 | 4 | 1.8 MiB |
+| 100,000 | 50.7 ms | 65.5 ms | 54.0 ms | 20,000 | 834 | 32 | 19.5 MiB |
+| 1,000,000 | 265.3 ms | 490.3 ms | 529.5 ms | 200,000 | 8,334 | 398 | 183.7 MiB |
 
-**The counts and the allocations reproduce exactly; the timings do not, and the difference is 1.3× to
-2.5×.** Every structural figure — 8,334 eligible pairs, 398 committed children, 183.7 MiB of commit
-allocation, and both floors' shape — is identical, so this is the same decision measured twice and not
-two different worlds. The variance is the 1.2×–1.6× run-to-run spread this page already records for
-mutating passes, at its wider end, and it is the same phenomenon as the A4.5 commit correction below:
-**a timed figure on this machine is a property of the day as much as of the code.**
+**The counts and the allocations reproduce exactly on all three; the timings do not, and the spread is
+1.3× to 2.8×.** Every structural figure — 8,334 eligible pairs, 398 committed children, 183.7 MiB of
+commit allocation, and both floors' shape — is identical, so these are the same decision measured
+three times and not three different worlds. The variance is the 1.2×–1.6× run-to-run spread this page
+already records for mutating passes, at its wider end, and it is the same phenomenon as the A4.5
+commit correction below: **a timed figure on this machine is a property of the day as much as of the
+code.** The three runs also trend upward, which is what a machine getting busier looks like.
 
-**Neither run is replaced, and the decision is taken on the slower one.** 490.3 ms still sits under
-the 1 s trigger, and it amortises to 0.0136 ms per real hour — so a million-identity world's
-demographic cadence is affordable at either figure, and the conclusion does not depend on which one
-was recorded first. What a reader should carry is the range: **a whole fertility window at the
-capacity target is 0.27–0.49 seconds on this machine**, and a plan that assumes 0.27 s is planning with
-the luckier of two same-day measurements.
+**No run is replaced, and the decision is taken on the slowest.** 529.5 ms still sits under the 1 s
+trigger, and over 36,000 real seconds it amortises to **0.0147 ms per real second** and
+0.00074 ms per server tick — so a million-identity world's demographic cadence is affordable at every
+figure, and the conclusion does not depend on which one was recorded first. What a reader should carry
+is the range: **a whole fertility window at the capacity target is 0.27–0.53 seconds on this
+machine**, and a plan that assumes 0.27 s is planning with
+the luckiest of three same-day measurements.
 
 ## Measured: one persistent reproductive attribute on `Person`
 
@@ -2062,8 +2065,12 @@ subsystems registered — asserted by id, not assumed" had quietly stopped being
 actually runs; the assertion is restored to the production list rather than the production list being
 described down to the harnesses.
 
-A full in-game day is 24,000 ticks and a fertility window is 7,200, so a day contains **3.33 windows**.
-`IdentityScaleFixture` holds no canonical pair, so what the sixth subsystem adds here is its floor: a
+A full in-game day is 24,000 ticks and a fertility window is **720,000**, so a one-day measurement
+contains no fertility work at all and the sixth subsystem does not appear in this table. That is the
+correct result, not a missing row: the rule is due once per thirty in-game days, and the only place
+its cost is visible is in
+[the whole-window measurement](#measured-one-complete-fertility-window-end-to-end). `IdentityScaleFixture`
+holds no canonical pair, so even when the window does arrive it adds only its floor — a
 whole-population discovery pass that finds nothing and proposes nothing.
 
 | identities | quiet tick | day boundary | work boundary | full in-game day | day per tick | save + load |
@@ -2072,13 +2079,19 @@ whole-population discovery pass that finds nothing and proposes nothing.
 | 100,000 | 0.10–0.11 µs | 75.6–85.5 ms | 14.6–18.9 ms | 94–137 ms | 3.9–5.7 µs | 67–96 ms |
 | 1,000,000 | 0.10 µs | 1,079.1 ms | 161.6 ms | 1,872 ms | 78.0 µs | 1,033.8 ms |
 
-**The sixth subsystem is inside the spread this page already records, and that is the finding.** At a
-million identities, 3.33 windows at the measured 19.8 ms empty-world floor is **≈ 66 ms**, against a
-recorded full-day range of 1,450–1,613 ms and an E4.3 five-subsystem reading of 1,694 ms — 4% of a
-day, and far below the 1.2×–1.6× run-to-run variance stated above for mutating passes. A world with
-real candidate pairs pays more: the same 1M population with a fifth of its people paired measured a
-whole window at [265.3–490.3 ms](#measured-one-complete-fertility-window-end-to-end) across two
-same-day runs, which is 0.9–1.6 s a day and is the figure worth planning against, not this one.
+**The sixth subsystem is invisible to a one-day measurement, and that is the finding.** At a million
+identities its floor is 19.8 ms per window and a window is thirty in-game days, so the true daily
+amortisation is **≈ 0.66 ms per in-game day** — 0.03% of a 1,872 ms day, and two orders of magnitude
+below the 1.2×–1.6× run-to-run variance stated above. A world with real candidate pairs pays more at
+the boundary itself: the same 1M population with a fifth of its people paired measured a whole window
+at [265.3–529.5 ms](#measured-one-complete-fertility-window-end-to-end) across three same-day runs.
+**The number to plan against is the boundary figure, not the daily one**, because the cost is charged
+entirely to a tick that happens once every ten real hours.
+
+**A confirming re-run of this same table after the correction read 1M full day = 2,323 ms** against the
+1,872 ms above — the 1.2×–1.6× spread this page already records, and a useful check on the claim above:
+the sixth subsystem is in both runs and neither one contains any fertility work, because a 720,000-tick
+cadence does not fall inside a 24,000-tick day.
 
 **The quiet tick is unchanged at 0.10 µs**, which is the property that matters: a demographic rule
 that only runs on its own boundary costs an ordinary tick nothing, and that is why the cadence was
@@ -2089,7 +2102,7 @@ the day boundary still dirties 2,125 / 21,250 / 212,500 records at 10,000 / 100,
 identities, exactly as [the E4.3 re-run](#the-e43-re-run-what-removing-the-legacy-pass-did) recorded.
 That is a positive result rather than a null one — a rule that runs on its cadence, walks a million
 people and decides to create nobody dirties nothing at all, which is the property a save-interval
-design needs and the reason the sixth subsystem cost the daily harness only its 3.33 discovery passes.
+design needs.
 
 ### The practical ceiling on this machine
 

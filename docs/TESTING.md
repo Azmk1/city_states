@@ -2022,11 +2022,12 @@ shared list would have made the same question unanswerable at the point it matte
 What it changes, and what it does not:
 
 - **The measurement was silently understating a day.** A full in-game day is 24,000 ticks and a
-  fertility window is 7,200, so a day contains **3.33 windows**. `MeasureIdentityDailyCostTest` was
-  measuring a day without them. `IdentityScaleFixture` holds no canonical pair, so the sixth subsystem
-  contributes its floor there — 3.33 × the measured 19.8 ms empty-world pass at a million identities,
-  ≈ 66 ms — and the [re-run](PERFORMANCE.md#the-a46-re-run-a-day-that-includes-a-demographic-rule) is
-  recorded beside the five-subsystem figures rather than over them.
+  fertility window is 720,000, so a one-day measurement contains **no fertility work at all**, and
+  `MeasureIdentityDailyCostTest` was measuring a day the sixth subsystem never touches.
+  `IdentityScaleFixture` holds no canonical pair, so even when the window does arrive it contributes
+  only its floor — the measured 19.8 ms empty-world pass at a million identities, once per thirty
+  in-game days — and the [re-run](PERFORMANCE.md#the-a46-re-run-a-day-that-includes-a-demographic-rule)
+  is recorded beside the five-subsystem figures rather than over them.
 - **`MeasureDirtyStateCostTest` gains the same sixth subsystem and the same reason.** It counts records
   that differ between saves, and fertility in a pairless fixture changes no record — which is itself
   the assertion worth having: a rule that runs and decides nothing dirties nothing.

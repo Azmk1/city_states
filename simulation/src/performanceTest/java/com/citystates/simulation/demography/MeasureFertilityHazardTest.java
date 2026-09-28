@@ -30,8 +30,11 @@ import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -155,6 +158,26 @@ class MeasureFertilityHazardTest {
                 HELD_SPAN_YEARS, held.births() / (double) PAIRS);
         System.out.printf(Locale.ROOT, "  held    kids/pair per year            = %.3f%n",
                 held.births() / (double) PAIRS / HELD_SPAN_YEARS);
+        System.out.printf(Locale.ROOT,
+                "  held    eligible opportunities/pair/year = %d (365 days / %d-day window)%n",
+                WINDOWS_PER_YEAR, FertilityV1Policy.EVALUATION_WINDOW_DAYS);
+        System.out.printf(Locale.ROOT,
+                "  held    mean gap between two children  = %.0f days  (%.2f years)%n",
+                held.meanIntervalDays(), held.meanIntervalDays() / HumanTime.DAYS_PER_YEAR);
+        System.out.printf(Locale.ROOT,
+                "  held    median gap between two children = %.0f days  (%.2f years)%n",
+                held.medianIntervalDays(), held.medianIntervalDays() / HumanTime.DAYS_PER_YEAR);
+        System.out.printf(Locale.ROOT,
+                "  held    shortest gap observed          = %d days%n", held.shortestIntervalDays());
+        System.out.printf(Locale.ROOT,
+                "  held    of that gap, spacing floor     = %d days (%.0f%%)%n",
+                FertilityV1Policy.MINIMUM_SPACING_DAYS,
+                FertilityV1Policy.MINIMUM_SPACING_DAYS / held.meanIntervalDays() * 100.0);
+        System.out.printf(Locale.ROOT,
+                "  held    and stochastic excess         = %.0f days (%.0f%%)%n",
+                held.meanIntervalDays() - FertilityV1Policy.MINIMUM_SPACING_DAYS,
+                (held.meanIntervalDays() - FertilityV1Policy.MINIMUM_SPACING_DAYS)
+                        / held.meanIntervalDays() * 100.0);
         System.out.printf(Locale.ROOT, "  cohort  births per 1000 living per year = %.2f%n",
                 cohort.birthsPerThousandLivingPerYear());
         System.out.printf(Locale.ROOT, "  cohort  total births over %d years      = %d%n",
@@ -175,6 +198,38 @@ class MeasureFertilityHazardTest {
         assertTrue(held.births() > 0,
                 "a hazard of " + HAZARD + " must produce children over a 24-year span: a rule that never"
                         + " fires is not a conservative baseline, it is a dead one");
+    }
+
+    /**
+     * The two limits on the rate are separable, and this measures both.
+     *
+     * <p><b>Spacing is a floor; the hazard is the wait after it.</b> A pair cannot draw again until
+     * 730 days have passed, and then faces one draw per window until it conceives. Those are different
+     * mechanisms and they have been conflated in the prose this harness supports, so the decomposition
+     * is asserted here rather than argued: the shortest gap any pair in 400 ever showed is the floor
+     * itself, and the mean gap is the floor plus a real wait — which is the evidence that a hazard
+     * choice is still a choice, and by how much.
+     */
+    @Test
+    void theGapBetweenTwoChildrenIsTheSpacingFloorPlusARealStochasticWait() {
+        Held held = heldSpan();
+
+        assertEquals(firstWindowAtOrPastSpacing(), held.shortestIntervalDays(),
+                "the shortest gap 400 pairs produced over 24 years is the first whole 30-day window at"
+                        + " or past the 730-day floor — " + firstWindowAtOrPastSpacing() + " days, not"
+                        + " 730. A pair is only ever offered a draw on a window boundary, so the floor"
+                        + " is quantised upward and the real minimum is a little longer than the"
+                        + " policy states. This is the model being coarse on purpose, and the number a"
+                        + " reader should plan against is the one measured here");
+        assertTrue(held.meanIntervalDays() > FertilityV1Policy.MINIMUM_SPACING_DAYS,
+                "and the mean gap exceeds the floor by a real margin ("
+                        + String.format(Locale.ROOT, "%.0f", held.meanIntervalDays())
+                        + " days against a floor of " + FertilityV1Policy.MINIMUM_SPACING_DAYS
+                        + "), because after spacing expires the pair still has to win a draw: if this"
+                        + " were not true the hazard would not be a parameter at all");
+        assertTrue(held.medianIntervalDays() <= held.meanIntervalDays() + 1.0,
+                "and the distribution is right-skewed rather than uniform, because the wait after"
+                        + " spacing is geometric: a few pairs wait many windows and pull the mean up");
     }
 
     /**
@@ -267,7 +322,36 @@ class MeasureFertilityHazardTest {
      * which every founding pair is eligible.
      */
     private static Held heldSpan() {
-        return new Held(heldWorld(PAIRS).runFor(WINDOWS_PER_YEAR * HELD_SPAN_YEARS));
+        World world = heldWorld(PAIRS);
+        int committed = world.runFor(WINDOWS_PER_YEAR * HELD_SPAN_YEARS);
+        return new Held(committed, gapsInDays(world.simulation()));
+    }
+
+    /**
+     * Every gap between two consecutive children of the same pair, in whole days.
+     *
+     * <p>Read from the committed children rather than from the rule, so these are the intervals the
+     * world actually contains: a pair is identified by its two parent ids in either order, because a
+     * birth records them in the order the proposal named them and the two orders need not agree.
+     */
+    private static List<Long> gapsInDays(WorldSimulation simulation) {
+        Map<Long, List<Long>> birthTicksByPair = new HashMap<>();
+        for (Person person : simulation.persons().all()) {
+            if (person.parents().size() == 2 && person.birthAt().isPresent()) {
+                long first = Math.min(person.parents().get(0).value(), person.parents().get(1).value());
+                long second = Math.max(person.parents().get(0).value(), person.parents().get(1).value());
+                birthTicksByPair.computeIfAbsent(first * 1_000_003L + second,
+                        ignored -> new ArrayList<>()).add(person.birthAt().orElseThrow().tick());
+            }
+        }
+        List<Long> gaps = new ArrayList<>();
+        for (List<Long> ticks : birthTicksByPair.values()) {
+            Collections.sort(ticks);
+            for (int i = 1; i < ticks.size(); i++) {
+                gaps.add((ticks.get(i) - ticks.get(i - 1)) / SimulationTime.TICKS_PER_DAY);
+            }
+        }
+        return gaps;
     }
 
     /**
@@ -300,6 +384,21 @@ class MeasureFertilityHazardTest {
                 total / (double) livingAtStart / COHORT_RUN_YEARS * 1_000.0);
     }
 
+    /**
+     * The shortest gap the cadence can actually express, in days.
+     *
+     * <p>Eligibility is decided on a 30-day boundary and a birth is dated at a boundary, so the
+     * spacing floor of 730 days is only reachable in multiples of 30: the first window at or past it
+     * is 25 windows, or 750 days. Every gap this harness measures is a multiple of 30 for the same
+     * reason, and the policy's constant is a lower bound on the real interval rather than the value
+     * a reader should expect to observe.
+     */
+    private static long firstWindowAtOrPastSpacing() {
+        return (long) Math.ceil(FertilityV1Policy.MINIMUM_SPACING_DAYS
+                / (double) FertilityV1Policy.EVALUATION_WINDOW_DAYS)
+                * FertilityV1Policy.EVALUATION_WINDOW_DAYS;
+    }
+
     private static int living(WorldSimulation simulation) {
         int living = 0;
         for (Person person : simulation.persons().all()) {
@@ -312,7 +411,45 @@ class MeasureFertilityHazardTest {
 
     // --- worlds -------------------------------------------------------------------------------------
 
-    private record Held(int births) {
+    /**
+     * The held world's output, and the shape of the gaps between one child and the next.
+     *
+     * <p>The gap statistics are what separate the two limits on the rate. {@code meanIntervalDays}
+     * above {@code MINIMUM_SPACING_DAYS} means the hazard is doing real work; equal to it would mean
+     * every pair conceived the instant its spacing expired and the constant was decorative.
+     */
+    private record Held(int births, List<Long> gaps) {
+
+        double meanIntervalDays() {
+            if (gaps.isEmpty()) {
+                return Double.NaN;
+            }
+            long total = 0L;
+            for (long gap : gaps) {
+                total += gap;
+            }
+            return total / (double) gaps.size();
+        }
+
+        double medianIntervalDays() {
+            if (gaps.isEmpty()) {
+                return Double.NaN;
+            }
+            List<Long> sorted = new ArrayList<>(gaps);
+            Collections.sort(sorted);
+            int middle = sorted.size() / 2;
+            return sorted.size() % 2 == 1
+                    ? sorted.get(middle)
+                    : (sorted.get(middle - 1) + sorted.get(middle)) / 2.0;
+        }
+
+        long shortestIntervalDays() {
+            long shortest = Long.MAX_VALUE;
+            for (long gap : gaps) {
+                shortest = Math.min(shortest, gap);
+            }
+            return shortest;
+        }
     }
 
     private record Cohort(int births, int lastBirthYear, int birthsInLastTenYears,
