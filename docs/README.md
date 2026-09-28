@@ -53,6 +53,8 @@ tests pass.
 [§Reproductive identity](SIMULATION.md#reproductive-identity) ·
 [§Birth](SIMULATION.md#birth) · [§Logical death](SIMULATION.md#logical-death) ·
 [§Temporal identity](SIMULATION.md#temporal-identity) ·
+[§Identity and labels](OWNERSHIP.md#identity-and-labels) (**a name is a label, not identity** — it is
+not unique, nothing looks a person up by one, and the model has no source of names) ·
 [§No demographic subsystem](SIMULATION.md#no-demographic-subsystem) (where a rule now decides, and
 why no rule is registered) · contracts in
 [OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) and
@@ -68,15 +70,20 @@ why no rule is registered) · contracts in
 earned — **no fertility policy exists or may be written yet**),
 [0040](adr/0040-reproductive-identity.md) (why a person's reproductive biology is stored truth whose
 absence is unknown, and why whether two people can conceive is fertility's predicate rather than an
-invariant of the birth transaction — **decided and implemented; nothing generates one yet**) · the
+invariant of the birth transaction — **decided and implemented; nothing generates one yet**),
+[0041](adr/0041-name-and-identity-label-semantics.md) (why a person's name is a label that may be
+**unknown**, why `PersonId` is the whole of machine identity, and why no technical label is ever stored
+or reserved — **decided, not implemented; a rule-created person's name is still required today**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `ReproductiveIdentityTest`;
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `ReproductiveIdentityTest`,
+`PersonNameSemanticsTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`,
-and the reproductive attribute's cost is `MeasureReproductiveIdentityCostTest`
+and the two per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
+`MeasureOptionalPersonNameCostTest`
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**

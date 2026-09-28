@@ -57,8 +57,9 @@ the ADR is authoritative and the code is wrong.
 | [0038](0038-demographic-seam.md) | A demographic rule decides and only a canonical transaction commits: a read-only seam, ephemeral proposals, a committed-or-refused outcome, addressed randomness, no batch, no index and no registered rule | accepted (implemented; one field added to `DemographicTransition.Birth` by A4.3) | Demographics | **II / A** |
 | [0039](0039-fertility-v1.md) | Fertility V1 is a rule about an existing canonical pair on a 30-day window, reading its own age window and never `LifeStage` — and it is **not implementable yet**: the measured window needs a batched birth commit, and no slice has authorized a source of names | accepted (R&D — contract decided, no policy implemented) | Demographics | **II / A** |
 | [0040](0040-reproductive-identity.md) | Reproductive biology is canonical `Person` truth as one `Optional` whose absence is unknown, over a three-value vocabulary that admits an atypical development — and whether two people can conceive is fertility's predicate, not an invariant of the birth transaction | accepted (implemented by A4.3; no generation, no policy) | Persons and identity | **II / A** |
+| [0041](0041-name-and-identity-label-semantics.md) | A person's name is a human label that may be **unknown** and `PersonId` is the whole of machine identity — so no technical label is stored, no id is reserved to build one, and canonical birth accepts a person nobody can name | accepted (R&D — semantics decided, no field, no generator, no rename) | Persons and identity | **II / A** |
 
-**All 40 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 41 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -80,6 +81,8 @@ narrowed, and this is where that is recorded.
 | [0031](0031-persistence-scale.md) | Its named successor format is still deferred; the stall it measured was removed instead | [0032](0032-save-stall.md), [0033](0033-prepared-monolithic-persistence.md) |
 | [0032](0032-save-stall.md) | Its recommendation | [0033](0033-prepared-monolithic-persistence.md) |
 | [0039](0039-fertility-v1.md) | One limitation only — the sentence that Fertility V1 cannot distinguish a pair that could not biologically reproduce. Its decision that *no* biological field belongs to that contract, and every other point, stand | [0040](0040-reproductive-identity.md) |
+| [0017](0017-birth-transaction.md) | Its `birthPerson(name, …)` signature: the name argument becomes optional, because the invariant it stood for — the model can refer to every human it asserts — is carried by the `PersonId` the transaction allocates. Every condition, the atomicity, the single fact, the refusal behaviour and the fact's shape are unchanged | [0041](0041-name-and-identity-label-semantics.md) (A4.4.2 implements it) |
+| [0039](0039-fertility-v1.md) | Point 11's **authorization request** for a model-owned name provision is recorded as not taken and not needed: a fertility rule may create a child whose name is unknown. The candidate contract, the cadence, the window and the spacing rule stand | [0041](0041-name-and-identity-label-semantics.md) |
 
 Also in the same class, and easy to misread as live: several records describe `PopulationSubsystem` and
 `Settlements.applyDailyPopulationStep()` in the present tense, because they were written while it
@@ -93,10 +96,11 @@ persisted shape, a determinism or scheduling rule, a contract in [OWNERSHIP.md](
 would be expensive to reverse. A decision that is a detail of an existing decision belongs in that
 record's consequences, not in a new file.
 
-**Roadmap II's first five records are [ADR-0036](0036-human-time.md), [ADR-0037](0037-life-stages.md),
-[ADR-0038](0038-demographic-seam.md), [ADR-0039](0039-fertility-v1.md) and [ADR-0040](0040-reproductive-identity.md)**,
-written by its first three decision slices and two research slices (`Roadmap II / Campaign A` A1, A2, A3, A4.1
-and A4.2).
+**Roadmap II's first six records are [ADR-0036](0036-human-time.md), [ADR-0037](0037-life-stages.md),
+[ADR-0038](0038-demographic-seam.md), [ADR-0039](0039-fertility-v1.md), [ADR-0040](0040-reproductive-identity.md)
+and [ADR-0041](0041-name-and-identity-label-semantics.md)**,
+written by its first three decision slices and three research slices (`Roadmap II / Campaign A` A1, A2, A3, A4.1,
+A4.2 and A4.4.1).
 ADR-0039 is the era's first record of the *research* shape: it decides a contract and refuses to implement
 it, because the measurements it rests on earned two prerequisites instead of a policy. ADR-0040 is the second,
 and it is the first record to **reopen a frozen Roadmap I surface** — on the fifth ground in

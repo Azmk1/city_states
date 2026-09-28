@@ -636,9 +636,8 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   ([ADR-0038](docs/adr/0038-demographic-seam.md)). The research for the first of them decided what a
   fertility  rule would be — an existing pair, a 30-day window, its own age window and one draw per pair
   per window — and found that it cannot be written yet: at the era's target scale a window's births are
-  hundreds and one transaction at a time costs seconds in a single tick, and **nobody has authorized a
-  source of names**,
-  which every birth requires and the core does not have
+  hundreds and one transaction at a time costs seconds in a single tick, and a birth requires a name
+  the core has no source for
   ([ADR-0039](docs/adr/0039-fertility-v1.md)). A second research slice then found the gap underneath that one:
   a person recorded no reproductive biology at all, so the model could create a child from any two living
   people and could not afterwards say whether that birth was coherent. It decided the durable answer — one
@@ -650,6 +649,14 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   `Optional<BiologicalSex>` over `MALE`/`FEMALE`/`INTERSEX`, a schema-20 world loads with every existing
   person honestly unknown and no population correction, and the three creation commands require the value
   or an explicit `unknown`. Still nothing generates one — no frequency, no draw and no fertility rule.
+  A third research slice then took the other blocked prerequisite — the name — and found that the question
+  had been framed backwards. **A name is a label, not identity**: nothing in the codebase looks anybody up
+  by one, names are not unique, the physical projection's link back to a person is only an id and an epoch,
+  and `PersonId` is the whole of what the model uses to refer to a human. So a person a *rule* creates may
+  have no name at all, no technical label like `Person-186` is ever stored, and no id has to be reserved
+  to build one — the display fallback is derived from the id at render time. Measured, the unnamed case is
+  **cheaper** than today's world, so the decision was never about storage
+  ([ADR-0041](docs/adr/0041-name-and-identity-label-semantics.md)). That too is decided and not yet built.
 - **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
   terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
   a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging

@@ -902,6 +902,57 @@ decided, and the arithmetic above is unchanged: a person costs 24 B more than it
 not change, and ADR-0030's sparse-storage trigger still does not fire. The *unknown* world is the cheaper
 one at +7.6–8.0 B, which is worth knowing as a second reason a migration must not fill this field in.
 
+## Measured: what a person's name costs, and what its absence saves
+
+2026-09-28, same environment and the same committed-harness rule as the figures above:
+`MeasureOptionalPersonNameCostTest`, run with `--info`. The question was A4.4.1's, and it is the question
+the obvious answer invites: **a fertility rule creates a child and must say what the child is called —
+so what does refusing to say it cost?** The objection to letting a person's name be unknown is a storage
+objection, and a storage objection deserves a number.
+
+**What is measured, and what is not.** `Person.name` is a required string today, so there is no optional
+shape to measure on the real record. Each shape below reproduces `Person`'s component list **exactly as it
+stands** — twelve components, including the biological classification A4.3 added — and the variants differ
+from that anchor by the `name` component and nothing else, so a difference between two rows is the name and
+not the record. **These rows are increments, not absolute per-identity costs**; the absolute anchors are the
+recorded ≈420 B and the 1,271 MiB prepared candidate, and the arithmetic against them is below.
+
+| shape | retained, per identity (10k / 100k / 1M) | added at 1M |
+| --- | ---: | ---: |
+| anchor: `String name`, one per person (today) | 116.0 / 117.4 / 117.2 B | — |
+| one **shared** string for every person | 68.0 / 68.4 / 68.4 B | **−48.9 B / −46.60 MiB** |
+| `Optional<String>`, **present** | 132.0 / 134.1 / 133.3 B | **+16.1 B / +15.32 MiB** |
+| `Optional<String>`, **empty** — the unnamed world | 68.0 / 67.4 / 68.4 B | **−48.9 B / −46.60 MiB** |
+
+**Why this harness does not share the name, and why that is the whole measurement.**
+`MeasureReproductiveIdentityCostTest` deliberately shares every name across every record, on the grounds
+that "they are shared in the model too". That is true of a settlement id, a parent list and a location, and
+it is **not true of a name**: two people called Aulus are two strings, and a decoder produces a distinct
+`String` per person rather than one interned constant. A world sharing one name object across a million
+people has already thrown away the thing being measured. So this harness gives every record **its own
+8-character name**, and keeps the shared row — and **asserts** the distinct-string count each row reaches — so
+that the difference between the two is a number in the record rather than an assumption in a comment. **If
+names ever did become shared, the 48.9 B saving would disappear and the run would say so.**
+
+**The arithmetic that decides it, and it is the opposite of the objection.** A present `Optional<String>`
+costs **+16.1 B against the recorded ≈420 B per identity — 3.8% of a person — and +15.32 MiB against the
+1,271 MiB prepared candidate at a million identities, 1.2%.** An empty one **removes 48.9 B, which is 11.6%
+of a person and 3.7% of the candidate**, because a person with no name carries no string. **A world in which
+nobody has a name is cheaper than the world this build has today.** Per-record construction allocation
+corroborates the wrapper independently: 936 B → 952 B for a present value, **+16 B**, the same figure
+ADR-0040 measured for the same `Optional` on a different field.
+
+So the question was never "is absence affordable" — it plainly is — but **"is a fabricated name affordable"**,
+and that one has no price at any scale, because the thing being bought is not bytes. ADR-0030's
+sparse-storage trigger does not fire here either, and for the opposite reason it did not fire there: a name is
+not sparse *detail*, it is one field every person either has or honestly lacks.
+
+**What this section does not claim.** The **on-disk** cost is not measured: the file is written compressed,
+so the uncompressed arithmetic (a 4-character key plus a name per person) is not the figure that reaches a
+disk, and a guess is recorded as a guess rather than dressed as a measurement. And the numbers are **prices,
+not commitments**: ADR-0041 decides that a person's name *may* be unknown, and A4.4.2 is the slice that
+builds it, so these rows describe a record that does not exist yet.
+
 ## Measured: a semantic location is a field read and a three-hop resolve
 
 2026-09-26, same environment and the same committed-harness rule as the figures above:
