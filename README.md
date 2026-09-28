@@ -97,7 +97,7 @@ simulation/   pure-Java simulation core. No Minecraft, NeoForge or Mojang types,
 neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence codec, operator
               commands, bounded person-interest policy, one person-projection adapter/entity
               and its renderer.
-docs/adr/     architecture decision records 0001–0034 (the platform, module boundaries and
+docs/adr/     architecture decision records 0001–0035 (the platform, module boundaries and
               persistence first, then one record per decision since; see docs/adr/ for the
               current list — it is authoritative and never rewritten)
 docs/         ROADMAP.md (the era we are in: campaigns, slices, exit gate, what is authorized),

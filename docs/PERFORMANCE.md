@@ -33,6 +33,21 @@ adopted:
 Step 2's "fidelity" is north star — the model currently has one fidelity for everything, which is
 itself the cheapest design available ([MATERIALIZATION.md](MATERIALIZATION.md)).
 
+## What these numbers are judged against
+
+Every figure on this page is descriptive until something is asked of it, and Roadmap I now declares what
+is asked ([ADR-0035](adr/0035-demographic-authority.md), [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract)):
+
+| | |
+| --- | --- |
+| Capacity target | **1,000,000 persistent identities** in one world, living and dead together, in a world shaped like the identity fixture (≈0.84 non-person records per identity) |
+| Server-thread stall budget | **≤ 50 ms** of server-thread work per flush, and **≤ 1%** (600 ms) of the 60 s autosave interval for a whole save's server-thread share — the two triggers [ADR-0031](adr/0031-persistence-scale.md) already named |
+| Physical embodiment target | **none.** Zero embodied humans is a correct, complete world |
+
+Measured at the capacity target, the flush costs 4.47 ms (capture plus handoff) against a 50 ms budget,
+and one promotion 1.03 ms. The contract claims no figure on weaker hardware and no million
+simultaneously physical humans.
+
 ## The environment these numbers came from
 
 Stated so a future comparison is meaningful, and because a number without its environment is not
@@ -93,7 +108,7 @@ command is:
 They are in their own source set, `simulation/src/performanceTest/java`, and have their own task:
 
 ```bash
-./gradlew performanceTest                          # all twenty harnesses, ~5 min
+./gradlew performanceTest                          # all twenty-one harnesses, ~5 min
 ./gradlew performanceTest --tests "*KinshipCost"  # one of them
 ./gradlew performanceTest --info                   # and read the printed figures
 ```
@@ -1573,6 +1588,44 @@ chunks holds 320 MiB of a 4 GiB heap — **derived**, not measured on hardware t
 arithmetic that leaves is: a 1 GiB heap about 1.4 million identities, 2 GiB about 3.6 million, 4 GiB
 about 7.5 million, each before the rest of the server's own use is counted. Those are arithmetic on two
 measured numbers and are labelled as such.
+
+### Deriving a settlement's population two ways
+
+Recorded 2026-09-27, `MeasurePopulationDerivationCostTest`. [ADR-0035](adr/0035-demographic-authority.md)
+decides that a settlement's aggregate population becomes a derived count of the living identities that
+belong to it, which leaves one question to the transition: how the derivation is computed. Two shapes are
+possible, and the fixture is the realistic mixture restored through the real load path at each scale. The
+**grouped** shape walks the identities once and looks up each one's settlement; the **per-settlement**
+shape is what the only query that exists today, `demographicCoverageOf`, does — walk every identity,
+count the living ones naming this settlement — applied to every settlement in turn. Ranges are across two
+runs; the per-settlement shape is measured to 100,000 identities and its last row is arithmetic from the
+measured cost per comparison, labelled as such.
+
+| identities | settlements | grouped | per identity | per-settlement | per identity | ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 5 | 17.3 / 17.0 µs | 17 / 17 ns | 40 / 29 µs | 40 / 29 ns | 2× |
+| 10,000 | 42 | 117 / 89 µs | 12 / 9 ns | 1.4 / 2.0 ms | 145 / 200 ns | 12–22× |
+| 100,000 | 417 | 3.5 / 2.0 ms | 35 / 20 ns | 812 / 543 ms | 8.1 / 5.4 µs | **232–272×** |
+| 1,000,000 | 4,167 | **32.1 / 19.7 ms** | 32 / 20 ns | **~92 / ~40 s** *(extrapolated)* | — | ~2,000–2,900× |
+
+The two shapes agree settlement by settlement and both equal the settlements' own stored populations, at
+every scale, and the dead are counted nowhere — asserted, not printed, so a pass that counted the dead or
+skipped a settlement fails the run. The per-identity cost of the grouped shape settles around 20–32 ns,
+which is a memory-latency figure rather than an arithmetic one: at the largest scale the walk is chasing
+`Person` records and their settlement ids through a heap far larger than any cache.
+
+**What the numbers force.** The per-settlement shape costs the world once per settlement, and at the era's
+declared capacity target that is tens of seconds against the grouped shape's few tens of milliseconds — so
+it stays where it already is, an operator command that asks about one settlement, and a whole-world
+derivation must be one traversal. The grouped shape's ~20–32 ms is a *load-time* cost and belongs there:
+added to the save path's capture it would be four to six times the 4.47 ms capture and would eat 40–64% of
+the declared 50 ms flush budget for a number the flush does not need, since the flush already captures the
+identities themselves.
+
+**No index is proposed by this and none is needed.** The grouped shape holds one position index per
+*settlement* — 4,167 entries at the target — and no per-person structure at all. The settlement-to-person
+index stays deferred on its recorded trigger ([ADR-0029](adr/0029-demographic-coverage.md),
+[0035](adr/0035-demographic-authority.md)).
 
 ### Why nothing was indexed and nothing was optimized
 

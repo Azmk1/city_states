@@ -308,8 +308,17 @@ That leaves the question the view was built to raise: whether every human should
 what one costs. It was measured before it was answered: one identity costs about 420 bytes of heap,
 contributes nothing to a tick on which no subsystem is due, and the first thing that breaks at a
 million of them is the save rather than the memory. The figures are in [PERFORMANCE.md](PERFORMANCE.md#identity-scale-what-one-identity-costs) and
-the comparison and recommendation, which decides nothing yet, in
-[ADR-0030](adr/0030-identity-scale-and-demographic-authority.md).
+the comparison in [ADR-0030](adr/0030-identity-scale-and-demographic-authority.md).
+
+**The authority is now decided and still not implemented.** [ADR-0035](adr/0035-demographic-authority.md)
+concluded that the living persistent identities *are* the population: `Settlement.population` becomes a
+derived count of them and stops being an input, a live world's stale counts are recomputed once at load
+by a transition that is deliberately **not** a migration and that creates, deletes and records nothing,
+and the positive gap resolves to "the count was stale" rather than to 164 manufactured humans — because no
+type, id, name or fact in the model can refer to one of them, so an identity created for it would be an
+invention rather than a reconciliation. The daily step that can still move the aggregate with no identity
+behind it is the next slice's problem, not this one's. Today's code is unchanged: this paragraph records a
+decision, and `DemographicCoverage` remains the only place the two counts meet.
 
 ## Settlement
 

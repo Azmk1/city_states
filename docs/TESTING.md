@@ -53,7 +53,7 @@ puts the requirement where it is visible — on the task that needs it — and m
 structural, so it cannot rot one class at a time the way a filter, a tag or a per-class `exclude`
 can.
 
-The 4 GB is *measured*, not assumed: with the line removed, all twenty harnesses die with
+The 4 GB is *measured*, not assumed: with the line removed, all twenty-one harnesses die with
 `OutOfMemoryError: Java heap space` at 512 MB. That is a real requirement of the committed
 fixtures, not a guess, and it is stated on the task that has it.
 
@@ -95,6 +95,7 @@ was nonzero.
 | `MeasureIdentityFootprintCostTest` | every scale really built the identities, households, buildings and facts it reports, and the realistic mixture really is more than the bare one it is compared against | `SimulationDataRoundTripTest`, `HouseholdsTest` — the fixture is restored through the same constructors, so an inconsistent mixture throws at construction |
 | `MeasureIdentityPersistenceCostTest` | the document shares the live model's immutable people list rather than copying it, and it holds every identity it was given | `SimulationDataRoundTripTest.theSameDocumentReloadsIntoTheSameWorld` |
 | `MeasureCohortCreationCostTest` | every identity of every measured cohort exists, in request order, with contiguous ids above the population that was already there, in the settlement it was drafted for and with no birth time | `PersonCohortTest` — order, uniqueness, refusal and non-fabrication are asserted in the correctness suite, and the harness asserts the same shape on the larger fixture it times |
+| `MeasurePopulationDerivationCostTest` | the two derivation shapes agree settlement by settlement, their counts equal the settlements' own stored populations, and the living identities are all accounted for with none of the dead counted | **none yet, and it is named rather than assumed**: the derivation does not exist in production, so there is nothing on `build` for it to mirror until E4.2 implements it ([ADR-0035](adr/0035-demographic-authority.md)). The claim it pins today is a property of the *fixture* — its stored populations are the living counts it holds — which `SettlementPopulationAuthorityTest` covers in small form on the mismatch side |
 | `MeasureIdentityDailyCostTest` | the six production subsystems are registered by id and no subset is measured; a quiet round advances exactly the ticks it was given; a day boundary lands exactly on the boundary tick | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` |
 | `MeasurePersonSaveSizeTest` (adapter) | the measured document round-trips equal through the real codec before any size is reported, and both encodings grow with the identity count | `SimulationDataCodecTest.aMinimalDocumentRoundTrips`, and the codec's own round-trip cases |
 | `MeasureDirtyStateCostTest` | the quiet 1,200-tick interval changes nothing at all, every other workload dirties at least one record of the family it exists to exercise, and history is append-only — a changed fact fails the run rather than being counted | `WorldSimulationTest`, `PopulationSubsystemTest`, `FoodProductionTest`, `HouseholdConsumptionTest` — the harness drives the same six production subsystems by id |
@@ -611,6 +612,28 @@ a history nobody wrote down:
 - **birth is unaffected**: an actual birth still writes its real tick, both parent links, the
   membership and one `PersonBorn` fact, with cohort-created people as its parents, and an identity
   created by a cohort cannot be the subject of a birth fact at all.
+
+**Demographic authority is characterized before it is changed** ([ADR-0035](adr/0035-demographic-authority.md),
+`SettlementPopulationAuthorityTest`). Slice E4.1's evidence is a test that executes the ownership map
+rather than restating it, on a world whose `WorldView` throws from both methods so nothing can be
+satisfied by a clock or a chunk:
+
+- **who moves the aggregate**: founding initializes it and the daily step moves it, while a cohort, a
+  single creation, a household, a membership, a birth, a logical death and a resource movement each
+  move it by exactly zero — so a later change that makes any of them move it fails the build and the
+  authority question has been answered by accident rather than by decision;
+- **each event moves exactly one of the two counts**, and the signed gap records which: a creation
+  narrows it, a birth narrows it, a death widens it, and the daily step widens it by growing the claim
+  while the living identities stand still;
+- **no gameplay outcome reads the aggregate**: two worlds with identical identities and aggregates
+  195 apart produce identical harvests, demand, allocation, food security, food-stress counts, worker
+  lists and coverage buckets, and differ only in the number;
+- **a negative gap is a finding, never a deletion**: more living identities than the aggregate claims
+  leaves every identity exactly where it was;
+- **the dead are never living population** on either side, and the corpse stays a retained identity;
+- **a mismatch is a legal world, not corruption**: it loads, round-trips and reloads with the
+  disagreement intact — which is the premise of any transition, because a transition has to be able to
+  tell a stale count from a corrupt file.
 
 There is no GameTest for kinship, for the same reason there is none for households: an abstract
 relation reaches no level. It has no block, no entity and no chunk, so there is no seam between the
