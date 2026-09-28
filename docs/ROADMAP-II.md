@@ -1,11 +1,12 @@
 # Roadmap II — Living Civilization
 
-**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and four of its slices are done: **A0** (the
+**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and five of its slices are done: **A0** (the
 repository knowledge architecture), **A1** (human time, [ADR-0036](adr/0036-human-time.md)), **A2**
-(derived life stages, [ADR-0037](adr/0037-life-stages.md)) and **A3** (the demographic seam,
-[ADR-0038](adr/0038-demographic-seam.md)). Everything
+(derived life stages, [ADR-0037](adr/0037-life-stages.md)), **A3** (the demographic seam,
+[ADR-0038](adr/0038-demographic-seam.md)) and **A4.1** (fertility research, [ADR-0039](adr/0039-fertility-v1.md),
+which decided a contract and implemented nothing). Everything
 else this file describes is designed and **not built** — the era is authorized, its decisions are taken
-one slice at a time, and none of the four that exist adds gameplay behaviour.
+one slice at a time, and none of the five that exist adds gameplay behaviour.
 
 This is the canonical source of truth for **Roadmap II**. It records what this era exists to make
 true, which campaigns compose it, what is current, what each campaign has to prove before it may be
@@ -280,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0, A1, A2 and A3 `COMPLETE / FROZEN`; A4 is the frontier.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0, A1, A2, A3 and A4.1 `COMPLETE / FROZEN`; A4.2 is the frontier.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -299,7 +300,7 @@ need, and the substrate they all read.
 | A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | `COMPLETE / FROZEN` — [ADR-0036](adr/0036-human-time.md) |
 | A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | `COMPLETE / FROZEN` — [ADR-0037](adr/0037-life-stages.md) |
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
-| A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
+| A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed by its own research** — see below; A4.1 `COMPLETE / FROZEN`, A4.2 is the frontier |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
 
@@ -414,6 +415,58 @@ and write through it — that is Roadmap I's contract for the five subsystems wh
 A3 did not reopen it. What A3 did is make the demographic path structurally narrow and give the
 canonical one a name, so that a demographic rule mutating people directly is visible in a diff rather
 than a count that quietly drifts.
+
+### A4 as decomposed by its research
+
+`A4.1` is `COMPLETE / FROZEN` ([ADR-0039](adr/0039-fertility-v1.md)). It was authorized `R&D FIRST` — "who
+may have a child, how often, and what eligibility reads; including whether the model needs a biological
+distinction it does not have" — and it answered all of that without writing a line of policy, because the
+measurements it took earned **prerequisites instead of a slice**.
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| A4.1 — Fertility V1 research | Decide the contract: who is even a candidate, how often fertility is evaluated, what deterministic inputs decide a birth, and whether the resulting volume can be committed | `COMPLETE / FROZEN` — [ADR-0039](adr/0039-fertility-v1.md); two harnesses committed, no production code |
+| A4.2 — A name for a person a rule creates | The missing authorization: a model-owned *provision* of a valid model name — deterministic, replay-stable, explicit that it is a label and not a cultural claim — because the canonical birth transaction requires a name and the core has no source for one | KNOWN ENOUGH TO IMPLEMENT (a decision) — **requires the authorization recorded below, which this era has not yet given** |
+| A4.3 — The batched birth commit | The batch A3 recorded a trigger for, now earned by measurement: one commit for a window of births — identities, memberships, each affected settlement's count and one fact per child — with a committed-or-refused outcome per proposal | KNOWN ENOUGH TO IMPLEMENT (mechanism; no policy) — [ADR-0039](adr/0039-fertility-v1.md) point 10 specifies it |
+| A4.4 — Fertility V1 policy | The rule itself: an existing canonical pair, its own age window, one addressable draw per window, spacing derived from the pair's children | **blocked behind A4.2 and A4.3**, and its contract is already written in [ADR-0039](adr/0039-fertility-v1.md) |
+
+**The four answers.** *Who is a candidate?* An existing **canonical pair** — not a person and not a
+household — identified by the lower endpoint's id, with both members alive, both with a known birth inside
+A4's own 16-to-45-year window, and both in the **same household**, since one household has to receive the
+child and the model has no tie-break between two. *How often?* A **30-day window**; the discovery pass costs
+37–77 ms at a million identities and the day boundary it is compared against costs 973–1,113 ms **every
+day**, so the cadence is what makes a whole-population pass affordable, not the traversal. *What decides?*
+One addressed draw per pair per window through A3's seam, plus a derived spacing rule — the pair's most
+recent child, assembled in the same pass — and no other input at all: no scarcity, no occupation, no
+crowding. *Can the volume be committed?* **No.** A million identities hold ~25,000 eligible pairs, any rate
+that produces a living population yields hundreds of births per window, and one canonical transaction per
+birth costs 194–452 ms at a million — so a 500-birth window is ~150–225 seconds in one tick against a 50 ms
+budget, where one batched commit is the 246–383 ms the existing cohort path already demonstrates.
+
+**Two prerequisites fell out, and one finding about A6.** A4.3 is the batch, which is a mechanism and no
+policy. A4.2 is naming, which the era has deliberately not authorized — see below. And because a
+fertility candidate needs a **known birth**, every identity created by `person create` or `person cohort`
+can never be one: the development world holds 177 identities of which 176 have no birth time, so V1 would
+find **zero** candidates there. A dated, paired population has to come from births and spouse links, which
+is what A6's subject — how a world begins with people — is about, and this research recommends the era
+reconsider that ordering rather than assume the live-world check will show something.
+
+**The campaign's scale-risk sentence, measured.** This campaign's *Scale risks* paragraph says
+demographic rules "must be
+cohort-, household- or age-band-granular, boundary-cadenced and measured against the recorded day-boundary
+figure". A4.1 measured both traversals: a household-first walk at a million identities costs 37.6 ms and
+finds **8,334** of the 25,002 pairs — never cheaper than the 36.5–77.1 ms ordered pass, and narrower, because
+sharing a household is an extra condition. What the measurement forces is the *boundary* part: the cadence
+is the constraint, a whole-population pass is affordable exactly because it is rare, and a rule that
+wanted to run it daily would have to index instead ([ADR-0039](adr/0039-fertility-v1.md) point 13).
+
+**One authorization this research asks for, and does not take.** The non-goals below say "no naming or
+surname policy", and that remains true of *policy*. But a rule that creates a person must supply a name,
+the canonical birth transaction refuses without one, names are persisted with no rename operation, and the
+core has no source for a name — so A4.2's subject is the *provision* of one, not a naming law. The
+authorization is recommended in [ADR-0039](adr/0039-fertility-v1.md) point 11 with its narrow scope and its
+accepted cost, and it is **not** taken here: the non-goals are left as written rather than quietly
+rewritten, and no fertility policy may be written until the decision is made.
 
 **Exit gate.** With no operator, no player and nothing loaded: a settlement's population changes over
 simulated years, every change reaches the model as a `Person` transition through the existing
@@ -1019,7 +1072,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 2 | `e5a7a03` | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
 | 3 | `a914949` | Human time: the one definition of a human day, year and age, plus the derived query every later life rule reads — Roadmap II's first ADR | A1 |
 | 4 | `106bbfd` | Life stages: `CHILD`/`ADULT`/`ELDER` as a derived reading of an age, with the model's one age dependency — no stored stage, no subsystem, no schema change | A2 |
-| 5 | *(stamped by the next revision that touches this file)* | The demographic seam: a rule decides and a canonical transaction commits, with no rule registered, no batch primitive, no index and no schema change | A3 |
+| 5 | `c036f8f` | The demographic seam: a rule decides and a canonical transaction commits, with no rule registered, no batch primitive, no index and no schema change | A3 |
+| 6 | *(stamped by the next revision that touches this file)* | Fertility V1 research: the candidate is an existing canonical pair on a 30-day window, and the measurement earned two prerequisites — a batched birth commit and an authorized source of names — instead of a policy | A4.1 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

@@ -764,6 +764,88 @@ it, with a measurement of that run ([ADR-0038](adr/0038-demographic-seam.md)). N
 here, because no new code runs; the property that matters — evaluating a rule writes nothing, and a
 world with no rule is unchanged — is asserted in `DemographicSeamTest` rather than benchmarked.
 
+## Measured: a fertility window, and what it costs
+
+2026-09-28, this machine, the committed `MeasureFertilityCandidateCostTest` run with `--info`. The
+question was A4's: how does a rule that is about a few percent of the population find those subjects, at
+the era's target scale? **No policy is implemented** — this is a characterisation of the shapes a policy
+would have to choose between, taken before one is written, and the record it belongs to is
+[ADR-0039](adr/0039-fertility-v1.md).
+
+The fixture is the committed realistic mixture — a fifth of the living in a canonical spouse pair, two
+thirds with a known birth, three quarters of the living householded four to a household — with its known
+births respread over 0–84 completed years so an age window selects something. The window used is 16–45
+completed years, which is a harness parameter rather than a decision; **what is measured is what a pass
+costs, and that does not depend on the numbers**. Every shape runs on a world restored through the real
+load paths before the timer starts, and the best of three rounds is reported because none of them mutates.
+
+**Two runs of the same harness are recorded, minutes apart on the same machine**, in the same convention
+the cohort harness uses below, because the passes disagree by up to 2× on absolute time and because what is
+being observed is the machine's throughput that minute. Each cell is *first run / second run*:
+
+| identities | ordered person pass | + spacing aggregation | household-first (same-household pairs only) | decision (draws + proposals) |
+| ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 2.7 / 2.6 ms | 5.2 / 6.6 ms | 2.5 / 4.4 ms | 0.5 / 0.6 ms |
+| 100,000 | 6.3 / 9.6 ms | 10.7 / 31.9 ms | 10.7 / 14.0 ms | 2.9 / 3.5 ms |
+| 1,000,000 | **36.5 / 77.1 ms** | **58.7 / 71.1 ms** | 37.6 / 84.7 ms | 16.3 / 22.9 ms |
+
+**The candidate fraction is small and the pass is what costs.** At a million identities the fixture holds
+200,000 canonical pairs and the age window admits **25,002** of them — 2.5% of identities — so a rule's
+real work is proportional to the population it walks rather than to the subjects it is about, and the
+spacing aggregation's extra 10–30 ms and 9.3 MiB are the price of not asking `childrenOf` per candidate,
+which scans every person and would make the window quadratic. The decision phase is measured separately
+and follows the candidate count, not the population.
+
+**Household-first is not cheaper, and this is the measurement that retires the index question.** Walking
+households and looking each member up costs 37.6 / 84.7 ms at a million — never below the ordered pass, and
+above it in the second run — while
+finding only **8,334** pairs against the person pass's 25,002, because "the pair shares a household" is an
+extra condition rather than a better traversal. So no index, no bucket and no cohort list is earned: the
+ordered pass is the broader shape and is never the more expensive one. What makes an O(identities) pass
+acceptable at all is
+the cadence, not the traversal — 37–77 ms once every thirty days, beside a day boundary measured at
+973–1,113 ms at the same scale **every day**; the worst reading here is still under a tenth of one day's
+boundary, spent once a month.
+
+## Measured: a window of births is hundreds, and one transaction at a time cannot carry it
+
+2026-09-28, same environment, the committed `MeasureBirthWindowCostTest` run with `--info`. The question
+was whether the batch primitive ADR-0038 recorded a trigger for is now earned. Each row commits *k* births
+in one window through the A3 seam, `WorldSimulation.commitDemographicTransitions`, on the same realistic
+fixture; the last column is the one-commit cohort path that already exists, measured beside it as a
+reference for what a *batch* costs. The cohort is **not a birth** — it invents no birth time, records no
+parents, joins no household and appends no fact — which is exactly why it is only a reference.
+
+**Two runs again**, *first / second*, because the ratio of a window to one commit is the finding and the
+milliseconds are the machine's:
+
+| identities | births in the window | window | per birth | allocated | one cohort of *k* |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1 / 10 / 100 / 1,000 | 3.7 / 6.7, 33.7 / 46.2, 138.6 / 212.1, 1,219 / 1,413 ms | 1.4–6.7 ms | up to 1.9 GiB | 1.2–2.9 ms |
+| 100,000 | 1 / 10 / 100 / 1,000 | 34.6 / 20.2, 582 / 299, 5,220 / 3,498, 28,997 / 31,612 ms | 20–58 ms | up to 19 GiB | 16–42 ms |
+| 1,000,000 | 1 / 10 | 194 / 452, 3,095 / 3,612 ms | 194–452 ms | 183 MiB / 1.8 GiB | *not run* |
+
+**Every birth rebuilds the world it lands in, so a window is a product and not a sum.** The per-birth cost
+rises with the identity count — 1.4–6.7 ms at 10,000, 20–58 ms at 100,000, 194–452 ms at a million — because
+one canonical birth copies the person index, the creation-ordered list and the household collection, and
+allocates 19 MiB per birth at a hundred thousand identities. Ten births at a million identities cost
+3.1–3.6 seconds inside a single tick, against a 50 ms budget; the recorded single-birth figure of 8.7 ms
+was taken on a sparse hundred-thousand-identity world, and this fixture's realistic content — 25,000
+households and 666,000 facts — is what the difference is. Nothing here contradicts the older figure: the
+two measure different worlds, and both are on record.
+
+**The arithmetic that decided the slice.** A million identities hold 25,002 eligible pairs. At one child
+per pair per four fertile years — a rate chosen to be order-of-magnitude plausible, not measured — a
+thirty-day window produces ~500 births, which one at a time is ~150–225 seconds in one tick. One commit
+for a
+million identities is the 246–383 ms recorded in
+[Creating a cohort in one commit](#creating-a-cohort-in-one-commit), and a hundred births commit in
+16–42 ms at a hundred thousand identities. Two to three orders of magnitude, at the
+smallest scale at which the rule is believable — a hundred births at a hundred thousand identities is
+already 3.5–5.2 seconds in one tick — is what makes the batch a **prerequisite** rather than an
+optimisation: see [ADR-0039](adr/0039-fertility-v1.md) point 10, which specifies it and implements
+nothing.
+
 ## Measured: a semantic location is a field read and a three-hop resolve
 
 2026-09-26, same environment and the same committed-harness rule as the figures above:

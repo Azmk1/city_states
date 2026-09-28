@@ -620,7 +620,14 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   it ([ADR-0036](docs/adr/0036-human-time.md), [ADR-0037](docs/adr/0037-life-stages.md)) — and what
   such a feature will reach the world through is the demographic seam: a rule observes and proposes,
   and only the canonical birth and death transactions commit
-  ([ADR-0038](docs/adr/0038-demographic-seam.md)).
+  ([ADR-0038](docs/adr/0038-demographic-seam.md)). The research for the first of them decided what a
+  fertility rule would be — an existing pair, a 30-day window, its own age window and one draw per pair
+  per window — and found that it cannot be written yet: at the era's target scale a window's births are
+  hundreds and one transaction at a time costs seconds in a single tick, and **nobody has authorized a
+  source of names**,
+  which every birth requires and the core does not have
+  ([ADR-0039](docs/adr/0039-fertility-v1.md)). The first is a mechanism somebody can build; the second
+  is a decision nobody has taken, and it is the one blocking the rule.
 - **Death is one deliberate act too, not a mortality rule.** `recordLogicalDeath` commits the
   terminal dead record and its one fact for a person the model was told to kill; nothing calls it on
   a cadence, and no age, lifespan, health or cause is consulted. Lifespan distributions, aging

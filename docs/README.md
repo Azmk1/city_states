@@ -62,13 +62,17 @@ why no rule is registered) · contracts in
 [0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md),
 [0036](adr/0036-human-time.md) (what a day, a year and an age are),
 [0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean),
-[0038](adr/0038-demographic-seam.md) (how a rule decides a birth or a death without owning mutation) · the
+[0038](adr/0038-demographic-seam.md) (how a rule decides a birth or a death without owning mutation),
+[0039](adr/0039-fertility-v1.md) (what fertility V1 would be, and the two prerequisites its own research
+earned — **no fertility policy exists or may be written yet**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`.
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`;
+the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`
+(harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign B — household formation, splitting and dissolution are its
@@ -141,7 +145,8 @@ before it is written, and must not scan all identities · the existing subsystem
 (a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) · **if the
 rule decides a birth or a death**, [ADR-0038](adr/0038-demographic-seam.md): it observes and proposes
 through `SimulationContext.demography()` and the canonical transaction commits, so it never touches a
-person, a count, a household or the history directly ·
+person, a count, a household or the history directly — and if it is a **fertility** rule,
+[ADR-0039](adr/0039-fertility-v1.md) says what it may read and which prerequisites are still outstanding ·
 [PERFORMANCE.md](PERFORMANCE.md) · [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
 
 **Working on history.**
