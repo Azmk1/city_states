@@ -276,10 +276,10 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT.** *Thesis:* a civilization that cannot add or lose a person on its own is a
-diorama. This campaign gives the model the two things a birth-and-death rule needs that it does not
-have — a human meaning for time and a substrate for a life — and then makes birth and death *rules*
-instead of operator acts.
+**Status: ACTIVE / CURRENT; A0 `COMPLETE / FROZEN`; A1 is the frontier.** *Thesis:* a civilization that
+cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
+rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
+birth and death *rules* instead of operator acts.
 
 **Why it is in Roadmap II, and first.** Everything else in this era is a *pressure*, and a pressure that
 cannot change who exists is only a number. Scarcity that cannot kill or displace anyone
@@ -291,8 +291,8 @@ need, and the substrate they all read.
 
 | Slice | Purpose | Status |
 | --- | --- | --- |
-| A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | KNOWN ENOUGH TO IMPLEMENT (documentation only) |
-| A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | KNOWN ENOUGH TO IMPLEMENT (a decision, not research) |
+| A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | `COMPLETE / FROZEN` — documentation only; [§12](#12-repository-knowledge-architecture-v1) records what it built and what it refused to |
+| A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT (a decision, not research) |
 | A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | KNOWN ENOUGH TO IMPLEMENT |
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | KNOWN ENOUGH TO IMPLEMENT |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
@@ -781,6 +781,48 @@ cross-references what exists, and where it finds a stale claim it fixes only nav
 it does not deserve a campaign. It is also not blocking A1: if A0 has not run when A1 begins, A1 still
 begins. Its place is "do this before the repository grows again", which is now.
 
+### A0 as built
+
+`COMPLETE / FROZEN`. Three artefacts and two refusals, and the refusals are the part worth recording,
+because a knowledge architecture fails by growing rather than by being wrong:
+
+| Artefact | What it is | Why it is not a new source of truth |
+| --- | --- | --- |
+| [docs/README.md](README.md) | The router: the five kinds of document kept apart, one task-shaped route per kind of work, the intended reading order, and one line per document in the repository | It links and never restates; where it named the same fact twice, that would be the defect it is meant to catch |
+| [docs/adr/README.md](adr/README.md) | The ADR index: one routing line per decision, all 35 present exactly once, plus a supersession map | It quotes each record's own title and status and settles nothing; the ADR remains the authority |
+| [docs/OWNERSHIP.md](OWNERSHIP.md) | The contract layer: 17 domains with what each owns and does not own, and nine cross-domain boundaries | It states ownership, not behaviour. Behaviour stays in [SIMULATION.md](SIMULATION.md) |
+
+**Refused, with reasons rather than silence.** No per-module documents: the domains in `OWNERSHIP.md`
+already cover every domain, and the glue's own classes are listed one line each in
+[ARCHITECTURE.md](ARCHITECTURE.md#the-shape-of-the-thing) — a directory does not earn a document by
+existing. No local `AGENTS.md` files either: the root file's laws are global and checkable, and no
+directory has invariants that are both unique to it and not already recorded in its owning ADR. If one
+later does, that is when it earns one.
+
+**Deliberately not built**, and this is the falsification test A0 set itself: no YAML or JSON manifests,
+no machine-readable dependency graph, no doc parser, no validation tooling, and no physical
+reorganization — no packages moved, no modules split, no Markdown relocated, no ADR renamed. Markdown is
+enough until a real machine consumer earns something more structured, and a directory is not a machine
+consumer.
+
+**What it corrected.** Two claims that directly contradicted frozen truth, both in
+[ARCHITECTURE.md](ARCHITECTURE.md): the assertion that the population pass still rebuilt its snapshots
+in a fixed order, and the assertion that nothing reconciled the aggregate with the identities and that
+which one is authoritative was still undecided. Both had been true before E4.3 and were false after it.
+No ADR conclusion was rewritten; the affected records already carry their own E4.3 notes.
+
+**How the routing was tested rather than asserted.** Six representative tasks — change birth semantics,
+work on household formation, change food allocation, investigate save latency, modify projection, add a
+migration rule — were walked starting only from the router. Five gaps came out of it and all five were
+then fixed in the router: the demographic route did not say the history rule constrains which occurrences
+may become facts; the household route did not say that formation is unauthorized until this era's
+Campaign B exists; the latency route did not name the durability contract whose two operating modes have
+completely different costs; the frozen-surface warning was implicit instead of stated once for all
+routes; and the "adding a new rule" route did not require establishing that a rule is authorized before
+designing it. **A route that needs a document it does not name is a defect, not a user error** — which is
+the property that makes this section testable at all, and why it is recorded here rather than in the
+router.
+
 ## 13. What would falsify this roadmap
 
 Recorded so a later reader can check whether this document was *right* rather than merely confident, and
@@ -857,13 +899,14 @@ stays short: one row per verified checkpoint, in the order they land.
 
 | # | Commit | Delivered | Slice |
 | ---: | --- | --- | --- |
-| 1 | *(stamped by the next revision that touches this file)* | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
+| 1 | `6a9ba4a` | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
+| 2 | *(stamped by the next revision that touches this file)* | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
-commit's hash, and a commit's hash cannot be written into a file that commit contains, so row 1 is
+commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is
 stamped by the revision after it — exactly as Roadmap I's [row 41](ROADMAP.md#appendix-a--the-reconstruction-every-checkpoint-by-campaign-and-slice)
-was stamped by the revision after the freeze. A reader looking for this checkpoint's hash before then
-finds it in the repository's history.
+was stamped by the revision after the freeze. A reader looking for the newest checkpoint's hash before
+then finds it in the repository's history.
 
 ---
 

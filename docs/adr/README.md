@@ -1,0 +1,93 @@
+# Architecture decision records
+
+Why this repository is the way it is, as of the day each decision was made. **An ADR is not edited.**
+When a decision is overturned or narrowed, the record stays and gains a note saying who superseded it and
+when — because the *reasoning that was wrong* is as valuable as the reasoning that survived.
+
+This index exists for routing: find the decision that constrains the thing you are about to change,
+without reading 35 records. It does not restate any of them.
+
+**Where an ADR sits next to the other documents.** An ADR answers *why*, and as of *when*. It is not a
+description of current behaviour — that is [SIMULATION.md](../SIMULATION.md) — and it is not the boundary
+between two owners — that is [OWNERSHIP.md](../OWNERSHIP.md). If current behaviour and an ADR disagree
+about *what the code does*, the current document is wrong; if they disagree about *what should happen*,
+the ADR is authoritative and the code is wrong.
+
+## The index
+
+| ADR | The decision, in one line | Status | Domain | Era |
+| --- | --- | --- | --- | --- |
+| [0001](0001-target-platform.md) | Target Minecraft 26.2 on NeoForge: exactly one version, and moving is a deliberate port rather than an automatic upgrade | accepted | Platform | I / A |
+| [0002](0002-module-boundaries.md) | A Minecraft-free simulation core with a thin glue module, enforced by a build check that scans the compiled core | accepted | Kernel | I / A |
+| [0003](0003-persistence.md) | Versioned, forward-only persistence from the first schema: every file names its version, and every migration invents nothing | accepted | Persistence | I / A |
+| [0004](0004-settlements.md) | A settlement is identity, name, founding time and place — and nothing else; ids are `max(existing) + 1` | accepted | Settlements | I / A |
+| [0005](0005-dimension-aware-locations.md) | A location carries its dimension, added as soon as a system cared | accepted | Settlements | I / A |
+| [0006](0006-world-history.md) | World history is a record of facts, not a log to rebuild state from; ordinary state changes are not facts | accepted (one decision superseded in part, 2026-09-25) | History | I / A |
+| [0007](0007-population.md) | Population is a settlement field grown by a daily subsystem | **superseded in part** — the growth rule by [0009](0009-subsistence-capacity.md), and the field's authority by [0035](0035-demographic-authority.md) | Demographics | I / A, closed by I / E |
+| [0008](0008-admin-commands.md) | Operator commands are glue over the simulation, and nothing else: gamemaster-gated, read-and-call, never a second writer | accepted | Operator surface | I / A |
+| [0009](0009-subsistence-capacity.md) | Subsistence capacity is an abstract settlement field that bounds population at the daily step | accepted; **the bounding superseded in part (E4.3)** — the field, its bounds, its drift and its ownership stand | Settlements | I / A |
+| [0010](0010-deterministic-randomness.md) | Randomness is a stateless function of the persisted seed, a stream, the tick and a subject's id — no cursor, no static state, no clock | accepted | Kernel | I / A |
+| [0011](0011-building-projection.md) | A building is a logical fact; its blocks are a bounded, conservative, additive projection that never destroys | accepted | Buildings | I / C |
+| [0012](0012-logical-construction.md) | A building is finished when the simulation says so, not when its blocks appear | accepted | Construction | I / C |
+| [0013](0013-batched-projection-apply.md) | One poll decides every building and commits once, so a projection's cost is flat in the world's size | accepted | Buildings | I / C, F |
+| [0014](0014-households.md) | A household is a persisted relation — membership and residence — not a place: one household per person, one settlement per household | accepted | Households | I / B |
+| [0015](0015-kinship.md) | Kinship is one canonical link per relation, owned by the lower id, with no lifecycle | accepted | Kinship | I / B |
+| [0016](0016-temporal-identity.md) | A birth is a stored tick and an age is a subtraction: only ticks are stored, so giving time a human meaning later rewrites nobody | accepted (one consequence superseded in part, 2026-09-25) | Persons | I / B |
+| [0017](0017-birth-transaction.md) | A birth is one transaction that writes a person, two parents, a household and one historical fact | accepted | Persons | I / B, E |
+| [0018](0018-logical-death.md) | Logical death is a domain operation with nothing to fence: one terminal dead record, one fact, and a fenced physical path that can only match it | accepted | Persons | I / B, E |
+| [0019](0019-semantic-person-location.md) | A person's semantic location is one closed logical reference, resolvable with nothing loaded, and terminal at death | accepted | Location | I / B |
+| [0020](0020-occupation.md) | A person holds one occupation with an optional logical workplace, and labor is derived from people rather than stored | accepted | Occupation | I / C |
+| [0021](0021-work-routine.md) | A person follows a daily routine derived from the clock, committed as one whole-world batch at the phase boundary | accepted | Routine | I / C |
+| [0022](0022-resource-ledger.md) | A settlement owns a ledger of integral quantities with exact arithmetic and refusals that leave the world untouched | accepted | Resources | I / D |
+| [0023](0023-food-production.md) | A settlement harvests food autonomously, from living labor bounded by capacity, as one whole-world batch | accepted | Food | I / D |
+| [0024](0024-household-consumption.md) | One unit of food per living household member per day, paid from the settlement's pool, never negative | accepted | Food | I / D |
+| [0025](0025-household-food-allocation.md) | Who went without: proportional allocation with a stated largest-remainder tie-break, exact in `long` arithmetic, persisted nowhere | accepted | Food | I / D |
+| [0026](0026-household-food-security.md) | A household remembers the last day's demand and allocation and its consecutive shortage streak | accepted | Households | I / D |
+| [0027](0027-shortage-episodes.md) | A shortage's depth is knowable: demand and allocation summed over the current episode, and unknown where it is unknown | accepted | Households | I / D |
+| [0028](0028-settlement-food-stress.md) | A settlement can report how many households are short and how many living people that reached, derived on demand | accepted | Food | I / D |
+| [0029](0029-demographic-coverage.md) | The two statements about who is present are reported beside each other with their exact signed gap, never clamped and never reconciled | accepted; **the premise it exposed was resolved by [0035](0035-demographic-authority.md)** | Demographics | I / E |
+| [0030](0030-identity-scale-and-demographic-authority.md) | What one identity costs at 10k/100k/1M, and the conditions under which universal identity is affordable | proposed — research note; **its central question was answered by [0035](0035-demographic-authority.md)** | Demographics | I / E |
+| [0031](0031-persistence-scale.md) | What one save actually rewrites, the thresholds at which the whole-file format stops being acceptable, and the successor format's trigger | proposed — research note (the successor format is not implemented) | Persistence | I / F |
+| [0032](0032-save-stall.md) | The save stall can leave the server thread: a frozen generation, a bounded worker and an atomic-rename commit | accepted; implemented by [0033](0033-prepared-monolithic-persistence.md) | Persistence | I / F |
+| [0033](0033-prepared-monolithic-persistence.md) | Prepared monolithic persistence: capture on the server thread, prepare on one worker, promote at the flush, with a reported synchronous fallback | accepted (implemented 2026-09-27) | Persistence | I / F |
+| [0034](0034-cohort-identity-creation.md) | Cohort identity creation: one commit for a cohort, all-or-none, and no history invented for the identities it creates | accepted (engine infrastructure; the demographic policy that will use it is not decided) | Demographics | I / E |
+| [0035](0035-demographic-authority.md) | **The living identities are the population**, and the aggregate is a derived compatibility count of them — with the era's declared target scale | accepted, **implemented** (E4.2) and **complete** (E4.3) | Demographics | I / E |
+
+**All 35 are listed exactly once**, and none is summarised beyond what its own title and status say.
+Nothing here may be used to settle a question the ADR itself settles: open the record.
+
+## Who superseded whom
+
+Read this before trusting an older record's present tense. A superseded ADR is not deleted — it is
+narrowed, and this is where that is recorded.
+
+| Record | What changed | By |
+| --- | --- | --- |
+| [0006](0006-world-history.md) | One decision superseded in part (2026-09-25) | a later history decision |
+| [0007](0007-population.md) | Its unconditional `+1` per day | [0009](0009-subsistence-capacity.md) |
+| [0007](0007-population.md) | The field's authority: a count is now a projection of the identities | [0035](0035-demographic-authority.md) |
+| [0009](0009-subsistence-capacity.md) | Capacity no longer bounds population at a daily step; the field, bounds, drift and ownership stand | [0035](0035-demographic-authority.md) (E4.3) |
+| [0016](0016-temporal-identity.md) | The "a birth is not yet history" consequence — a birth now records one fact | [0017](0017-birth-transaction.md) |
+| [0029](0029-demographic-coverage.md) | The two-statement premise it made visible was decided, not left open | [0035](0035-demographic-authority.md) |
+| [0030](0030-identity-scale-and-demographic-authority.md) | Its central question | [0035](0035-demographic-authority.md) |
+| [0031](0031-persistence-scale.md) | Its named successor format is still deferred; the stall it measured was removed instead | [0032](0032-save-stall.md), [0033](0033-prepared-monolithic-persistence.md) |
+| [0032](0032-save-stall.md) | Its recommendation | [0033](0033-prepared-monolithic-persistence.md) |
+
+Also in the same class, and easy to misread as live: several records describe `PopulationSubsystem` and
+`Settlements.applyDailyPopulationStep()` in the present tense, because they were written while it
+existed. **It was retired in E4.3** ([0035](0035-demographic-authority.md)); each affected record carries
+its own later note.
+
+## When a new ADR is written
+
+When a decision is architectural in the sense that matters here: it changes an ownership boundary, a
+persisted shape, a determinism or scheduling rule, a contract in [OWNERSHIP.md](../OWNERSHIP.md), or it
+would be expensive to reverse. A decision that is a detail of an existing decision belongs in that
+record's consequences, not in a new file.
+
+**Roadmap II has no ADRs yet, and that is correct:** its first slices owe a decision each — starting with
+`Roadmap II / Campaign A` A1, the human meaning of a tick — and until one of those decisions exists, the
+era is authorized but undecided, which is what [ROADMAP-II.md](../ROADMAP-II.md) says.
+
+The template is the shape every record here already uses: **Status · Date · Context · Decision ·
+Consequences**, with an explicit note when it supersedes or is superseded by another.

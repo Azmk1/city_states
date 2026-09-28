@@ -1,0 +1,210 @@
+# Documentation
+
+**This is the router.** It exists so that a task can be started from the smallest set of documents that
+carry the truth for it, instead of by reading the repository. It does not summarise the project; it
+points at whoever does.
+
+If you are an agent: read root [AGENTS.md](../AGENTS.md) for the hard rules, then the roadmap of the
+era you are working in for what is authorized, then come back here and take one route.
+
+## The five kinds of document
+
+These are kept apart deliberately. Mixing them is how a repository starts lying: a *decision* that gets
+edited to match today's code stops recording why the code is the way it is, and a *current* document
+that is never updated silently becomes history.
+
+| Kind | What it is | How it changes | Where it lives |
+| --- | --- | --- | --- |
+| **LAW** | A project-wide invariant. Rarely changes, and never quietly. | By a decision that says so | [AGENTS.md](../AGENTS.md), [ARCHITECTURE.md](ARCHITECTURE.md) §Principles, [README.md](../README.md) §Invariants |
+| **CONTRACT** | The boundary between two owners: who holds truth, what each side may observe and mutate, what neither owns. | By a decision, recorded | [OWNERSHIP.md](OWNERSHIP.md), [PERSISTENCE.md](PERSISTENCE.md) §Who owns what, [MATERIALIZATION.md](MATERIALIZATION.md) |
+| **DECISION** | Why something is the way it is, as of the day it was decided. | Never edited. Superseded, with a note | [adr/](adr/) — see the [ADR index](adr/README.md) |
+| **CURRENT IMPLEMENTATION** | What the code does today, subsystem by subsystem. | Every slice that changes it | [SIMULATION.md](SIMULATION.md), [PERFORMANCE.md](PERFORMANCE.md), [TESTING.md](TESTING.md), [PERSISTENCE.md](PERSISTENCE.md) |
+| **ROADMAP** | What work is authorized, in what order, and what it must prove. | When a campaign or era moves | [ROADMAP-II.md](ROADMAP-II.md) — the active era; [ROADMAP.md](ROADMAP.md) — Roadmap I, `COMPLETE / FROZEN` |
+
+Rule of thumb: **a document that answers "why" is a decision and is not edited; a document that answers
+"what happens now" is current and *must* be edited when it stops being true.** When the two disagree,
+the ADR wins and the current document is the bug.
+
+## The era, always
+
+| | |
+| --- | --- |
+| Roadmap I — Foundation of a Living World | `COMPLETE / FROZEN`; [ROADMAP.md](ROADMAP.md). Closed by default; reopening needs evidence of a defect, a broken invariant, a scalability failure, a persistence failure, or a later subsystem proving the abstraction insufficient. |
+| Roadmap II — Living Civilization | `ACTIVE`; [ROADMAP-II.md](ROADMAP-II.md). Campaign A (`The Demographic Turn`) is `CURRENT`. **Which slice is the frontier is said there and not here** — a status written in two places is a status that disagrees with itself eventually. Work outside the active era's campaigns is `NOT AUTHORIZED`: check §9 and §11 of that file before designing anything. |
+
+Campaign letters restart per era and are **always era-qualified**: `Roadmap II / Campaign C`, never a
+bare "Campaign C".
+
+## Routes
+
+Each route names the smallest set that carries the truth for that work. Start at the top of the route
+and stop when your question is answered.
+
+**One warning that applies to all of them.** Most of this system is a `COMPLETE / FROZEN` Roadmap I
+surface — population authority, the ledger's arithmetic, the harvest and allocation rules, projection,
+the persistence pipeline. A change to one of those is a *reopening*, and
+[ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens) lists the only five
+things that justify one. Find out whether your change is a reopening before you start, not after the
+tests pass.
+
+**Working on demographic lifecycle — who exists, births, deaths, ageing, population.**
+→ [ROADMAP-II.md](ROADMAP-II.md) Campaign A (this is where such work is authorized) ·
+[SIMULATION.md](SIMULATION.md#the-authoritative-population) · [SIMULATION.md](SIMULATION.md#person) ·
+[§Birth](SIMULATION.md#birth) · [§Logical death](SIMULATION.md#logical-death) ·
+[§Temporal identity](SIMULATION.md#temporal-identity) · contracts in
+[OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) ·
+[ADR-0006](adr/0006-world-history.md) (which occurrences may be facts),
+[0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md),
+[0018](adr/0018-logical-death.md), [0030](adr/0030-identity-scale-and-demographic-authority.md),
+[0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md) ·
+`SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
+`PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `PersonCohortTest`.
+
+**Working on households, families and kinship.**
+→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B — household formation, splitting and dissolution are its
+work and **are not authorized yet**; what exists today is membership and kinship storage only ·
+[SIMULATION.md §Household](SIMULATION.md#household) · [§Kinship](SIMULATION.md#kinship) ·
+[OWNERSHIP.md](OWNERSHIP.md#households-and-kinship) ·
+[ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md) ·
+`HouseholdsTest`, `KinshipTest`, `BirthTest`; `MeasureKinshipCostTest`.
+
+**Working on food, resources, shortage or food security.**
+→ [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§Resources](SIMULATION.md#resources) ·
+[§`food-production`](SIMULATION.md#food-production--every-in-game-day) ·
+[§`household-consumption`](SIMULATION.md#household-consumption--every-in-game-day) ·
+[OWNERSHIP.md](OWNERSHIP.md#food-and-resources) · [MATERIALIZATION.md](MATERIALIZATION.md) for what is
+deliberately not physical · [ADR-0022](adr/0022-resource-ledger.md)–[0028](adr/0028-settlement-food-stress.md) ·
+`FoodProductionTest`, `HouseholdConsumptionTest`, `HouseholdFoodAllocationTest`,
+`HouseholdFoodSecurityTest`, `FoodSecurityTest`, `ResourceLedgerTest`, `ResourceAccountingTest`,
+`SettlementFoodStressTest`; `MeasureFoodProductionCostTest` and the four harnesses beside it.
+
+**Working on buildings, construction, occupation or routine.**
+→ [SIMULATION.md §Building](SIMULATION.md#building) [§Construction](SIMULATION.md#construction) ·
+[ADR-0011](adr/0011-building-projection.md), [0012](adr/0012-logical-construction.md),
+[0013](adr/0013-batched-projection-apply.md), [0020](adr/0020-occupation.md),
+[0021](adr/0021-work-routine.md) · `BuildingConstructionTest`, `BuildingProjectionTest`,
+`BuildingProjectionBatchTest`, `BuildingsTest`, `OccupationTest`, `WorkRoutineTest`,
+`MeasureWorkRoutineCostTest`.
+
+**Working on persistence — the save file, load path, schema, or save latency.**
+→ [PERSISTENCE.md](PERSISTENCE.md) end to end (it is the runbook, not background reading) ·
+[ADR-0003](adr/0003-persistence.md), [0031](adr/0031-persistence-scale.md),
+[0032](adr/0032-save-stall.md), [0033](adr/0033-prepared-monolithic-persistence.md) ·
+`SimulationDataCodecTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`,
+`SimulationPersistenceServiceTest`, `PreparedSaveFileTest` ·
+[TESTING.md §Scale measurements](TESTING.md#scale-measurements) and the five `Measure*` persistence
+harnesses in `neoforge/src/test/java/com/citystates/neoforge/persistence/`.
+
+**Investigating a slow server tick, a stall, or a benchmark.**
+→ [PERFORMANCE.md](PERFORMANCE.md) §The maturity rule first — no optimization without a measurement on
+this workload · [§Running the harnesses](PERFORMANCE.md#running-the-harnesses) ·
+[TESTING.md §Scale measurements](TESTING.md#scale-measurements) ·
+[ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract) for the budget a number is judged against ·
+[PERSISTENCE.md §The durability contract](PERSISTENCE.md#the-durability-contract) if the stall is on the
+flush path, because its two operating modes have very different costs and only one of them is the
+target.
+
+**Working on Minecraft projection, materialization, or the core↔glue boundary.**
+→ [MATERIALIZATION.md](MATERIALIZATION.md) · [ARCHITECTURE.md](ARCHITECTURE.md) §The shape of the thing ·
+[OWNERSHIP.md](OWNERSHIP.md#simulation--minecraft) ·
+[ADR-0002](adr/0002-module-boundaries.md), [0011](adr/0011-building-projection.md),
+[0019](adr/0019-semantic-person-location.md) · `PersonInterestTest`,
+`PersonProjectionMetadataTest`, `BuildingSummaryTest`, `HouseholdSummaryTest` ·
+[TESTING.md §In-game tests](TESTING.md#in-game-tests-the-physical-person-death-boundary) ·
+[PERSISTENCE.md](PERSISTENCE.md) if a projection touches storage.
+
+**Working on the simulation kernel — the clock, ticks, cadence, subsystem registration, randomness.**
+→ [SIMULATION.md §The shape](SIMULATION.md#the-shape) [§The clock](SIMULATION.md#the-clock)
+[§Subsystems](SIMULATION.md#subsystems) [§Randomness](SIMULATION.md#randomness) ·
+`Subsystem` in `simulation/src/main/java/com/citystates/simulation/Subsystem.java` ·
+[ADR-0010](adr/0010-deterministic-randomness.md), [0013](adr/0013-batched-projection-apply.md) ·
+`WorldSimulationTest`, `SimulationRandomTest`, `SimulationSnapshotTest`, `WorldCompositionTest`.
+
+**Adding a new rule, subsystem or scheduled pass.**
+→ first establish that a rule may exist at all: [ROADMAP-II.md](ROADMAP-II.md) Campaign A owns births,
+deaths and ageing, B households, C needs and their consequences, D work and production, E movement,
+F ownership and exchange, G growth and construction — and a rule outside them, or marked `R&D FIRST`, is
+`NOT AUTHORIZED` ([§9](ROADMAP-II.md#9-research-what-must-not-be-implemented-before-rd),
+[§11](ROADMAP-II.md#11-not-authorized-by-roadmap-ii-absent-evidence)) · then
+[ROADMAP-II.md](ROADMAP-II.md) §5 laws 2, 8 and 11 — a new rule states its cadence and granularity
+before it is written, and must not scan all identities · the existing subsystems as the pattern
+(a coarse `intervalTicks()`, a declared `order()` on a shared boundary, one batched commit) ·
+[PERFORMANCE.md](PERFORMANCE.md) · [TESTING.md](TESTING.md#the-harnesses-assertions-audited).
+
+**Working on history.**
+→ [SIMULATION.md §History](SIMULATION.md#history) · [ADR-0006](adr/0006-world-history.md) · the
+"ordinary state changes are not history facts" law in [AGENTS.md](../AGENTS.md) ·
+`WorldHistoryTest`, `SettlementFoundedTest`.
+
+**Working on settlements or world positions.**
+→ [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§`WorldPosition`](SIMULATION.md#worldposition) ·
+[ADR-0004](adr/0004-settlements.md), [0005](adr/0005-dimension-aware-locations.md) ·
+`SettlementsTest`, `SettlementTest`, `WorldPositionTest`, `WorldDimensionTest`.
+
+**Working on operator commands, diagnostics, or running a server.**
+→ [README.md §Server commands](../README.md#server-commands) for the surface and §Build, test, run for
+the workflow · [ADR-0008](adr/0008-admin-commands.md) · `SimulationCommandsTest` ·
+`neoforge/src/gametest/` for the in-game layer.
+
+**Designing, freezing or reopening roadmap work.**
+→ [ROADMAP-II.md](ROADMAP-II.md) for the active era · [ROADMAP.md](ROADMAP.md) §8 for the only reasons a
+frozen surface reopens · [AGENTS.md](../AGENTS.md) · and, before proposing a new campaign, this file's
+own rule that a campaign is a causal concern and never a feature name.
+
+**I have a concept, not a task** — "who may mutate this?", "what owns this?" — go to
+[OWNERSHIP.md](OWNERSHIP.md), the domain and contract map.
+
+## The agent context workflow
+
+The intended reading order for any task in this repository is:
+
+```
+AGENTS.md                     global laws, short and checkable
+      ↓
+the active era's roadmap      what is authorized right now, and what would falsify it
+      ↓
+one route above               the domain's current documentation
+      ↓
+OWNERSHIP.md                  the contract that domain sits in — what it may and may not mutate
+      ↓
+the ADRs the route names      why, for the parts you are about to change
+      ↓
+the tests and harnesses       what will tell you that you were wrong
+```
+
+That is deliberately five steps and not one file. The thing to avoid is the other direction: reading
+the whole repository, or reading an ADR's reasoning to answer a question about current behaviour. If a
+step's document does not answer your question, the gap is a documentation defect worth fixing in the
+same change — that is what this file is for.
+
+## The documents, one line each
+
+| Document | Kind | What it is for |
+| --- | --- | --- |
+| [AGENTS.md](../AGENTS.md) | LAW | The hard rules, as a table, short enough to hold in mind. The root authority for invariants. |
+| [ROADMAP-II.md](ROADMAP-II.md) | ROADMAP | The active era: thesis, the capability audit it starts from, campaigns, exit gate, research boundary, non-authorization. |
+| [ROADMAP.md](ROADMAP.md) | ROADMAP | Roadmap I, frozen: campaigns, slices, laws, exit gate, freeze record, and the reopening rule every later era inherits. |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | LAW | Principles and status labels: what is current, what is north star, what is deliberately absent. |
+| [SIMULATION.md](SIMULATION.md) | CURRENT IMPLEMENTATION | The world model as it exists, subsystem by subsystem. |
+| [OWNERSHIP.md](OWNERSHIP.md) | CONTRACT | The domains, what each owns and does not own, and the cross-domain boundaries. |
+| [MATERIALIZATION.md](MATERIALIZATION.md) | CONTRACT | What may be physical, how projection works, and the north star's constraints. |
+| [PERSISTENCE.md](PERSISTENCE.md) | CONTRACT + CURRENT | The schema, the durability contract, the runbook and the failure policy. |
+| [PERFORMANCE.md](PERFORMANCE.md) | CURRENT IMPLEMENTATION | What has been measured, on what, and the rule that keeps it honest. |
+| [TESTING.md](TESTING.md) | CURRENT IMPLEMENTATION | The verification layers, the invariants they defend, and what they have caught. |
+| [adr/README.md](adr/README.md) | DECISION | The ADR index: one routing line per decision, so the right one can be found. |
+| [provenance.md](provenance.md) | LAW | Where any copied idea or code came from, with its licence. |
+| [research/large-scale-simulation.md](research/large-scale-simulation.md) | (research) | Candidate techniques. Not policy, and not a commitment. |
+
+## What this file is not
+
+- Not a summary of the project — [README.md](../README.md) is the front door and
+  [ARCHITECTURE.md](ARCHITECTURE.md) is the map.
+- Not a second copy of anything. Every route links; none restates.
+- **Not in competition with the two other places a document is listed.** Each list answers a different
+  question and none of them is a copy of another: the [root README](../README.md#layout) shows *where a
+  file lives on disk*, [ARCHITECTURE.md](ARCHITECTURE.md#how-the-documents-relate) says what each
+  document's *scope* is, and the table above says what *kind* of document it is and what it is for. If
+  the same fact ever appears in two of them as a fact rather than a facet, one of them is a bug and this
+  file is where that gets reported.
+- Not a manifest, a generator or a validation tool. Markdown is enough until a real machine consumer
+  earns something more structured.

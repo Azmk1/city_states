@@ -1,0 +1,155 @@
+# Ownership
+
+Who owns what, and where the boundaries are. This is the repository's **CONTRACT** layer: for each
+domain, the truth it holds; and for each pair of neighbours, who owns truth, what each side may observe,
+what each side may mutate, and what neither owns.
+
+It does not describe behaviour — that is [SIMULATION.md](SIMULATION.md) — and it does not argue a
+decision — that is the [ADRs](adr/README.md). Where this file and an ADR disagree, the ADR wins and this
+file is a bug.
+
+Two things make the table below usable rather than decorative:
+
+- **"Owns" names the one place a fact lives.** If you are about to store a second copy of something in
+  that column, stop: the existing copy is the truth and the second one is the bug.
+- **"Does not own" is not a wish list.** It is the precise direction a change must not drift in. Most
+  real defects in this repository have been one column of this table being violated quietly.
+
+## The domains
+
+| Domain | Owns (canonical truth) | Does **not** own | Governing document | Decisions | Where it is proved |
+| --- | --- | --- | --- | --- | --- |
+| **Simulation kernel, clock and scheduling** | The tick counter, `SimulationTime`, the registered subsystem list, the cadence (`intervalTicks`) and ordering (`order()`) contract, `SimulationRandom` as a function of the persisted seed | Any domain rule; any persistence or durability decision; anything Minecraft knows; any wall clock | [SIMULATION.md §The shape](SIMULATION.md#the-shape), [§The clock](SIMULATION.md#the-clock), [§Subsystems](SIMULATION.md#subsystems), [§Randomness](SIMULATION.md#randomness) | [0002](adr/0002-module-boundaries.md), [0010](adr/0010-deterministic-randomness.md) | `WorldSimulationTest`, `SimulationRandomTest`, `SimulationSnapshotTest`, `WorldCompositionTest` |
+| **Settlements** | Settlement identity and id allocation (`max(existing) + 1`), name, founding tick, `WorldPosition`, subsistence capacity, the resource ledger, the *storage* of the compatibility population field | Who exists (the identities own that); who lives where; what a place can sustain for a real reason; rename, move, merge or destruction (no owner exists) | [SIMULATION.md §Settlement](SIMULATION.md#settlement), [§`WorldPosition`](SIMULATION.md#worldposition) | [0004](adr/0004-settlements.md), [0005](adr/0005-dimension-aware-locations.md), [0009](adr/0009-subsistence-capacity.md), [0022](adr/0022-resource-ledger.md), [0035](adr/0035-demographic-authority.md) | `SettlementsTest`, `SettlementTest`, `SettlementFoundedTest`, `WorldPositionTest`, `WorldDimensionTest` |
+| **Persons and identity** | `Person`: id, name, settlement, liveness, projection epoch and flag, parents, canonical spouse, birth tick, semantic location, occupation | Whether anyone is born, dies, ages or moves (no policy exists); the settlement's count (derived); the entity (a projection) | [SIMULATION.md §Person](SIMULATION.md#person), [§Temporal identity](SIMULATION.md#temporal-identity), [§Kinship](SIMULATION.md#kinship), [§Birth](SIMULATION.md#birth), [§Logical death](SIMULATION.md#logical-death) | [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md) | `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `KinshipTest`, `PersonCohortTest` |
+| **Demographics and population authority** | The invariant that a settlement's population *is* its living identities; the load-time reconciliation; the authoritative queries; the one commit shape that moves a count beside a person | Any demographic policy (fertility, mortality, migration, ageing — none is authorized); the compatibility field's codec representation; the coverage view's arithmetic | [SIMULATION.md §The authoritative population](SIMULATION.md#the-authoritative-population) | [0029](adr/0029-demographic-coverage.md), [0030](adr/0030-identity-scale-and-demographic-authority.md), [0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md) | `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`, `DemographicCoverageTest` |
+| **Households** | Household identity, membership and exclusivity (one household per person, one settlement per household), an optional home building, food-security memory | Food (the settlement's ledger owns it); kinship links (the person owns them); formation, splitting and dissolution (no policy exists) | [SIMULATION.md §Household](SIMULATION.md#household), [§A household remembers](SIMULATION.md#a-household-remembers-what-it-was-given) | [0014](adr/0014-households.md), [0026](adr/0026-household-food-security.md), [0027](adr/0027-shortage-episodes.md) | `HouseholdsTest`, `HouseholdFoodSecurityTest`, `FoodSecurityTest`, `HouseholdSummaryTest` |
+| **Kinship** | Parent links, and one canonical spouse per pair with a deterministic orientation (the lower id owns it) | Any lifecycle — no divorce, widowhood transition, adoption or second marriage; household membership; history facts | [SIMULATION.md §Kinship](SIMULATION.md#kinship) | [0015](adr/0015-kinship.md) | `KinshipTest`, `BirthTest` |
+| **Semantic location** | The one closed location per person, and its resolution (`AT_SETTLEMENT`, `AT_HOME`, `AT_WORK`) | Physical position (a projection); travel or in-transit state (does not exist); height or extent | [SIMULATION.md §Person](SIMULATION.md#person) | [0019](adr/0019-semantic-person-location.md), [0021](adr/0021-work-routine.md) | `SemanticLocationTest`, `WorkRoutineTest` |
+| **Occupation** | One role per person and an optional logical workplace | Labour totals (derived from people, never stored); who is assigned what (no rule exists); wages, skills, hiring, production | [SIMULATION.md §Person](SIMULATION.md#person) | [0020](adr/0020-occupation.md) | `OccupationTest` |
+| **Routine** | The daily phases derived from the clock, and the whole-world cohort commit at a phase boundary | Shift patterns, commute duration, what happens at work, per-role differences | [SIMULATION.md §Subsystems](SIMULATION.md#subsystems) | [0021](adr/0021-work-routine.md) | `WorkRoutineTest`, `MeasureWorkRoutineCostTest` |
+| **Buildings** | Building identity, kind, owning settlement, the logical construction state, and the projection's own state | The blocks themselves (a bounded projection); who lives there (a household's `home`); whether one should exist (no demand rule exists) | [SIMULATION.md §Building](SIMULATION.md#building), [§Construction](SIMULATION.md#construction) | [0011](adr/0011-building-projection.md), [0012](adr/0012-logical-construction.md), [0013](adr/0013-batched-projection-apply.md) | `BuildingsTest`, `BuildingConstructionTest`, `BuildingProjectionTest`, `BuildingProjectionBatchTest` |
+| **Construction** | The hourly advance of construction on simulated time, and the gate that holds projection until it completes | Materials, labour, cost or demand (nothing consumes anything to build); the projection itself | [SIMULATION.md §Construction](SIMULATION.md#construction) | [0012](adr/0012-logical-construction.md) | `BuildingConstructionTest`, `BuildingConstructionGameTest` |
+| **Resources** | The per-settlement ledger of integral quantities, its exact arithmetic, and its refusals that leave the world untouched | Who eats or spends (food and households own that); production (the harvest owns it); ownership below a settlement (does not exist); any physical item, stack or inventory | [SIMULATION.md §Resources](SIMULATION.md#resources) | [0022](adr/0022-resource-ledger.md) | `ResourceLedgerTest`, `ResourceAccountingTest` |
+| **Food** | The daily harvest formula, the flat per-member daily demand, the allocation rule and its tie-break, household food-security memory, the food-stress view | Any **consequence** — nothing hungers, sickens, dies, grows or shrinks because of a shortage; population (a projection); what a place can really support | [SIMULATION.md §`food-production`](SIMULATION.md#food-production--every-in-game-day), [§`household-consumption`](SIMULATION.md#household-consumption--every-in-game-day), [§A settlement sees its own shortage](SIMULATION.md#a-settlement-sees-its-own-shortage) | [0023](adr/0023-food-production.md)–[0028](adr/0028-settlement-food-stress.md) | `FoodProductionTest`, `HouseholdConsumptionTest`, `HouseholdFoodAllocationTest`, `HouseholdFoodSecurityTest`, `SettlementFoodStressTest` |
+| **History** | The append-only list of facts and the three fact types that exist | Ordinary state movement (a fact per tick or per drift is a bug); any state that can be *rebuilt* from history; reading history in parts (paging and an index are deferred) | [SIMULATION.md §History](SIMULATION.md#history) | [0006](adr/0006-world-history.md) | `WorldHistoryTest`, `SettlementFoundedTest` |
+| **Persistence** | The file and its schema version, the migrations, the durability contract, the prepared-save pipeline, the generation fence, and the load path | Any domain rule or business logic; the decision *when* to flush (the server lifecycle calls it); any authority over logical truth | [PERSISTENCE.md](PERSISTENCE.md) | [0003](adr/0003-persistence.md), [0031](adr/0031-persistence-scale.md), [0032](adr/0032-save-stall.md), [0033](adr/0033-prepared-monolithic-persistence.md) | `SimulationDataCodecTest`, `SimulationDataMigrationsTest`, `SimulationDataRoundTripTest`, `SimulationPersistenceServiceTest`, `PreparedSaveFileTest` |
+| **Projection and materialization** | Realising a logical object physically: projection epochs, block placement, conflict recording, and the player-interest policy that drives it | Any logical or demographic truth; whether an object exists; block removal beyond a declared projection; a position of record | [MATERIALIZATION.md](MATERIALIZATION.md) | [0011](adr/0011-building-projection.md), [0013](adr/0013-batched-projection-apply.md), [0019](adr/0019-semantic-person-location.md), [0021](adr/0021-work-routine.md) | `PersonInterestTest`, `PersonProjectionMetadataTest`, the [in-game tests](TESTING.md#in-game-tests-the-physical-person-death-boundary) |
+| **Operator surface and diagnostics** | The gamemaster-gated command tree, and the read-only derived views it prints | Any state of its own; any mutation that is not a domain operation it calls; any rule the simulation does not already have | [README.md §Server commands](../README.md#server-commands) | [0008](adr/0008-admin-commands.md) | `SimulationCommandsTest`, `BuildingSummaryTest`, `HouseholdSummaryTest` |
+
+## The contracts
+
+A contract is a boundary between two owners. Each one below states only the durable semantics: who owns
+truth, what each side may observe, what each side may mutate, and what neither owns.
+
+### Simulation ↔ Minecraft
+
+- **Truth is the core's.** `:simulation` holds the world model, the clock and every canonical record;
+  `:neoforge` holds adapters and wiring, and no simulation rule lives in it.
+- **The core may observe nothing physical.** `WorldView` is its only port, it is deliberately
+  collection-free so a global scan cannot be expressed, and `isChunkLoaded` uses `hasChunk`, which never
+  loads. No subsystem calls it at all today.
+- **The glue may mutate physical state, and only physically.** It projects blocks and entities, commits
+  the durable file, and translates a real entity death into one epoch-fenced logical death.
+- **Neither owns the other's answer.** No logical progression may depend on chunks, players, entities or
+  render distance, and no physical snapshot may be written back over a logical record.
+- Checked by `:simulation:checkNoMinecraftReferences` on `check`, and by
+  [ADR-0002](adr/0002-module-boundaries.md)'s rule that logic testable without a game lives in
+  `:simulation` or is in the wrong module.
+
+### People ↔ settlements and demographics
+
+- **The identities own who exists.** A settlement's population is a *projection* of its living `Person`
+  records; the stored count is compatibility storage, not authority.
+- **A settlement may observe** the identities that belong to it, and derives its count from them.
+- **Only three things may move a count**: the commits that create or kill a person, the cohort commit,
+  and the load-time reconciliation. Nothing else — and a change that would take a count below zero is
+  refused rather than clamped.
+- **The reconciliation owns the one compatibility boundary**: a file whose stored count disagrees with
+  its identities is corrected as it loads, reported per settlement, creating and deleting nobody.
+- **Neither owns demographic policy.** Nothing is born, dies, ages or moves on a cadence; that is
+  `Roadmap II / Campaign A`'s work and does not exist yet
+  ([ADR-0035](adr/0035-demographic-authority.md)).
+
+### Households and kinship
+
+- **A household owns membership; a person owns their links.** `Household.members` is the canonical
+  membership list, and kinship (parents, one spouse) lives on the `Person` record with a deterministic
+  orientation — the lower id owns the link.
+- **Exclusivity is a contract, not a convention.** A person belongs to at most one household, and a
+  household belongs to exactly one settlement; both are refused rather than reconciled.
+- **A household may observe** its members and its home building; it may not move a person in or out,
+  because no formation or dissolution rule exists.
+- **Neither owns food.** A household has a demand and a food-security memory of what it was allocated;
+  the settlement's ledger is what was actually spent.
+
+### Occupation ↔ routine and location
+
+- **Occupation owns one role and an optional workplace.** Labour is *derived* from living people and is
+  never stored, so there is nothing to keep in sync.
+- **Location owns one closed reference per person**, and the routine is what changes it: two phases
+  derived from the clock, committed as one whole-world batch at the boundary.
+- **A workplace is a building reference, and may never require that building to be loaded.** The work
+  location is a home location one reference shorter, deliberately.
+- **None of the three owns labour totals, shifts, commute time, or the physical person** — the last is
+  the projection's.
+
+### Food and resources
+
+- **The ledger owns quantities; food owns the rules that move them.** The harvest credits, consumption
+  debits, and both go through the same batched whole-world commit that is atomic as a whole.
+- **Resource arithmetic is exact and refusing**: an insufficient debit leaves the world untouched rather
+  than going negative, and that refusal is a contract every later economy-critical caller inherits.
+- **The ledger does not know who ate.** Allocation is derived on demand and persisted nowhere; what a
+  household keeps is its own memory of the result.
+- **Nothing owns a physical resource**: no item, stack, container or inventory is behind any of it.
+
+### Food ↔ households
+
+- **A household's demand is per living member**, and the settlement's pool pays it; the household
+  observes an allocation, never the ledger's internals.
+- **The order is checked, not assumed.** Production and consumption share the daily boundary and declare
+  consecutive `order()` values, so the world refuses to start if they are registered backwards rather
+  than quietly eating yesterday's harvest.
+- **A shortfall is not a failure.** It is recorded, summed over the episode and exposed as a view; no
+  consequence follows from it yet, and that refusal is the boundary Campaign C of `Roadmap II` exists to
+  change deliberately.
+
+### Persistence ↔ simulation
+
+- **The server thread owns canonical mutation; the file owns durability.** A capture is a frozen
+  generation — the clock, the seed and the list instances the collections already hold — and a worker may
+  only ever read one.
+- **The worker never owns truth.** It validates, encodes, compresses and writes a candidate; the server
+  thread promotes it at a flush, and an older candidate may never become authoritative over a newer
+  committed generation.
+- **Simulation rules never read the file.** Persistence is durability, not business logic: no gameplay
+  outcome may be decided by what is on disk.
+- **A whole logical operation is durable all-or-nothing**, and a save cannot capture a half-applied one,
+  because a transaction publishes by replacing whole immutable snapshots in one commit.
+- The full ownership table is [PERSISTENCE.md §Who owns what](PERSISTENCE.md#who-owns-what).
+
+### Projection ↔ canonical logical state
+
+- **Projection is one-way, additive and bounded.** It may make the world *look like* the model; it may
+  never become the model.
+- **A conflict is recorded, not resolved.** Whether a building's blocks and its logical record agree is a
+  question the documents answer explicitly rather than a bug to be silently repaired.
+- **An epoch fences every outcome.** A physical event applies to the projection it was observed in, or it
+  does not apply, so a stale entity can never kill a person who has since been projected again.
+- **No economic or resource side effect may live here.** If making the world look like the model changes
+  what the model can support, that belongs in the model, as a domain operation.
+
+## Why there are no per-module documents
+
+This was evaluated rather than assumed, and the answer was **no module documents**, for two reasons: the
+domain documentation above is *conceptual* and already covers every domain, and the one thing it does not
+name — the glue's own classes — is already listed one line each in
+[ARCHITECTURE.md §The shape of the thing](ARCHITECTURE.md#the-shape-of-the-thing), which is the right
+place for it because their whole job is the boundary described above.
+
+A module document would have to say something one of those two does not, and if it did, that would be a
+sign the fact belongs in the domain documentation instead. **A directory does not earn a document by
+existing.** If a real ownership boundary later becomes impossible to understand without reconstructing it
+from code and ADRs, that is the point at which a module document is earned — and it should say what the
+code cannot.

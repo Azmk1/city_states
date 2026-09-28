@@ -237,10 +237,13 @@ The broader intended protections are:
 
 **Current, and tested rather than assumed.**
 
-- **Ordering.** Subsystems run in a fixed registered order. Settlement enumeration is
-  creation-ordered by construction, because `Map.copyOf` randomises iteration per JVM — a real bug
-  that shipped once and is now pinned by a test. The population pass and the drift pass both rebuild
-  the immutable snapshots in one O(n) traversal, in that order.
+- **Ordering.** Subsystems run in a fixed registered order, and a shared boundary is sequenced by
+  each subsystem's declared `order()` rather than by the order two names happen to be listed in — the
+  world refuses to start if the registered list disagrees. Settlement enumeration is creation-ordered
+  by construction, because `Map.copyOf` randomises iteration per JVM — a real bug that shipped once
+  and is now pinned by a test. A whole-world pass rebuilds the immutable snapshots in one O(n)
+  traversal rather than once per record; the drift pass does, and the retired daily population step
+  shared that landing ([ADR-0035](adr/0035-demographic-authority.md)).
 - **Randomness.** `SimulationRandom` is a stateless counter-based function of the persisted seed, a
   per-subsystem stream, the simulation tick and a subject's id. No cursor, so a restart cannot
   desynchronise the sequence; no `static` mutable state, so two worlds in one JVM cannot perturb
@@ -418,9 +421,10 @@ Not "planned" — absent, with an argument recorded:
   ([ADR-0028](adr/0028-settlement-food-stress.md)). The two representations of who is present — the
   settlement's aggregate population and its persistent person identities — are reported beside each
   other, with their exact signed gap, by `DemographicCoverage`, also derived on demand and persisted
-  nowhere; nothing reconciles them yet
-  ([ADR-0029](adr/0029-demographic-coverage.md)). Which representation becomes authoritative, and
-  whether one identity per human is affordable, is measured rather than assumed and still undecided
+  nowhere ([ADR-0029](adr/0029-demographic-coverage.md)). Which representation is authoritative is no
+  longer open: the living identities are the population, the aggregate is their projection, and every
+  count is recomputed from the identities as the world loads ([ADR-0035](adr/0035-demographic-authority.md))
+  — and universal identity, which that decision required, was measured and chosen rather than assumed
   ([ADR-0030](adr/0030-identity-scale-and-demographic-authority.md)). No
   economy, trade, territory, kingdoms,
   politics, war, weather or disasters exist either.

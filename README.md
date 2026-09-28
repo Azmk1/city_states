@@ -98,9 +98,14 @@ neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence code
               commands, bounded person-interest policy, one person-projection adapter/entity
               and its renderer.
 docs/adr/     architecture decision records 0001–0035 (the platform, module boundaries and
-              persistence first, then one record per decision since; see docs/adr/ for the
-              current list — it is authoritative and never rewritten)
-docs/         ROADMAP.md (the era layer for Roadmap I, COMPLETE / FROZEN, with its campaigns,
+              persistence first, then one record per decision since) — every record is
+              authoritative, never rewritten, and routed by docs/adr/README.md, which indexes all
+              35 in one line each and maps who superseded whom
+docs/         README.md (the router: one route from a task to the smallest set of documents that
+              carry its truth, and the five kinds of document kept apart),
+              OWNERSHIP.md (the contract layer: what each domain owns, what it does not, and the
+              nine boundaries between neighbours),
+              ROADMAP.md (the era layer for Roadmap I, COMPLETE / FROZEN, with its campaigns,
               slices, exit gate and freeze record),
               ROADMAP-II.md (the era layer for Roadmap II — Living Civilization, ACTIVE, with its
               campaigns, dependency order, exit gate, research boundary and non-authorization),
@@ -112,13 +117,17 @@ docs/research/ large-scale-simulation.md (candidate techniques; research, not po
 AGENTS.md     hard rules for coding agents
 ```
 
-Start with the roadmap of the era you are working in, for what the project is building in which order
-and what would count as finished: [docs/ROADMAP.md](docs/ROADMAP.md) for `Roadmap I` — closed and
-frozen, and the record of the foundation — and [docs/ROADMAP-II.md](docs/ROADMAP-II.md) for
-`Roadmap II — Living Civilization`, which is active and where the current work is authorized. Then
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the principles and labels every claim as
-current, north star, or research. The [ADRs](docs/adr/) are the authority on *why* and are never
-rewritten.
+Start with [docs/README.md](docs/README.md) — the router. It takes one task to the smallest set of
+documents that carry its truth, and it keeps five kinds of document apart: the project's **laws**, the
+**contracts** between owners, the **decisions** that explain why, the **current implementation**, and
+the **roadmap** that says what is authorized.
+
+From there, the era you are working in decides what may be built:
+[docs/ROADMAP-II.md](docs/ROADMAP-II.md) for `Roadmap II — Living Civilization`, which is active and
+where the current work is authorized, and [docs/ROADMAP.md](docs/ROADMAP.md) for `Roadmap I` — closed
+and frozen, and the record of the foundation. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) states the
+principles and labels every claim as current, north star, or research, and the
+[ADRs](docs/adr/) are the authority on *why* and are never rewritten.
 
 The split is not cosmetic. `:simulation` compiles, is tested and can be reasoned about with no
 game, no world and no server; `:neoforge` is the only module that knows Minecraft exists. The
