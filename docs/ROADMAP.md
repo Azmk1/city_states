@@ -4,16 +4,22 @@
 `MET` ([§9](#9-the-roadmap-i-exit-gate)); the era was frozen against its own declared target scale by
 F5, and the record of that act is [§10a](#10a-the-roadmap-i-freeze-record).
 
-**Roadmap II is not designed and not authorized.** This era's job was to make civilization logically
-real and independently alive, and it stops there. The era's **target scale** — a million persistent
-identities against a 50 ms server-thread flush budget, with no physical-embodiment target — is
-declared in [§9a](#9a-the-target-scale-contract), and what it does and does not guarantee is stated in
-the freeze record rather than left to be inferred from a benchmark.
+**Roadmap II — Living Civilization is designed and `ACTIVE`**, in [ROADMAP-II.md](ROADMAP-II.md).
+At the moment this era was frozen it was not designed and not authorized, and the record below says so;
+that prediction was superseded by the Roadmap II authoring checkpoint, which is a separate act on a
+separate document. Nothing in this file was edited to accommodate it.
 
-This file is the canonical source of truth for **roadmap eras**. It records what the era exists to
-solve, which campaigns compose it, what is already frozen, what is current, what remains before it may
-close, and what it does not authorize. Everything else in `docs/` describes the system; this describes
-the *order the system is being built in* and the *gate it has to pass to be called finished*.
+This era's job was to make civilization logically real and independently alive, and it stops there. The
+era's **target scale** — a million persistent identities against a 50 ms server-thread flush budget,
+with no physical-embodiment target — is declared in [§9a](#9a-the-target-scale-contract), and what it
+does and does not guarantee is stated in the freeze record rather than left to be inferred from a
+benchmark.
+
+This file is the canonical source of truth for **Roadmap I**. It records what the era existed to solve,
+which campaigns composed it, what is frozen, what it did not authorize, and the gate it passed — and it
+is closed: `Roadmap I` is not being edited again except to correct a claim against its own evidence.
+Everything else in `docs/` describes the system; the two roadmaps describe the *order the system is
+being built in* and the *gate each era has to pass to be called finished*.
 
 ## 1. What Roadmap I is
 
@@ -396,9 +402,9 @@ million identities, so that world needs a multi-gigabyte heap even though the wo
 | **Roadmap** | Roadmap I — Foundation of a Living World (`COMPLETE / FROZEN`; see [§10a](#10a-the-roadmap-i-freeze-record)) |
 | **Campaign** | Roadmap I / Campaign F — Engine Scale and Durability (`COMPLETE / FROZEN`) |
 | **Slice** | F5 — durability at the era's target scale: `COMPLETE / FROZEN` |
-| **Next slice** | **none.** Roadmap I has no open slice, and Roadmap II is not designed or authorized ([§10a](#10a-the-roadmap-i-freeze-record)) |
+| **Next slice** | **none.** Roadmap I has no open slice. Its successor era is designed and active in [ROADMAP-II.md](ROADMAP-II.md), where the next slice lives |
 | **Also open** | nothing. Every campaign is closed and the era's exit gate is fully satisfied ([§9](#9-the-roadmap-i-exit-gate)) |
-| **Last checkpoint** | `2cef9e2` — "Retire the last rule that moved a population with nobody behind it, and freeze Campaign E." (E4.3), with this checkpoint's freeze evidence, measurements and real-server record uncommitted at the time of writing |
+| **Last checkpoint** | `79bc268` — "Freeze Roadmap I against its own declared target, and say what it does not guarantee." (F5), which froze this era |
 
 **The question E4.1 answered, E4.2 made true, and E4.3 completed:**
 
@@ -581,6 +587,13 @@ this era's evidence has not tested. Its first input is whatever the evidence of 
 **The next governance step after this freeze is to design Roadmap II**, and the first thing that
 design owes is a reading of this record's known limitations rather than a feature list.
 
+> **Status of the paragraph above: superseded, as a statement about the world; preserved, as part of
+> this record.** At the moment this era was frozen, Roadmap II was not designed. It was designed at the
+> checkpoint that followed — as a separate document, in a separate act, with the limitations above as
+> its first input exactly as this record asked. That design is [ROADMAP-II.md](ROADMAP-II.md), and the
+> prediction above is left standing because it is what the freeze asserted, not because it is still
+> true.
+
 ## 11. What Roadmap I does not authorize
 
 Roadmap I builds a foundation for the world the project wants. It does **not** authorize the world
@@ -624,7 +637,7 @@ fires rather than when someone finds them attractive.
 | A cheaper history read: `WorldHistory.all()` handing out the live immutable list instead of a defensive copy | the server-thread capture being the binding cost at the era's declared target scale — the copy is already measured at 3.9 ms of a 4.47 ms capture at a million facts, and it is the first recorded item that would update ADR-0033 | [PERFORMANCE.md](PERFORMANCE.md#what-the-production-path-costs-capture-included), [ADR-0033](adr/0033-prepared-monolithic-persistence.md) |
 | History paging or an index | a caller that needs history read in parts — the file's history is not a measured problem today | [README.md §Open decisions](../README.md#open-decisions) |
 | A second RNG consumer or stream | a second random behaviour that must be persisted and reproducible | [ADR-0010](adr/0010-deterministic-randomness.md) |
-| The knowledge-architecture reorganisation | its own era; this document adds only the roadmap pointer and index entries | [§2](#2-what-this-document-is-and-what-it-is-not) |
+| The knowledge-architecture reorganisation | **its own era has arrived — the trigger has fired.** Authorized as a bounded documentation checkpoint, `Roadmap II / Campaign A / A0`, with its purpose and boundary stated there | [ROADMAP-II.md §12](ROADMAP-II.md#12-repository-knowledge-architecture-v1), [§2](#2-what-this-document-is-and-what-it-is-not) |
 
 ## 13. Open decisions tracked elsewhere
 
@@ -638,16 +651,19 @@ campaign is opened for it.**
 
 ## 14. Roadmap II
 
-**Roadmap II — Living Civilization.** Its destination is a world where the population Roadmap I made
-logically real *does* something: households form and split, people grow, age and are born into families
-without an operator, shortages have consequences, and settlements interact — still with Minecraft as one
-projection of that world rather than its owner.
+**Roadmap II — Living Civilization — is designed, authorized and `ACTIVE`, and it lives in
+[ROADMAP-II.md](ROADMAP-II.md), which is now the canonical source of truth for it.** Its destination is
+a world where the population Roadmap I made logically real *does* something: households form and split,
+people grow, age and are born into families without an operator, shortages have consequences, and
+settlements interact — still with Minecraft as one projection of that world rather than its owner.
 
-Its campaign lettering resets to A when it begins, so `Roadmap II / Campaign A` is a different thing
-from `Roadmap I / Campaign A`. Its sequence, APIs, slices and gate are **not** specified here: Roadmap
-II is designed after Roadmap I's closing evidence exists, and designing it now would be exactly the
-"tomorrow's bottleneck" mistake the laws forbid. The most likely first input to it is whatever E4
-decides.
+Its campaign lettering resets to A, so `Roadmap II / Campaign A` is a different thing from
+`Roadmap I / Campaign A`. Nothing about its sequence, slices, ownership or exit gate is specified in
+*this* file: those question an era this one does not govern, and this era's record is closed.
+
+Two things this file does owe the successor, and both are honoured there rather than restated here:
+this era's **known limitations** are its design constraints, and this era's **reopening rule** is the
+only route by which it may be revisited ([§8](#8-freeze-and-the-only-reasons-a-frozen-surface-reopens)).
 
 ## 15. What would falsify this roadmap
 
@@ -714,7 +730,7 @@ slice's claim and this table disagree, the table is the record and the claim is 
 | 38 | `0b8ca76` | Roadmap I itself, reconstructed from the record | — (documentation only) |
 | 39 | `aaba705` | The population authority transition | E4.2 |
 | 40 | `2cef9e2` | Demographic authority hardening and the Campaign E freeze | E4.3 |
-| 41 | *(stamped by the next appendix revision)* | The Roadmap I freeze: the foundation composed, the target re-measured, and the era closed | F5 |
+| 41 | `79bc268` | The Roadmap I freeze: the foundation composed, the target re-measured, and the era closed | F5 |
 
 Row 38 added **this document**, which is documentation only: no production behaviour, no schema, no
 command and no test. A checkpoint whose work is a decision or an audit rather than a mechanism may have no
@@ -723,12 +739,16 @@ row of its own — E4.1 is one — and is then recorded in its ADR
 [§10](#10-current-position-2026-09-27) saying where the era stands. A missing row is a reason to look in
 the ADR, not evidence that nothing happened.
 
-**The appendix trails by one checkpoint, and row 41 is why it has to.** A row carries its commit's hash,
-and a commit's hash cannot be written into a file that commit contains — so the row for a checkpoint is
-stamped by the revision that follows it, exactly as row 40 was stamped by the revision after it. Row 41
-therefore names F5, the checkpoint that froze this era, and will carry its hash from the next
-documentation change onward — which is also the revision that will have to touch this file to stamp it.
-A reader looking for the freeze's own hash before then finds it in the repository's history, not here.
+**The appendix trails by one checkpoint, and row 41 was the last row it had to stamp.** A row carries
+its commit's hash, and a commit's hash cannot be written into a file that commit contains — so the row
+for a checkpoint is stamped by the revision that follows it, exactly as row 40 was stamped by the
+revision after it. Row 41 named F5, the checkpoint that froze this era, and the Roadmap II authoring
+revision — the one that wrote [ROADMAP-II.md](ROADMAP-II.md) — is the revision that stamped it.
+
+**The table is therefore complete, and it ends where this era does.** Roadmap I has no open slice and
+there is no row 42 to anticipate: later checkpoints belong to Roadmap II and are recorded in
+[its checkpoint ledger](ROADMAP-II.md#appendix-c--checkpoints-in-this-era), which starts at the
+checkpoint that designed that era.
 
 ## Appendix B — what each campaign owns, in one line
 

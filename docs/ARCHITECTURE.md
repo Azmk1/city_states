@@ -466,7 +466,8 @@ Not "planned" — absent, with an argument recorded:
 
 | Document | Scope |
 | --- | --- |
-| [ROADMAP.md](ROADMAP.md) | The era layer: `Roadmap I` is `COMPLETE / FROZEN`, its campaigns, slices, exit gate and freeze record are there, and `Roadmap II` is not authorized. |
+| [ROADMAP.md](ROADMAP.md) | The era layer for `Roadmap I — Foundation of a Living World`, which is `COMPLETE / FROZEN`. Its campaigns, slices, exit gate and freeze record are there, and it is closed. |
+| [ROADMAP-II.md](ROADMAP-II.md) | The era layer for `Roadmap II — Living Civilization`, which is `ACTIVE`: its thesis, the capability audit it starts from, its campaigns and dependency order, its exit gate, its research boundary and what it does not authorize. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | This file: principles and status labels. |
 | [SIMULATION.md](SIMULATION.md) | The world model as it exists, subsystem by subsystem. |
 | [MATERIALIZATION.md](MATERIALIZATION.md) | The person V1 projection and the north star around it. |

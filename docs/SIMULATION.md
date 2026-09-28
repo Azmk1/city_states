@@ -963,13 +963,17 @@ Recorded so they stay decisions:
   and need one explicitly.
 - **What eventually moves a capacity for a real reason?** Terrain, soil, a build, a disaster. The
   first such system gets a narrow domain operation.
-- **How do resources and subsistence capacity become one system?** A harvest exists and is trusted;
-  capacity exists, moves population and bounds the harvest. What is missing is the other half:
-  nothing consumes food, so a store grows forever and a settlement with a million units is not
-  better off than one with none. Food / Subsistence V1 has to decide who eats, how much, what
-  happens when a store empties, whether hunger kills or merely slows growth, and whether capacity
-  survives as a separate concept at all ([ADR-0022](adr/0022-resource-ledger.md),
-  [ADR-0023](adr/0023-food-production.md)).
+- **How do resources and subsistence capacity become one system?** Both halves now exist and neither
+  has a consequence: a harvest is `min(labor, capacity)` and is trusted, one unit per living
+  household member is eaten each day, what could not be allocated is recorded per household with its
+  shortage streak, and a settlement can report how many people that reached. What is still missing is
+  the **effect** — nothing gets hungrier, sicker, slower or likelier to die, nothing grows or shrinks
+  because of a shortage, and a settlement with a million stored units is not better off in any
+  behavioural sense than one with none. Food / Subsistence V1 has to decide what a shortage *does*
+  (to a person, a household, a settlement's growth), whether capacity survives as a separate concept
+  or becomes a consequence of food, and whether stored food should influence capacity at all
+  ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md),
+  [ADR-0024](adr/0024-household-consumption.md), [0028](adr/0028-settlement-food-stress.md)).
 - **Does the second random behaviour belong in `SimulationRandom`?** One method was sized for one
   consumer. A second consumer has to decide that, needs its own stream, and is worth persisting.
 - **What grows a population, and by what rules?** A birth is one deliberate transaction and nothing

@@ -6,7 +6,7 @@ read the documents below rather than guessing.
 
 | | |
 | --- | --- |
-| Which era we are in, what is current, what is authorized | [docs/ROADMAP.md](docs/ROADMAP.md) |
+| Which era we are in, what is current, what is authorized | [docs/ROADMAP-II.md](docs/ROADMAP-II.md) — the active era. [docs/ROADMAP.md](docs/ROADMAP.md) is the closed and frozen one. Campaign letters are era-qualified (`Roadmap II / Campaign C`), never bare. |
 | What the code is | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | The world model | [docs/SIMULATION.md](docs/SIMULATION.md) |
 | Why an ADR exists | [docs/adr/](docs/adr/) |

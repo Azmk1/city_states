@@ -100,8 +100,10 @@ neoforge/     NeoForge glue: mod entry point, server lifecycle, persistence code
 docs/adr/     architecture decision records 0001–0035 (the platform, module boundaries and
               persistence first, then one record per decision since; see docs/adr/ for the
               current list — it is authoritative and never rewritten)
-docs/         ROADMAP.md (the era layer: Roadmap I is COMPLETE / FROZEN, with its campaigns,
-              slices, exit gate, freeze record and what is authorized),
+docs/         ROADMAP.md (the era layer for Roadmap I, COMPLETE / FROZEN, with its campaigns,
+              slices, exit gate and freeze record),
+              ROADMAP-II.md (the era layer for Roadmap II — Living Civilization, ACTIVE, with its
+              campaigns, dependency order, exit gate, research boundary and non-authorization),
               ARCHITECTURE.md (principles), SIMULATION.md (the model as it is),
               MATERIALIZATION.md (current person V1 slice and remaining north star),
               PERFORMANCE.md (measured results), PERSISTENCE.md (schema runbook),
@@ -110,11 +112,13 @@ docs/research/ large-scale-simulation.md (candidate techniques; research, not po
 AGENTS.md     hard rules for coding agents
 ```
 
-Start with [docs/ROADMAP.md](docs/ROADMAP.md) for what the project is building in which order and
-what would count as finished — `Roadmap I` is closed and frozen, and `Roadmap II` is not yet designed
-or authorized — then [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the
-principles and labels every claim as current, north star, or research. The [ADRs](docs/adr/) are the
-authority on *why* and are never rewritten.
+Start with the roadmap of the era you are working in, for what the project is building in which order
+and what would count as finished: [docs/ROADMAP.md](docs/ROADMAP.md) for `Roadmap I` — closed and
+frozen, and the record of the foundation — and [docs/ROADMAP-II.md](docs/ROADMAP-II.md) for
+`Roadmap II — Living Civilization`, which is active and where the current work is authorized. Then
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), which states the principles and labels every claim as
+current, north star, or research. The [ADRs](docs/adr/) are the authority on *why* and are never
+rewritten.
 
 The split is not cosmetic. `:simulation` compiles, is tested and can be reasoned about with no
 game, no world and no server; `:neoforge` is the only module that knows Minecraft exists. The
@@ -576,8 +580,9 @@ See [docs/TESTING.md](docs/TESTING.md) for what each layer of testing covers, an
   households.
 - **Birth V0 is one deliberate act, not a growth rule.** `birthPerson` creates exactly one person,
   records the one `PersonBorn` fact, records both parents and joins a household when an operator or
-  a future story asks for exactly that; nothing calls it on a cadence, so a settlement's population
-  still changes only through the daily drift towards capacity. What may grow a population on its own
+  a future story asks for exactly that; nothing calls it on a cadence, and since the legacy daily
+  growth step was retired the population changes through *nothing else at all* — a settlement with no
+  birth and no death simply keeps the people it has. What may grow a population on its own
   — pregnancy as a duration, fertility, who may have children and when, naming and surnames, age
   stages, infant mortality — is a set of rules nobody has decided, and the first feature that needs
   one owns it ([ADR-0017](docs/adr/0017-birth-transaction.md)). Nor is elapsed time given a meaning:

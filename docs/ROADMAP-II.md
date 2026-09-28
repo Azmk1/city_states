@@ -1,0 +1,873 @@
+# Roadmap II — Living Civilization
+
+**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT` and **nothing in this era is implemented**.
+This file authorizes an era; it does not begin one.
+
+This is the canonical source of truth for **Roadmap II**. It records what this era exists to make
+true, which campaigns compose it, what is current, what each campaign has to prove before it may be
+called finished, and what it does not authorize. [ROADMAP.md](ROADMAP.md) remains the canonical source
+of truth for Roadmap I, which is `COMPLETE / FROZEN` and is **not rewritten here or anywhere else**.
+
+Two things follow from that split, and they are the reason this is a separate file rather than a new
+section:
+
+- **The frozen era stays intact.** Roadmap I's thesis, campaigns, laws, measurements and freeze record
+  are the record of work that was done. This era builds on top of them and never edits them to look
+  tidier. Where this file and an ADR disagree, the ADR wins and this file is a bug.
+- **Campaign letters restart, so they are always era-qualified.** `Roadmap I / Campaign D` and
+  `Roadmap II / Campaign D` are different concerns, and a bare "Campaign D" is ambiguous from this
+  commit onward ([ROADMAP.md §3](ROADMAP.md#3-the-chain-and-the-status-vocabulary) already states the
+  rule; this document obeys it everywhere, including in its own headings).
+
+## 1. What Roadmap II is
+
+### The thesis
+
+> **Turn a world whose people are logically real into a civilization whose people live.**
+
+Roadmap I proved that civilization exists without chunks, entities or players, that every human in it
+is a named persistent identity, that births and deaths and history can be truthful, and that the whole
+thing survives a restart and a million identities. What it deliberately did **not** build is anything
+that *happens* to those people. Nothing is born, nothing dies, nobody grows up, no household forms or
+breaks, nobody chooses a trade, nothing is scarce in any way that matters, nobody moves, nothing is
+traded and nothing is built unless an operator says so.
+
+Roadmap II makes the population do something — through rules that interact, not through scripts. A
+settlement's people should be able to have children because they are of an age and paired, lose
+members because a shortage or an age took them, take up the work their settlement needs, leave when
+their settlement cannot keep them, arrive where something better is, exchange what they have too much
+of for what they lack, and build what they need — with every one of those outcomes reaching the model
+as a real `Person` transition or a conserved quantity, and none of them requiring a chunk to be
+loaded or a player to be watching.
+
+### The architectural problem it exists to solve
+
+Roadmap I's foundation is *inert*. Its laws are about existence, truth and cost; they say nothing about
+what makes a state change. That is a strength — nothing in Roadmap I had to be corrected to build on it
+— but it means this era introduces something Roadmap I mostly avoided: **policy**. Rules that decide
+what happens to a person, a household or a settlement.
+
+Policy is where a simulation like this one dies, in three specific ways:
+
+- **Policy leaks into the kernel.** A fertility rule written into the clock, a migration rule written
+  into `Persons`, an economic rule written into the ledger. The kernel becomes a place where every
+  later decision has to be made twice.
+- **Policy scans the population.** Every rule that has to ask a question about a person is a reason to
+  visit a million of them. "Existence is cheap, attention is expensive" is only a slogan until the
+  first rule that reads every identity once a day.
+- **Policy becomes the second ontology.** A rule that adjusts an aggregate because adjusting the
+  aggregate is easier than moving a person — the exact mistake
+  [ADR-0035](adr/0035-demographic-authority.md) removed from Roadmap I — is more tempting the moment
+  the aggregate has a *reason* to move.
+
+So the problem this era must disprove is:
+
+> Can a civilization of persistent people gain births, deaths, ageing, households, labour, production,
+> scarcity, movement, exchange and growth — as rules that interact rather than as scripts — while every
+> human that exists in canonical truth remains a persistent `Person`, nothing anonymous reappears, no
+> ordinary workload degrades into a scan over a million identities, and the world stays as durable and
+> as player-independent as Roadmap I proved it was?
+
+### What this era is not
+
+Roadmap II is not a content pass and not a promise that anything in [§11](#11-not-authorized-by-roadmap-ii-absent-evidence)
+will happen. It is a sequence of causal claims with verification attached, plus a gate. It also does
+not redesign Roadmap I: every frozen surface is a constraint this era builds around
+([§4.3](#43-inherited-constraints)), and reopening one is an event with evidence, not a design choice
+([ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens)).
+
+## 2. What this document is, and what it is not
+
+- It **is** the era/governance layer for Roadmap II: campaigns, provisional slices, statuses, the exit
+  gate, the research boundary and the reopening law.
+- It **is** the second era layer, alongside [ROADMAP.md](ROADMAP.md). A coding agent starting work
+  should read `AGENTS.md`, then the roadmap of the era it is working in, and stop there unless it needs
+  a specific argument.
+- It **is not** a second copy of the other documents. It links: [ARCHITECTURE.md](ARCHITECTURE.md) for
+  principles and status labels, [SIMULATION.md](SIMULATION.md) for the model as it exists,
+  [MATERIALIZATION.md](MATERIALIZATION.md) for the projection north star,
+  [PERFORMANCE.md](PERFORMANCE.md) for measured results, [PERSISTENCE.md](PERSISTENCE.md) for the
+  schema and runbook, [TESTING.md](TESTING.md) for the verification layers, [adr/](adr/) for every
+  *why*.
+- It **does not** restate an ADR's reasoning and must never be used to settle a question an ADR
+  settles. **If this file and an ADR disagree, the ADR wins and this file is a bug.**
+- It **does not** fix APIs. Ownership *direction* is stated so two campaigns cannot both claim the same
+  truth; no interface is specified.
+- It **does not** restate Roadmap I. Its starting position is described in
+  [§4](#4-where-this-era-starts) only as capability and gap, with the detailed argument living in the
+  ADR that owns it.
+- It **does not** replace the itemized open-decision lists in
+  [README.md §Open decisions](../README.md#open-decisions) and
+  [SIMULATION.md §Open questions](SIMULATION.md#open-questions). Those hold the granular undecided
+  items; this file classifies which of them this era must decide and which belong to a later one.
+
+## 3. The chain and the status vocabulary
+
+The chain is Roadmap I's, unchanged:
+
+```
+Roadmap era  →  Campaign  →  Slice  →  Task  →  verified checkpoint  →  freeze
+```
+
+**Statuses are words, not percentages.** `COMPLETE / FROZEN` · `COMPLETE` · `ACTIVE` · `NOT BEGUN` ·
+`DEFERRED` · `REOPENED BY EVIDENCE`.
+
+Four vocabulary rules are specific to this era, because it is the first one that has to coexist with
+another:
+
+- **Era qualification is mandatory** wherever a campaign letter is not obviously local:
+  `Roadmap II / Campaign C`, never "Campaign C" alone.
+- **Slices in this document are provisional until their campaign begins.** Roadmap I could number its
+  slices with the benefit of having built them; Roadmap II numbers them to make a campaign's shape
+  arguable. A campaign's opening task re-reads its own slices and may rewrite them.
+- **`R&D FIRST` is a status, not a delay.** A slice carrying it may not be implemented before a
+  recorded decision exists for the question under [§9](#9-research-what-must-not-be-implemented-before-rd).
+  Every other slice in this document is `KNOWN ENOUGH TO IMPLEMENT` and does not need one.
+- **A campaign is a causal concern, never a feature name.** "Fertility" is a slice;
+  "what makes a household continue across a generation" is a campaign. Any campaign in this document
+  that can be renamed to a single feature is a bug
+  ([§13](#13-what-would-falsify-this-roadmap) attacks every one of them on exactly that charge).
+
+## 4. Where this era starts
+
+### 4.1 What Roadmap I left, by domain
+
+Stated as capability, not as class names, with the ADR that owns the truth. A system is listed as
+present only where the repository can be held to it.
+
+| Domain | What is actually true today | Owned by |
+| --- | --- | --- |
+| **Identity** | Every human is a persistent `Person` with an id, a name, a settlement, a liveness flag, a fenced projection epoch, up to two parents, one canonical spouse, an optional birth tick, one semantic location and one occupation. Nothing creates or ends one on a cadence. | [ADR-0007](adr/0007-population.md) superseded by [0035](adr/0035-demographic-authority.md); [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0034](adr/0034-cohort-identity-creation.md) |
+| **Time** | Ticks are stored; nothing gives them a human meaning. An age is derivable from `birthAt` and the clock and nothing reads it to make a decision. | [ADR-0016](adr/0016-temporal-identity.md) |
+| **Population** | A settlement's population is a projection of its living identities, moved only inside the commits that create or kill one, or by the load reconciliation. The last rule that moved a count with no identity behind it was deleted. | [ADR-0035](adr/0035-demographic-authority.md) |
+| **Settlement** | Ids allocated `max(existing) + 1`, a name, a founding tick, a dimension + (x, z) anchor, a population projection, a subsistence capacity, and a ledger. Rename, move, merge and destruction have no owner; nothing ever ceases to exist. | [ADR-0004](adr/0004-settlements.md), [0005](adr/0005-dimension-aware-locations.md) |
+| **Household** | A household is persistent membership, exclusivity (one household per person), a settlement it belongs to, an optional home building and food-security memory. Nothing forms, splits, dissolves or restructures one; no person ever changes household except by an operator. | [ADR-0014](adr/0014-households.md) |
+| **Kinship** | Parent links and one spouse, canonically oriented, with no removal path: no divorce, no widowhood transition, no adoption, no second marriage, and no lifecycle. | [ADR-0015](adr/0015-kinship.md) |
+| **Occupation and routine** | One role per person from a small vocabulary, an optional workplace, labour derived as a scan of living people rather than a stored total, and a two-phase daily routine derived from the clock and committed as one whole-world batch. Nothing assigns a role; nothing produces. | [ADR-0020](adr/0020-occupation.md), [0021](adr/0021-work-routine.md) |
+| **Buildings** | A building is a logical fact that may be declared before it has blocks, advances on simulated time alone, and projects additively, boundedly and one-way. Nothing decides to build; every building is declared by an operator. | [ADR-0011](adr/0011-building-projection.md), [0012](adr/0012-logical-construction.md), [0013](adr/0013-batched-projection-apply.md) |
+| **Resources** | A per-settlement ledger of integral quantities with exact arithmetic and refusals that leave the world untouched, holding `FOOD` and `TIMBER`. `TIMBER` has no producer. The settlement is the only owner that exists. | [ADR-0022](adr/0022-resource-ledger.md) |
+| **Food** | A daily harvest of `min(2 × living labourers, capacity)` `FOOD`, flat consumption of one unit per living household member per day from the settlement's pool, proportional allocation with a stated tie-break, per-household shortage memory, and a per-settlement food-stress view that counts affected people. | [ADR-0023](adr/0023-food-production.md), [0024](adr/0024-household-consumption.md), [0025](adr/0025-household-food-allocation.md), [0026](adr/0026-household-food-security.md), [0027](adr/0027-shortage-episodes.md), [0028](adr/0028-settlement-food-stress.md) |
+| **Capacity** | A stored number per settlement, moved only by a seeded random walk every ten days. It is a placeholder, not a cause. | [ADR-0009](adr/0009-subsistence-capacity.md) |
+| **History** | An append-only list of three fact types (`SettlementFounded`, `PersonBorn`, `PersonDied`), never pruned, read by copying it. Ordinary state movement records nothing. | [ADR-0006](adr/0006-world-history.md) |
+| **Projection** | Player-interest automation with hysteresis, an exact-epoch physical death observation, and a rule that physical state never writes back over a logical record. | [MATERIALIZATION.md](MATERIALIZATION.md), [ADR-0019](adr/0019-semantic-person-location.md) |
+| **Persistence** | A compound document, prepared on a bounded worker from a frozen generation, committed by atomic rename, with an explicit degraded synchronous fallback. | [ADR-0031](adr/0031-persistence-scale.md), [0032](adr/0032-save-stall.md), [0033](adr/0033-prepared-monolithic-persistence.md) |
+
+### 4.2 The causal links that are missing
+
+This is the actual subject of Roadmap II. Each item is a thing the model **cannot currently do**,
+stated as a fact about the repository rather than a wish, and each is a dependency in
+[§6](#6-the-campaigns)'s campaign order.
+
+1. **Nothing makes a person.** A birth is one deliberate transaction; nothing calls it on a cadence
+   ([ADR-0017](adr/0017-birth-transaction.md)).
+2. **Nothing ends a life.** A death is one deliberate operation; no lifespan, age, health or cause is
+   consulted ([ADR-0018](adr/0018-logical-death.md)).
+3. **Time has no human meaning.** Whether a tick is a second and whether an age band exists at all is
+   undecided, and it is undecided *cheaply* — only ticks are stored, so deciding it later rewrites no
+   person ([ADR-0016](adr/0016-temporal-identity.md), [README](../README.md#open-decisions)).
+4. **A household cannot do anything but exist.** It cannot form, split, dissolve, take in, lose a
+   member or survive a death.
+5. **Nobody can change settlement.** A person's settlement is effectively final; a household, an
+   occupation's workplace and a location all name one; and no transaction exists that would move a
+   person coherently, because there is no scenario in the model today that needs one.
+6. **Nothing produces anything but food.** `TIMBER` exists as a second kind with no producer at all,
+   production is one formula, and no chain exists.
+7. **Nothing assigns work.** Labour is *derived* — `min(2 × living labourers, capacity)` — but no rule
+   decides who works, at what, or how many of a settlement's people should be doing it.
+8. **A shortage has no consequence.** This is Campaign D's deliberate refusal and the reason its
+   successor was not authorized: a settlement can report how many households and how many living
+   people went short, and nothing follows from it
+   ([ADR-0022](adr/0022-resource-ledger.md), [0028](adr/0028-settlement-food-stress.md)). So scarcity
+   cannot cause a death, a move, or a building.
+9. **Nothing decides to build.** Construction advances; demand does not exist.
+10. **Nothing is exchanged, and nothing is owned below a settlement.** One quantity has exactly one
+    owner, and it is the settlement.
+11. **There is no distance and no travel.** A settlement has a dimension and a horizontal anchor;
+    nothing computes a route, and no person can be between two places.
+12. **No settlement comes into being or ceases to exist from a cause.** Founding is a `WorldSimulation`
+    operation, ids are `max(existing) + 1`, and deletion does not exist — so the id high-water-mark
+    question is still open ([README §Open decisions](../README.md#open-decisions)).
+13. **Capacity is not about anywhere.** It drifts randomly rather than describing land, so it cannot be
+    a constraint a person could observe and respond to.
+
+Read as a graph, those thirteen gaps have a clear shape: **1, 2 and 3 gate everything** (a pressure
+only matters if it can change who exists), **4 and 5 are the unit-level gaps**, and **8 gates movement,
+production and building** (a need with no consequence causes nothing). That shape, not a feature
+wishlist, is why the campaigns in [§6](#6-the-campaigns) are ordered the way they are.
+
+### 4.3 Inherited constraints
+
+Roadmap II is bound by Roadmap I. None of the following is negotiable by this era's design; where one
+of them becomes an obstacle, the reopening rule
+([ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens)) is the only route,
+and it requires evidence.
+
+- **Frozen surfaces** — the module boundary, the clock and schema commitment, the single-writer rule,
+  what a `Person` *is*, that projection is optional, bounded and never authoritative, that a whole-world
+  pass commits in batches, that nothing follows from a shortage *yet*, and the four-stage persistence
+  ownership split with its generation fence.
+- **Binding laws** — no Minecraft types in `:simulation`; the logical world is authoritative and
+  correct with nothing loaded; loadedness changes fidelity, not existence; stable logical identity is
+  independent of any entity UUID; unknown history is better than fabricated history; aggregate the
+  computation, preserve the individual meaning; ordinary state changes are not history facts; measure
+  before architecture; no infrastructure without a caller; never erase a recorded measurement.
+- **The demographic law** — any human who exists in canonical runtime truth exists as a persistent
+  `Person` identity. This era may not reintroduce anonymous aggregate people in any form, including
+  "temporarily", including for a system that only needs a count.
+- **The target-scale contract** — a million persistent identities, a 50 ms server-thread budget on the
+  *prepared* path, an explicit degraded synchronous fallback, and no declared physical-embodiment
+  target ([ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract)).
+- **Determinism** — single-threaded, `SimulationRandom` as a stateless function of a persisted seed,
+  creation-ordered lists, no wall clock, no hash-order dependence.
+
+### 4.4 What Roadmap I's limitations cost this era
+
+The freeze record's limitations are not background; four of them are this era's design constraints and
+the rest become triggers ([§10](#10-roadmap-i-limitations-and-the-trigger-each-becomes)). The four that
+shape campaigns directly:
+
+- **One million is a capacity target, not a processing budget.** Every rule this era adds must be
+  cohort-, household- or settlement-granular by default, and a Person-level rule must justify itself and
+  be measured. This is the single strongest constraint on the campaign designs below.
+- **A whole-world pass is the only cheap shape for bulk work.** The batched commit that Roadmap I earned
+  five times ([ROADMAP.md §7](ROADMAP.md#7-the-central-laws-of-roadmap-i) law 15) is the pattern a
+  demographic or construction rule has to reuse rather than invent around.
+- **Household creation and founding are quadratic** (204 ms per 1,000 and 8.1 s per 10,000 households;
+  ≈5.5 s for 16,000 settlements), deferred in Roadmap I on a named trigger: *a real bulk caller.*
+  Campaign B is that caller.
+- **The file is monolithic and every save rewrites all of it**, with a 1,271 MiB transient prepared
+  document at the target. Any campaign that multiplies state per person (history, ownership, in-transit
+  cargo) is growing the thing the freeze named as the binding resource.
+
+## 5. The cross-cutting laws of Roadmap II
+
+Collected for this era the same way Roadmap I collected its own: from the foundation it inherits plus
+the failure modes its new subject matter introduces. **Binding law** may not be broken; **current
+policy** is a decision evidence may reverse.
+
+| | Law | Class | Why it exists, and where it is enforced |
+| --- | --- | --- | --- |
+| 1 | **Mechanism stays in the kernel; policy stays in a domain.** A rule about *what happens to a person* never enters the clock, `Persons`, `Settlements` or persistence. | binding | [ADR-0002](adr/0002-module-boundaries.md) and the "state is not a system" split; enforced by review and by module tests |
+| 2 | **Existence is cheap; attention is expensive.** A new rule must state its cadence and its granularity before it is written, and must not scan all identities unless it is a measured, batched, boundary-cadenced pass. | binding | [ROADMAP.md §10a](ROADMAP.md#known-limitations-carried-into-the-freeze); [PERFORMANCE.md](PERFORMANCE.md) |
+| 3 | **No anonymous humans, ever.** A rule that wants population to change moves a `Person`. A rule that wants to know a count derives it. There is no third option, and no temporary one. | binding | [ADR-0035](adr/0035-demographic-authority.md); [AGENTS.md](../AGENTS.md) |
+| 4 | **Quantities are conserved.** Anything that moves a quantity between owners states what it took from where and what it gave to where, in one commit, and refuses rather than going negative. | binding | [ADR-0022](adr/0022-resource-ledger.md); Campaign D's refusals |
+| 5 | **Every rule is a deterministic function of persisted state.** A new random behaviour declares its stream and its convention before it is added; a rule that needs randomness and cannot say which stream it is on is not ready. | binding | [ADR-0010](adr/0010-deterministic-randomness.md), and the open "second random behaviour" decision |
+| 6 | **A domain exposes observations; it does not act on another domain's subjects.** Food may say who went short; Food does not decide that a person dies. Health may say a body is failing; Health does not decide that a household moves. | binding | Campaign D's refusal to have consequences; the ownership column in [Appendix A](#appendix-a--the-campaigns-at-a-glance) |
+| 7 | **Observation never changes the rate.** No policy may read chunk loadedness, entity presence, player proximity or render distance — not to decide a birth, a death, a move, a price or a build. | binding | [ARCHITECTURE.md](ARCHITECTURE.md#chunk-loading-changes-fidelity-not-existence); [MATERIALIZATION.md](MATERIALIZATION.md) |
+| 8 | **A rule is bounded and resumable, or it is not shipped.** No campaign adds unbounded work to one server tick; work that scales with a world is spread, batched or scheduled. | binding | [MATERIALIZATION.md](MATERIALIZATION.md); the batched-commit law |
+| 9 | **A life-shaping event may be a fact; ordinary state movement may not.** Deciding *which* new occurrences are history is a per-slice decision with a reason, made explicitly, and never inherited by default. | binding | [ADR-0006](adr/0006-world-history.md), [AGENTS.md](../AGENTS.md) |
+| 10 | **Build around a frozen surface, never bypass it.** A new system may depend on a frozen meaning and may not reach into its internals, write its state, or invent a parallel mechanism for something it already does. | binding | [ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens) |
+| 11 | **Measure before architecture, and re-measure a rule that touches a locked path.** A campaign that adds work to the day boundary, capture, or a whole-world pass re-runs the affected harness and records the figure beside the old one. | binding | [PERFORMANCE.md](PERFORMANCE.md#the-maturity-rule); [AGENTS.md](../AGENTS.md) |
+| 12 | **A new subsystem is not the answer by default.** Cadence, batching and a derived query are cheaper than a system, and Roadmap I earned the "state is not a system" split repeatedly. | current policy | [ROADMAP.md §7](ROADMAP.md#7-the-central-laws-of-roadmap-i) law 12 |
+
+*Implementation detail, recorded so it is not mistaken for law:* a policy's cadence number, its
+`order()` value, and whether a derived value is recomputed per read or cached are all slice-level
+choices. Only the requirement that they are *stated* is law.
+
+## 6. The campaigns
+
+Seven campaigns, derived in [§4.2](#42-the-causal-links-that-are-missing) from the dependency
+structure rather than from feature names. Each states its architectural purpose, why it belongs in this
+era, its prerequisites, its provisional slices, what it has to prove, what it deliberately does not do,
+its scale risk, the frozen surfaces it depends on, and what evidence could move it.
+
+Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Campaign A`, which is
+`CURRENT`.
+
+### Roadmap II / Campaign A — The Demographic Turn
+
+**Status: ACTIVE / CURRENT.** *Thesis:* a civilization that cannot add or lose a person on its own is a
+diorama. This campaign gives the model the two things a birth-and-death rule needs that it does not
+have — a human meaning for time and a substrate for a life — and then makes birth and death *rules*
+instead of operator acts.
+
+**Why it is in Roadmap II, and first.** Everything else in this era is a *pressure*, and a pressure that
+cannot change who exists is only a number. Scarcity that cannot kill or displace anyone
+([§4.2](#42-the-causal-links-that-are-missing) item 8) cannot cause migration, and migration is
+Campaign E. Opportunity that cannot draw a person cannot cause movement. So the demographic turn is the
+first thing this era owes, and it is also the only campaign whose prerequisites are entirely Roadmap I.
+It is **not** "fertility": it is the seam a fertility rule, a mortality rule and an ageing rule all
+need, and the substrate they all read.
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | KNOWN ENOUGH TO IMPLEMENT (documentation only) |
+| A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | KNOWN ENOUGH TO IMPLEMENT (a decision, not research) |
+| A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | KNOWN ENOUGH TO IMPLEMENT |
+| A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | KNOWN ENOUGH TO IMPLEMENT |
+| A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
+| A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
+| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
+
+**Exit gate.** With no operator, no player and nothing loaded: a settlement's population changes over
+simulated years, every change reaches the model as a `Person` transition through the existing
+transactions, the compatibility count stays a projection of them, the same seed and the same world
+produce the same lives in the same order, and a decade of unattended running at the target scale stays
+inside the recorded budgets.
+
+**One dependency this gate deliberately does not claim, found by attacking it.** "Sustains multiple
+generations" reads as though a *second* generation can reproduce, and that requires a pairing to be
+able to form — which is `Roadmap II / Campaign B`'s B1, not this campaign's. A population that turns
+over because its people age, bear children and die is Campaign A's; a family that continues because
+its children pair is Campaign B's, and the **era's** criterion 1 ([§8](#8-the-roadmap-ii-exit-gate))
+is what requires both. A's gate above is therefore satisfiable without B, and it is written that way
+rather than asserting a generational outcome A cannot produce alone.
+
+**Explicit non-goals.** No politics, culture, religion, disease or health state. No migration
+(`Roadmap II / Campaign E` owns movement). No economy (`Roadmap II / Campaign F`). No household
+formation (`Roadmap II / Campaign B`). No player-facing UI, no naming or surname policy, no
+inheritance, no funerals or graves.
+
+**Scale risks.** The obvious wrong implementation of fertility and mortality is a daily pass over every
+identity, which at a million identities is exactly the ordinary path Roadmap I refused to create. Both
+rules must be cohort-, household- or age-band-granular, boundary-cadenced and measured against the
+recorded day-boundary figure. Second: a birth or death over decades makes history grow in a way
+Roadmap I has never had to carry (the file is monolithic and history is not paged), which is the first
+time [§10](#10-roadmap-i-limitations-and-the-trigger-each-becomes)'s history trigger comes close to
+firing. Third: a death is the first event that must restructure *other* records (a spouse, a household,
+an occupation) and therefore the first multi-subject transaction in the model.
+
+**Roadmap I surfaces it depends on.** The `Person` record and its identity/liveness semantics
+(frozen); the birth and logical-death transactions
+([ADR-0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md)); the demographic
+authority contract ([ADR-0035](adr/0035-demographic-authority.md)); `SimulationRandom`
+([ADR-0010](adr/0010-deterministic-randomness.md)); the batched whole-world commit shape; the
+day-boundary and capture measurements.
+
+**Evidence that could reorder it.** If B, C or E turns out to need a representation A has not decided
+(a health state, a pairing state, an age band with semantics), that need is real evidence and reorders
+A's remaining slices. If A1's decision turns out to change the meaning of an existing measurement,
+that is a reopening candidate for a frozen surface and must go through
+[ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens).
+
+### Roadmap II / Campaign B — Kin, Household and Continuity
+
+**Status: `NOT BEGUN`.** *Thesis:* the unit that continues across a generation is not the settlement and
+not the person — it is the household. This campaign makes pairing, household formation, splitting,
+dissolution and continuity *rules*, so that a family can outlive its founders without an operator
+reassembling it.
+
+**Why it is in Roadmap II.** A birth (Campaign A) needs a household to be born into and a pairing to be
+plausible; a death needs somewhere for the survivors to go; a shortage (Campaign C) is experienced by a
+household; a move (Campaign E) takes a household or leaves one. Households are the unit that makes all
+of those coherent, and today they can do nothing but exist.
+
+**Prerequisites.** Campaign A's lifecycle substrate — specifically the mortality rule, because
+widowhood, orphanhood and dissolution are its consequences.
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| B1 — Pairing from a cause | What makes two people a couple in the model: the eligibility rule, whether pairing is a fact, and the lifecycle of an existing pair (which today cannot change at all) | KNOWN ENOUGH TO IMPLEMENT (with a policy decision recorded in its ADR) |
+| B2 — Formation and splitting | A household created from existing people, a person leaving one, and a household splitting into two — the first real **bulk caller**, which fires Roadmap I's recorded trigger for a batched household operation | KNOWN ENOUGH TO IMPLEMENT |
+| B3 — Dissolution and dependency | What happens to a household when a member dies: widowhood, dependency, orphaned members, and the refusal to silently move a person into someone else's household | KNOWN ENOUGH TO IMPLEMENT |
+| B4 — Continuity across a generation | What a household passes on — deliberately *not* wealth, which is unearned until Campaign F — and what "the same household" means once its founders are dead | KNOWN ENOUGH TO IMPLEMENT (a modelling decision) |
+| B5 — What a household becomes | Re-read the `Household` shape against real usage: does it need a stage, a role or a lifecycle, and does the reverse lookup stay a scan now that rules use it? | KNOWN ENOUGH TO IMPLEMENT |
+
+**Exit gate.** Households form, split and dissolve from causes rather than commands; a household can
+persist across a generation of its members; no person is ever moved between households implicitly; each
+of those transitions commits once and records only facts this era deliberately chose; and a decade of
+unattended running does not grow the household set without bound or degrade the hour boundary.
+
+**Explicit non-goals.** No marriage law, ceremony, dowry, surname or naming policy; no adoption unless
+B3 genuinely requires it; no inheritance of property or wealth; no household-level economy (Campaign
+F); no household AI.
+
+**Scale risks.** Household reverse lookups are scans by design (measured at 39 µs / 104 µs / 1.4 ms for
+1,000 / 10,000 / 100,000 households), and a formation rule that asks "which household is this person
+in" once per living person per day turns that into the exact quadratic Roadmap I declined to build an
+index for. Household creation is itself quadratic (204 ms per 1,000, 8.1 s per 10,000) — so B2 is the
+campaign where the deferred batched operation is either earned or a rule is designed not to need it.
+
+**Roadmap I surfaces it depends on.** `Household` and its exclusivity/home/food-security semantics
+([ADR-0014](adr/0014-households.md), frozen); kinship's one-spouse canonical link
+([ADR-0015](adr/0015-kinship.md), frozen); the food-security memory Campaign D left per household;
+`Persons.livingCountsBySettlement` and the batched-commit shape.
+
+**Evidence that could reorder it.** B4's "what a household passes on" is the first place this era will
+want a second owner of a quantity; if it turns out to need sub-settlement ownership, Campaign F's first
+slice moves earlier, which is allowed and recorded rather than resisted.
+
+### Roadmap II / Campaign C — Need, Scarcity and Consequence
+
+**Status: `NOT BEGUN`.** *Thesis:* a shortage that does nothing is a report, not a pressure. This
+campaign gives a need a consequence and gives capacity a cause, which is what makes scarcity able to
+move a person, kill one, or make a settlement build.
+
+**Why it is in Roadmap II.** Campaign D of Roadmap I deliberately stopped at observation and named its
+own successor in [§11 of the Roadmap I document](ROADMAP.md#11-what-roadmap-i-does-not-authorize). This
+is that successor, and it is a prerequisite for movement and construction rather than a cosmetic
+addition: until a shortage can change what a person does, there is nothing for Campaign E or G to be
+caused by.
+
+**Prerequisites.** Campaign A (a consequence must be able to be a death), Campaign B (the household is
+the unit that needs and goes short).
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| C1 — What a household needs | The need vocabulary beyond the existing one unit of food per living member per day, including whether housing is a need and what "provisioned" means | KNOWN ENOUGH TO IMPLEMENT |
+| C2 — What an unmet need does | The effect, owned here and stated as a bounded deterministic consequence on the subjects the model already has — with a severity vocabulary a rule can justify, and no storytelling | **R&D FIRST** |
+| C3 — What capacity is | Replace the random walk with a cause: what a settlement's land can support and why one place differs from another, as a narrow operation with a stated owner | **R&D FIRST** |
+| C4 — Viability as an observation | A settlement can report that its conditions cannot sustain its people, with coverage stated — the *observation*, so that Campaign A's mortality and Campaign E's movement can consume it | KNOWN ENOUGH TO IMPLEMENT |
+
+**Exit gate.** A shortage has a stated, bounded, deterministic effect on the subjects the model names;
+a settlement whose land cannot support its people measurably loses them through causes that can be
+named individually; capacity describes somewhere real enough that a person's decision could cite it;
+and none of it fabricates a history fact about a person or a household.
+
+**Explicit non-goals.** No disease or epidemiology; no nutrition model beyond what C1–C2 can express;
+no famine storytelling, migration (`Roadmap II / Campaign E`), trade (`Roadmap II / Campaign F`) or
+construction (`Roadmap II / Campaign G`); no re-tuning of the harvest formula beyond what C3 needs.
+
+**Scale risks.** A per-person per-day consequence is the most likely place in this era for the model to
+become O(identities); C2 must act on households or age-bands and be measured. C3 changes a value
+Roadmap I's recorded day-boundary work reads, so it owes a re-measurement of that boundary.
+
+**Roadmap I surfaces it depends on.** The ledger's arithmetic and refusals
+([ADR-0022](adr/0022-resource-ledger.md), frozen); the harvest formula and its single capacity read
+([ADR-0023](adr/0023-food-production.md), frozen); household food-security memory and episodes
+([ADR-0026](adr/0026-household-food-security.md), [0027](adr/0027-shortage-episodes.md)); the food-stress
+view ([ADR-0028](adr/0028-settlement-food-stress.md)); the capacity drift subsystem and the open
+question about capacity's real cause ([ADR-0009](adr/0009-subsistence-capacity.md)).
+
+**Evidence that could reorder it.** C3 is the campaign's one direct assault on a frozen behaviour
+(capacity's drift), and it is a *replacement of a placeholder the ADR itself calls a placeholder*, not a
+reopen for aesthetics. If the replacement cannot be done inside the existing "one narrow operation, one
+explicit owner" shape, that is a real reopening and must be recorded as one.
+
+### Roadmap II / Campaign D — Work, Production and Provisioning
+
+**Status: `NOT BEGUN`.** *Thesis:* what gets produced should follow from who is present and what they
+need. This campaign turns labour from a derived number into an allocation, and production from a
+single formula into something the model decides.
+
+**Why it is in Roadmap II.** Today labour is *counted*, never *assigned*, and one formula turns it into
+one good. A civilization with one producible good has no reason for exchange, no reason to specialize,
+and no way for a person's circumstances to depend on what they do.
+
+**Prerequisites.** Campaign B (households as the provisioning unit), Campaign C (needs, and a capacity
+that means something).
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| D1 — Who works, at what | The allocation rule: how a settlement's roles get filled from its living adults, deterministically, without a per-person decision at volume | **R&D FIRST** |
+| D2 — Production beyond subsistence | A second and third producible good, `TIMBER` finally produced, and the first production chain where two goods are related by a rule rather than a constant | KNOWN ENOUGH TO IMPLEMENT |
+| D3 — Workplaces as demand | A workplace that needs workers and a building that needs an operator, as an observation the allocation rule consumes rather than a second authority over occupation | KNOWN ENOUGH TO IMPLEMENT |
+| D4 — Provisioning | How a settlement's production responds to its own population and needs — the rule that connects C's needs and D's output without becoming an economy | KNOWN ENOUGH TO IMPLEMENT |
+
+**Exit gate.** With no operator: a settlement's people take up the roles its conditions require, it
+produces more than one thing, its output responds to its population and its needs, and no rule reads a
+stored total it could have derived from the people the model already records.
+
+**Explicit non-goals.** No wages, prices, currency or markets (`Roadmap II / Campaign F` owns
+exchange, and this campaign deliberately does not create a value model); no skills or progression; no
+workplace AI; no profession taxonomy beyond what D1 genuinely needs.
+
+**Scale risks.** Allocation is a matching problem over people and workplaces, and the naive
+implementation is a scan of all living persons per settlement per day. It must be a bounded, batched,
+boundary-cadenced pass over a settlement's own people and measured like Campaign D of Roadmap I was.
+
+**Roadmap I surfaces it depends on.** `Occupation`'s one-role-plus-optional-workplace shape
+([ADR-0020](adr/0020-occupation.md), frozen); labour-as-scan (the derived-total discipline); the
+ledger ([ADR-0022](adr/0022-resource-ledger.md)); the batched `applyResourceChanges` shape; the
+building record's type vocabulary ([ADR-0011](adr/0011-building-projection.md)).
+
+**Evidence that could reorder it.** If D2's second good has no consumer without ownership below a
+settlement, Campaign F's ownership slice moves earlier — the same directional exception B4 can create.
+
+### Roadmap II / Campaign E — Mobility: Relocation and Logical Routes
+
+**Status: `NOT BEGUN`.** *Thesis:* people move, and travel is logic. This campaign builds the first
+operation that changes a person's settlement, the first state in which a person is between places, and
+the first representation of distance — all without pathfinding, without a loaded chunk and without
+making a physical entity's presence a condition of anyone arriving.
+
+**Why it is in Roadmap II.** It is the bridge that turns every static difference between settlements
+into a cause. Without it, scarcity has nowhere to push anyone and opportunity can draw nobody, and the
+civilization stays a set of settlements that never interact.
+
+**Prerequisites.** Campaign B (a household must be able to stay intact or split), Campaign C (a
+pressure to leave), Campaign D (an opportunity to arrive for).
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| E1 — Moving a person | The first transaction that changes a `Person`'s settlement, and everything that must move with it or be revalidated: the demographic projection of two settlements, household membership, occupation and workplace, location, and any fact worth recording | KNOWN ENOUGH TO IMPLEMENT |
+| E2 — Logical distance and routes | What "far away" means between settlements: a logical link or distance, owned explicitly, with no physical pathfinding and no dependence on terrain | KNOWN ENOUGH TO IMPLEMENT |
+| E3 — In transit | A person who has left and not arrived, as a real, persistable, deterministic state — including what happens if the world reloads mid-journey | KNOWN ENOUGH TO IMPLEMENT |
+| E4 — Why a person leaves | The decision rule: who leaves, when, and where they choose to go; a policy over observations C, D and B expose | **R&D FIRST** |
+| E5 — Arrival, entry and exit | A settlement's population changing because people arrive or leave, recorded coherently in history where a slice decides it should be | KNOWN ENOUGH TO IMPLEMENT |
+
+**Exit gate.** People relocate between settlements for reasons the model can state; identity, kinship,
+household membership, occupation and the demographic projection stay coherent across a move; a reload
+in the middle of a journey changes nothing about the outcome; and no chunk, entity, path or chunk-loading
+participates in any part of it.
+
+**Explicit non-goals.** No physical travel, caravans, roads as world state, navigation, ships or
+armies; no refugee or immigration policy beyond what E4 needs; no second movement ontology for
+projected entities.
+
+**Scale risks.** E1 is the first slice in this era that must keep a frozen invariant across *two*
+subjects at once (both settlements' counts, in one commit) and the first that touches the demographic
+authority contract from outside its original callers — it must reuse `applyLivingPopulationChanges`,
+never write a count. E3 adds a new persisted state per in-transit person, which grows the monolithic
+document the freeze named as the binding resource. E2 and E4 must not become per-tick work.
+
+**Roadmap I surfaces it depends on.** The demographic authority contract
+([ADR-0035](adr/0035-demographic-authority.md), frozen); semantic location states
+([ADR-0019](adr/0019-semantic-person-location.md), [0021](adr/0021-work-routine.md), frozen); the
+routine's batch-commit shape; `WorldPosition` and its open extent question
+([ADR-0005](adr/0005-dimension-aware-locations.md)); the projection law that a projected entity is an
+observation of a logical person and never their position of record.
+
+**Evidence that could reorder it.** E1 could be pulled forward if B3 (a household dying) or C2 (a
+consequence) needs a person to change settlement to stay coherent. If it is, it arrives early *with*
+its own invariant work, not as a shortcut.
+
+### Roadmap II / Campaign F — Ownership and Exchange
+
+**Status: `NOT BEGUN`.** *Thesis:* resources should be able to move between people, households and
+settlements without being duplicated or destroyed, and the model should be able to say who owns what
+before it ever says what it costs.
+
+**Why it is in Roadmap II.** Today one quantity has exactly one owner — the settlement — which makes
+production a settlement-level total and exchange structurally impossible. That is not a missing
+feature; it is a missing level of the model, and it is the prerequisite for anything that resembles an
+economy.
+
+**Prerequisites.** Campaign D (things worth exchanging, produced by someone), Campaign C (needs that
+differ), Campaign B (a household as an owner), Campaign E for the inter-settlement half only.
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| F1 — Who owns what | Sub-settlement ownership: whether a household or a person can hold a quantity, and how that relates to the settlement's pool — a shape decision, recorded before it is implemented | KNOWN ENOUGH TO IMPLEMENT |
+| F2 — Transfer and conservation | A transfer between two owners in one commit that conserves the total, refuses rather than going negative, and cannot half-apply | KNOWN ENOUGH TO IMPLEMENT |
+| F3 — Exchange within a settlement | Household-to-household exchange, and the answer to whether anything is exchanged for it — deliberately *not* a price model unless F4 earns one | **R&D FIRST** |
+| F4 — Exchange between settlements | A quantity that is in transit and exists exactly once, its arrival, and the accounting of a shipment that fails | KNOWN ENOUGH TO IMPLEMENT |
+| F5 — Why anyone trades | Differentiation: what makes two settlements' situations different enough that moving a quantity is worth doing, citing C's capacity and D's production rather than inventing a preference | **R&D FIRST** |
+
+**Exit gate.** A quantity can move between two owners and is conserved; a shipment in transit exists
+exactly once, survives a restart, and is deterministic; a failed shipment loses exactly what it says it
+lost and records that; and the model has not acquired a second, incompatible notion of value.
+
+**Explicit non-goals.** No currency, prices, markets, merchants, taxation or trade routes as world
+state; no caravans or any physical transport; no stock markets, contracts or credit.
+
+**Scale risks.** Ownership below the settlement multiplies the number of owners and therefore the
+document's size and the batch operations' cost — the same growth the freeze named as the binding
+resource. F4's in-transit quantities are new persisted state per shipment. Neither may be implemented as
+a per-tick scan.
+
+**Roadmap I surfaces it depends on.** The ledger's exact arithmetic and refusal semantics
+([ADR-0022](adr/0022-resource-ledger.md), frozen); `applyResourceChanges` as the batched commit shape;
+the harvest and consumption rules that currently assume a single pool.
+
+**Evidence that could reorder it.** *This campaign's first slice does not depend on Campaign E at all*
+— local ownership and local exchange need no routes. If the era reaches F with E incomplete, F1–F3 may
+run first; that is the clearest case in this era of the order being directional rather than a queue.
+
+### Roadmap II / Campaign G — Growth, Formation and the Built Response
+
+**Status: `NOT BEGUN`.** *Thesis:* settlements should grow, contract and come into being because the
+people in and around them need somewhere to be — and buildings should arise from that need rather than
+from a command.
+
+**Why it is in Roadmap II.** It is the campaign where the era's outcomes become visible in the world
+the player can actually see: a settlement's building stock, its size, and its existence follow from its
+people instead of from an operator, which is the difference between a simulation and a diorama. It is
+last because it consumes nearly everything before it and because it is the campaign most likely to
+multiply physical projection work.
+
+**Prerequisites.** Campaigns B, C, D and E — housing demand needs households, pressure needs need,
+buildings need production and labour, and founding needs movement.
+
+| Slice | Purpose | Status |
+| --- | --- | --- |
+| G1 — Demand-driven construction | A settlement can observe that its households need a dwelling (or its work needs a workplace), owned by the construction side, and realise it through the existing bounded, resumable, projected path | KNOWN ENOUGH TO IMPLEMENT |
+| G2 — Housing as a real constraint | What it means for a household to have no home, and how that interacts with B's formation rules rather than contradicting them | KNOWN ENOUGH TO IMPLEMENT |
+| G3 — Founding from a cause | A settlement coming into existence because a group of people settled somewhere: the first founding that is not an operator act, and the answer to what a new settlement starts with | **R&D FIRST** |
+| G4 — Abandonment | A settlement ceasing to exist, which forces the id high-water-mark question and gives the settlement-mutation owner its first real job | **R&D FIRST** |
+| G5 — Growth as an observation | A settlement's trajectory, offered as a derived view with its coverage stated, so a later era's politics or the player can read it without it becoming an authority | KNOWN ENOUGH TO IMPLEMENT |
+
+**Exit gate.** A settlement's building stock and its population respond to each other through rules
+that can be stated; a new settlement can come into being and an existing one can cease to exist without
+an operator, with its people accounted for as `Person` transitions and its records coherent; the id
+allocation question has an answer; and none of it projects unbounded physical work into one tick.
+
+**Explicit non-goals.** No city planning, zoning, infrastructure networks, districts, territory,
+architecture generation, or settlement-level AI. No politics or governance (that is a later era). No
+destruction or siege.
+
+**Scale risks.** G1's demand pass must be the batched whole-world shape, not a per-settlement scan.
+Founding is quadratic in the settlement count (recorded: ≈5.5 s for 16,000) — today that is safe
+because only an operator founds a settlement, and G3 makes it a routine occurrence, so G3 is the
+campaign where the deferred batched founding operation is earned. G4 gives the world its first deletion,
+which the id scheme cannot survive unchanged. Physical projection volume becomes a policy question
+G1 must answer explicitly rather than assume.
+
+**Roadmap I surfaces it depends on.** The building record and its bounded, additive, one-way projection
+([ADR-0011](adr/0011-building-projection.md), [0012](adr/0012-logical-construction.md),
+[0013](adr/0013-batched-projection-apply.md), frozen); settlement id allocation and the open
+high-water-mark question ([ADR-0004](adr/0004-settlements.md)); the "what owns settlement mutation"
+open decision; `SettlementFounded` as the one history fact this era's founding path can reuse.
+
+**Evidence that could reorder it.** G1 and G2 could move earlier if C's housing need lands before D is
+complete. G4 is the slice most likely to be deferred past the era if deletion turns out to require a
+schema decision heavier than the capability is worth — recorded honestly as a deferred trigger rather
+than force-fitted.
+
+## 7. Chronology: why the campaigns are directional, not a queue
+
+The intended order is **A → B → C → D → E → F → G**, and it is an order of *dependencies*, not a
+schedule. Two things about it are deliberate:
+
+- **Two exceptions are already visible in the design, and they are recorded rather than smoothed out.**
+  Campaign F's first three slices do not depend on Campaign E; Campaign B's fourth slice may force
+  Campaign F's first slice earlier than "F". Both are consequences of real dependencies, not of
+  preference.
+- **A later campaign may reopen an earlier one.** Roadmap I's record shows exactly this happening and
+  it worked ([ROADMAP.md §6](ROADMAP.md#6-chronology-why-the-campaigns-are-not-a-queue)). The same
+  permission applies inside this era, and it does not require ceremony — a campaign inside an active era
+  is not a frozen surface.
+
+What a later campaign **may not** do is force a frozen Roadmap I surface open. That has its own rule,
+its own evidence requirement, and its own record.
+
+**Therefore, for future work in this era:**
+
+- campaigns have an intended order, and evidence may justify entering a later campaign early;
+- campaigns may narrow, expand, split into more slices, or be abandoned when evidence justifies it;
+- a slice may be re-derived when its campaign opens — the slices above are provisional by design;
+- **task numbering must never force architecture**, and neither must this document's numbering.
+
+## 8. The Roadmap II exit gate
+
+This era becomes `COMPLETE / FROZEN` only when every criterion below is `MET`, and a criterion is `MET`
+only when the repository **proves** it — a mechanism existing is not proof that the property holds, and
+a campaign being closed is not proof of its outcome. The gate describes observable civilization
+capability, which is why it is stated as outcomes rather than as features.
+
+| # | Criterion | Covers |
+| --- | --- | --- |
+| 1 | A settlement can sustain multiple generations with no operator-created people: births and deaths arrive from rules, and the settlement's composition changes because of them | A, B |
+| 2 | A human population can change only through real `Person` transitions — no rule, system, shortcut or migration view can move a count, and the demographic invariant holds after every operation | A, and Roadmap I's law 3, re-proved at this era's scale |
+| 3 | Households form, split, dissolve and persist across a generation coherently, with no person implicitly moved, and their number stays bounded by the population that supports them | B |
+| 4 | A need that goes unmet has a stated, bounded, deterministic consequence, and a settlement whose land cannot support its people measurably loses them through nameable causes | C |
+| 5 | Labour and production respond to population and conditions: roles are filled by a rule, more than one good is produced, and output follows from need rather than from a constant | C, D |
+| 6 | Resources move between owners and settlements without duplication or loss, conserved across a transfer, an in-transit shipment and a failed shipment | F |
+| 7 | People relocate between settlements for reasons the model can state, with identity, kinship, household and occupation coherent across the move and a reload mid-journey changing nothing | E |
+| 8 | A settlement's growth, contraction and built stock follow from its people and its conditions, and a settlement can come into being and cease to exist from causes rather than commands | G |
+| 9 | The world continues coherently over decades of simulated time with nobody observing it: no anonymous people appear, no rule degrades, no state grows without bound, and no outcome depends on loadedness | all |
+| 10 | Save and restart preserve the same civilization truth: no migration that invents a value, no demographic correction needed in a world that was already correct, and no rule's outcome changed by the restart | all |
+| 11 | The era's new workloads are measured at the declared target scale and stay inside Roadmap I's contracts: no ordinary tick, day boundary or flush acquires a scan over a million identities, and every new rule states its cadence and granularity | all, against [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract) |
+| 12 | No frozen Roadmap I surface was bypassed: projection still never owns truth, the module boundary holds, persistence still owns durability and nothing else, and any reopening that did occur is recorded with its evidence | all |
+
+**Not criteria, deliberately:** a specific number of people, a growth rate, a balance between births and
+deaths, any particular economic outcome, or any gameplay "feel". This is an engine era. A world where
+every settlement slowly empties because the mortality rule is harsh is a *correct* Roadmap II world; a
+world where that cannot be explained is not.
+
+**Criteria 9–12 are era-level properties, not campaign deliverables.** No campaign owns "nothing grows
+without bound" or "no frozen surface was bypassed"; they are checked at the freeze against the whole
+era's evidence, exactly as Roadmap I's navigability and build-modesty criteria were. A campaign that
+cannot name the criterion it closes is not a campaign ([§3](#3-the-chain-and-the-status-vocabulary)).
+
+## 9. Research: what must not be implemented before R&D
+
+The distinction the era needs is not "hard versus easy" — it is **whether the repository can already
+say what the answer should be.** A slice may be implemented when the decision it embodies is a decision
+the implementation can state; a slice marked `R&D FIRST` may not be implemented until a recorded
+decision exists, and that decision belongs in an ADR like every other one.
+
+**`R&D FIRST` — do not implement before a decision is recorded:**
+
+| Area | The question that must be answered first |
+| --- | --- |
+| Fertility | Who may have a child, how often, what eligibility reads, and whether the model needs a biological distinction it does not currently have |
+| Mortality | What ends a life, what a *cause* means when it is recorded, and how a rule can be honest about this without becoming a scripted cull |
+| Allocation of labour | The matching rule between a settlement's living adults and its roles — both the policy and the bounded shape that keeps it off the per-person path |
+| Migration decision | Who leaves, when, and how a destination is chosen, without a preference model nobody has justified |
+| Local exchange | Whether anything is exchanged *for* a transfer, and if so what a "price" is in a model with no value system |
+| Trade viability | What makes two settlements' situations different enough that moving a quantity is worth doing |
+| Founding from a cause | What a new settlement starts with, who is there, and how the id allocation scheme survives creation and deletion |
+| Abandonment | What ceasing to exist means for a settlement's records, its people and its id |
+| Capacity's cause | What a settlement's land *is* in a purely logical world, and whether capacity changes in steps or continuously |
+
+**`KNOWN ENOUGH TO IMPLEMENT`** — these are decisions and mechanisms, not research, and they may not be
+parked behind an R&D label to avoid doing them: the human meaning of time; life stages derived from
+`birthAt`; the demographic seam and its invariants; the person-reassignment transaction; logical
+distance between settlements; in-transit state; demand as an observation; the transfer-and-conservation
+shape; sub-settlement ownership as a shape; housing as a constraint; growth as a derived view.
+
+**The rule against research as an excuse.** A campaign may not defer a slice that is `KNOWN ENOUGH TO
+IMPLEMENT` because a neighbouring slice is `R&D FIRST`. The known slice gets built, and the research
+slice is either decided or the campaign is narrowed and says so.
+
+## 10. Roadmap I limitations, and the trigger each becomes
+
+Roadmap I's freeze record names its own limitations. This era inherits them; none of them is proactively
+fixed here, and each is listed with the campaign that could actually make it fire. **A trigger firing is
+evidence, and evidence is the only thing that reopens a frozen surface.**
+
+| Roadmap I limitation | Becomes a trigger when | First campaign that could fire it |
+| --- | --- | --- |
+| The file is monolithic and every save rewrites all of it | per-person state multiplies (history from real lives, ownership below a settlement, in-transit cargo) enough that the whole-document write stops being acceptable | B, F (state growth); A (history growth) |
+| Background preparation is expensive at the target (17.2 s per generation) | a campaign's new state grows the document enough that a shortened autosave interval becomes necessary | A, F |
+| The synchronous fallback is very expensive (≈12 s) | a campaign makes the fallback common rather than exceptional — for example a rule that forces a flush at a boundary | any, but only via measurement |
+| Prepared-candidate transient memory (1,271 MiB at 1M) | a campaign raises the per-person byte cost enough to change the required heap at the declared target | F, E (in-transit state) |
+| `WorldHistory.all()` copy is the capture's whole non-constant part (3.9 ms of 4.47 ms) | a real rule makes history grow per life event until the capture is the binding cost | A (a birth and a death per life, over decades) |
+| Person storage is object-heavy (≈420 B) | sparse detail becomes necessary — ADR-0030 already records this as the second condition for universal identity | none in this era; the representation is deliberately unchanged |
+| One million is a capacity target, not a processing budget | a new rule scans all identities on an ordinary path | A, D, E — the three campaigns whose rules are the most natural per-person loops |
+| Physical embodiment scale is unspecified | a campaign makes projection volume a decision rather than a consequence | G |
+| Household creation and founding are quadratic — deferred on "a real bulk caller" | a rule creates households or settlements at volume | B (households), G (settlements) |
+| The settlement→`Person` index is deferred on "a real per-day whole-world demographic pass" | a demographic rule genuinely needs the reverse query every day | A — the most likely firing in this era, and the measurement must come first |
+| No demographic policy exists | **already fired** — this era exists to answer it | A |
+| History paging / an index is deferred on "a caller that needs history in parts" | an era-level system reads history rather than appending to it | not this era; recorded as a future trigger |
+
+## 11. Not authorized by Roadmap II absent evidence
+
+Roadmap II is a foundation era. The following are not in it, and a future era may adopt any of them —
+but the adoption arrives with its own era, its own evidence and its own gate:
+
+> **NOT AUTHORIZED BY ROADMAP II ABSENT EVIDENCE.**
+
+Formal political systems · diplomacy · warfare · armies · territory and borders · religion · culture ·
+art · music · language and naming law · knowledge propagation and education · technology diffusion and
+research · detailed ecology · full animal simulation · weather and climate as systems · a grounded
+Minecraft mythos replacement · player-survival redesign · custom NPC runtime · custom navigation ·
+custom rendering · supernatural systems · a standalone engine or body · deep Watcher or
+history-information systems · romantic, social or emotional simulation beyond what pairing requires.
+
+Three repo-specific items sit in the same class, because they are *named* and therefore tempting:
+
+- **Health and disease.** They read like the natural companion to Campaign C's scarcity, and they are
+  not in this era. A disease model needs a biological substrate this era does not build, and it would be
+  a second layer of policy on top of a mortality policy that does not exist yet. This is the deferred
+  item most likely to be genuinely earned by Roadmap II, which is a reason to leave it explicitly
+  deferred rather than to smuggle in a health state "while we are here".
+- **The MATERIALIZATION north star** — abstract caravans and armies, progressive world projection, typed
+  deltas. Its constraints remain recorded so Campaign E's travel, Campaign F's shipments and Campaign G's
+  projection cannot make them impossible; still not authorized as work.
+- **Sparse or packed `Person` storage, persistence sharding, and a history index.** Each has a named
+  trigger ([§10](#10-roadmap-i-limitations-and-the-trigger-each-becomes)); none is authorized by this era.
+
+## 12. Repository Knowledge Architecture V1
+
+**Decision: authorized, as `Roadmap II / Campaign A / A0` — a bounded documentation checkpoint, not a
+campaign and not an era.** Roadmap I deferred the wider reorganization to "its own era"
+([ROADMAP.md §12](ROADMAP.md#12-deferred-by-measurement-or-threshold),
+[§2](ROADMAP.md#2-what-this-document-is-and-what-it-is-not)); this era is where that trigger fires, and
+the audit behind this document is the evidence that it fires for a reason rather than by preference:
+
+- The repository now has **two era documents** where it had one, and an agent can no longer learn what
+  is authorized from a single file. This very document is the first artefact of that problem.
+- Roadmap I's exit criterion 15 — "navigable by a future coding agent" — was met *for one era with one
+  era document* and explicitly deferred the rest.
+- **35 ADRs, ~9,000 lines of documentation, and 220 tracked files (160 of them Java)** already make
+  "what owns this?" a question that is answered by reading across several documents — README,
+  ARCHITECTURE, SIMULATION, PERFORMANCE, the ADR index and an era roadmap — and the cost of that only
+  grows from here.
+
+**Purpose.** Let a future agent — human or not — load *targeted context* instead of rediscovering the
+repository: given a task, find the era, the campaign, the owning ADR, the affected document and the
+verification layer without reading everything. Concretely: a durable entry point that answers "where
+does truth live for X", an ADR index with one line per decision, a map from subsystem to owning ADR to
+governing document, and an explicit statement of what is deferred and what a future era may assume.
+
+**Boundary — what A0 must not do.** No package or source restructuring. No doc generation, no new doc
+tooling, no wiki, no metadata format that has to be maintained. No rewriting of any ADR's reasoning and
+no editing of Roadmap I's record. No new documentation *content*: A0 reorganizes, indexes and
+cross-references what exists, and where it finds a stale claim it fixes only navigation.
+
+**Why it is first rather than a campaign.** It is not architecture and it does not produce behaviour, so
+it does not deserve a campaign. It is also not blocking A1: if A0 has not run when A1 begins, A1 still
+begins. Its place is "do this before the repository grows again", which is now.
+
+## 13. What would falsify this roadmap
+
+Recorded so a later reader can check whether this document was *right* rather than merely confident, and
+because each of these was actually run against the design above.
+
+| Attack | Result |
+| --- | --- |
+| **Does the campaign order follow real dependencies?** | Yes, and this question changed the order before it was written down. The first shape considered was a feature sequence ("food, then economy, then mobility"); reading the gaps as dependencies showed scarcity is *causally inert* today ([§4.2](#42-the-causal-links-that-are-missing) item 8), so a consequence campaign must precede movement and construction rather than follow them — which is why C is a campaign about consequences and not about food. |
+| **Does any campaign require a capability scheduled after it?** | No campaign does. Two *slices* do, and both are recorded as directional exceptions rather than hidden: B4 may need F1's ownership, and F's local half needs no E. |
+| **Are two campaigns claiming the same truth?** | Checked against the ownership column in [Appendix A](#appendix-a--the-campaigns-at-a-glance). The one real risk is occupation: Campaign D allocates roles while Roadmap I's `Occupation` already *records* one, so D owns the rule and the record stays Roadmap I's (frozen) shape. Campaign C owns capacity's cause, and Campaign D must not infer capacity from output. |
+| **Are politics, war or culture smuggled in?** | No. Every one is in [§11](#11-not-authorized-by-roadmap-ii-absent-evidence), and no campaign's exit gate can be satisfied by them. |
+| **Are anonymous humans reintroduced anywhere?** | The one place this could happen is a campaign that wants a population count to move without moving a person — G5's growth *view*, C4's viability *observation* and A's rules are all explicitly observations or `Person` transitions. Law 3 makes this an attack that fails structurally, not by discipline. |
+| **Is any proposed system likely to scan all million identities?** | Three are named as scale risks with the exact wrong implementation and the bounded shape required: A's fertility/mortality, D's allocation, E's movement decision. The attack did not find a campaign that can *only* be built as a scan. |
+| **Are Roadmap I's limitations being ignored?** | Each is carried into [§10](#10-roadmap-i-limitations-and-the-trigger-each-becomes) with the campaign that could fire it. The one that is already fired is the absence of demographic policy, which is this era's whole subject. |
+| **Is a future implementation choice frozen before evidence exists?** | Checked hard, and it changed the design: the first cut of Campaign C included a *health state*, which would have frozen an age/life-stage representation before A2 exists; it was moved to [§11](#11-not-authorized-by-roadmap-ii-absent-evidence). No campaign in this document specifies an API, a schema version, a cadence number, an `order()` value or a storage layout. |
+| **Are obvious prerequisites missing?** | Two were added by this attack: A6 (how a world begins with people — Roadmap I left founding empty and honest, *someone* has to decide it), and B5 (re-reading the `Household` shape against rules that finally use the reverse lookup, which Roadmap I measured as a scan by design). |
+| **Is a campaign merely a feature bucket?** | Every campaign was re-tested by asking whether it can be renamed to one feature. Campaign A survived because the demographic *seam* is not fertility; D survived because allocation and production are separable problems; the one that failed the test was a single "Economy" campaign, which split into C (need and consequence), D (work and production) and F (ownership and exchange) precisely because "economy" named nothing causal. |
+| **Could a future agent determine what is and is not authorized?** | That is what [§11](#11-not-authorized-by-roadmap-ii-absent-evidence), [§9](#9-research-what-must-not-be-implemented-before-rd) and the per-campaign non-goals are for, and it is the reason A0 exists. It is also the attack most likely to **fail later** rather than now: as the repository grows, the per-campaign non-goals have no index, which is a concrete input to A0. |
+
+**Unresolved, recorded honestly rather than papered over:**
+
+- Whether Campaign A's rules can stay cohort-granular once a death must restructure a household, an
+  occupation and a pairing at once is **not known** — it is a design question A's opening owes an
+  answer to, and its answer may add a slice.
+- Whether Campaign F's ownership level belongs at the household or at the person is **not decided**; F1
+  exists to decide it.
+- Whether Campaign G is wholly achievable inside this era is **not certain**. G4 in particular may be
+  deferred past the era's freeze on its own recorded trigger, which would narrow criterion 8 rather than
+  weaken it — the roadmap is allowed to end smaller than it started, as long as it says so.
+
+## Appendix A — the campaigns at a glance
+
+| Campaign | Architectural purpose | Owns | Prerequisites | Scale risk that must be measured | Status |
+| --- | --- | --- | --- | --- | --- |
+| A — The Demographic Turn | Give time a human meaning and life a substrate, then make birth and death rules | Whether anyone is born, ages or dies | Roadmap I only | A demographic rule over all identities | ACTIVE / CURRENT |
+| B — Kin, Household and Continuity | Make the household the unit that outlives its founders | Formation, pairing, splitting, dissolution, continuity | A | Household creation and reverse lookups | NOT BEGUN |
+| C — Need, Scarcity and Consequence | Give an unmet need a consequence and give capacity a cause | Needs, their effects, what land supports | A, B | A per-person per-day consequence | NOT BEGUN |
+| D — Work, Production and Provisioning | Make what is produced follow from who is present | Who works at what, and what is produced | B, C | Allocation as a matching scan | NOT BEGUN |
+| E — Mobility | Let people move, as logic | Relocation, logical distance, in-transit state, the decision to leave | B, C, D | Two-settlement invariant in one commit; in-transit persistence | NOT BEGUN |
+| F — Ownership and Exchange | Let a quantity move between owners without duplication | Who owns what, transfer, conservation, shipments | D, C, B (E for the inter-settlement half) | Owner count growth in a monolithic document | NOT BEGUN |
+| G — Growth, Formation and the Built Response | Make settlements and their buildings follow from need | Demand-driven construction, founding, abandonment, growth observation | B, C, D, E | Founding at volume; first deletion; projection volume | NOT BEGUN |
+
+## Appendix B — where the frozen evidence lives
+
+This era leans on Roadmap I constantly, and the point of this appendix is that it never has to guess
+where the argument is. **Roadmap I is not restated here; it is cited.**
+
+| What this era depends on | Read |
+| --- | --- |
+| Why the eras exist at all, and the era/status vocabulary | [ROADMAP.md §1–3](ROADMAP.md#1-what-roadmap-i-is) |
+| Where this era's own checkpoints are recorded | [Appendix C](#appendix-c--checkpoints-in-this-era) |
+| The frozen campaigns, their slices and their frozen surfaces | [ROADMAP.md §5](ROADMAP.md#5-campaigns), [Appendix B](ROADMAP.md#appendix-b--what-each-campaign-owns-in-one-line) |
+| The binding laws of the foundation | [ROADMAP.md §7](ROADMAP.md#7-the-central-laws-of-roadmap-i) |
+| The only reasons a frozen surface reopens | [ROADMAP.md §8](ROADMAP.md#8-freeze-and-the-only-reasons-a-frozen-surface-reopens) |
+| The declared target scale this era's new workloads are judged against | [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract) |
+| The freeze record, its measured guarantees, its known limitations and the attacks it survived | [ROADMAP.md §10a](ROADMAP.md#10a-the-roadmap-i-freeze-record) |
+| What Roadmap I refused to authorize, and the deferred triggers with their thresholds | [ROADMAP.md §11–12](ROADMAP.md#11-what-roadmap-i-does-not-authorize) |
+| The demographic law this era must not weaken | [ADR-0035](adr/0035-demographic-authority.md), [ADR-0007](adr/0007-population.md) |
+| What a `Person` is | [ADR-0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md), [0018](adr/0018-logical-death.md), [0019](adr/0019-semantic-person-location.md), [0020](adr/0020-occupation.md), [0021](adr/0021-work-routine.md) |
+| What a settlement, a household and a resource are | [ADR-0004](adr/0004-settlements.md), [0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0022](adr/0022-resource-ledger.md) |
+| What food currently does, and what it deliberately does not | [ADR-0023](adr/0023-food-production.md), [0024](adr/0024-household-consumption.md), [0026](adr/0026-household-food-security.md), [0028](adr/0028-settlement-food-stress.md) |
+| The measured costs this era must not regress | [PERFORMANCE.md](PERFORMANCE.md) |
+| How anything in this era would be verified | [TESTING.md](TESTING.md) |
+| The durability and schema rules a campaign changing persisted state must obey | [PERSISTENCE.md](PERSISTENCE.md) |
+| The projection constraints Campaign E, F and G may not make impossible | [MATERIALIZATION.md](MATERIALIZATION.md) |
+
+---
+
+## Appendix C — checkpoints in this era
+
+Roadmap I's appendix is a commit ledger because that era's work was recorded as commits before it was
+recorded as campaigns. This era starts with a campaign design, so its checkpoint ledger begins here and
+stays short: one row per verified checkpoint, in the order they land.
+
+| # | Commit | Delivered | Slice |
+| ---: | --- | --- | --- |
+| 1 | *(stamped by the next revision that touches this file)* | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
+
+**This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
+commit's hash, and a commit's hash cannot be written into a file that commit contains, so row 1 is
+stamped by the revision after it — exactly as Roadmap I's [row 41](ROADMAP.md#appendix-a--the-reconstruction-every-checkpoint-by-campaign-and-slice)
+was stamped by the revision after the freeze. A reader looking for this checkpoint's hash before then
+finds it in the repository's history.
+
+---
+
+*Era vocabulary, campaign purpose, the dependency order, the exit gate, the research boundary and the
+non-authorization are the parts of this document a later era must respect. Everything else — slice
+numbering, cadence, representation and API — is provisional, and provisional things are corrected by
+evidence, never by preference.*
