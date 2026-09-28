@@ -306,6 +306,7 @@ Each of these has at least one test that fails if the property is broken.
 | Advancing time does no per-person work: a large population is not rewritten, and no aging subsystem exists | `TemporalIdentityTest`, `MeasureTemporalCostTest` |
 | Death preserves the birth time, and a dead person still has an age at any past tick | `TemporalIdentityTest` |
 | Human time is one conversion — a human day is the clock's day, a year is 365 of them, an age is completed days and years, an unknown birth is never zero, and a query before a known birth is refused while advancing past a birthday rewrites nobody | `HumanTimeTest` |
+| A life stage is a derived reading of that age — `CHILD`/`ADULT`/`ELDER` on exact whole-year boundaries at 16 and 60, unknown is never `CHILD` and is never inferred from household, kinship or occupation, an elder is not dependent, and crossing a boundary rewrites nobody, records no fact, dirties no saved byte and registers no subsystem | `LifeStageTest` |
 | A schema 12 file loads with unknown birth times, and a known birth later than the document's clock is rejected | `SimulationDataCodecTest`, `SimulationDataMigrationsTest` |
 | A birth commits one identity, an exact birth time, both parent links, a household membership and exactly one fact — or changes nothing at all | `BirthTest`, `SimulationCommandsTest` |
 | A refused birth consumes no identity, writes no relation, moves no membership and appends no fact | `BirthTest` |
@@ -1738,6 +1739,39 @@ it was stored** — the birth tick came back and the clock came back, and the ag
 - **What the world was left with.** The three named test persons and household 4 remain in the
 `world-coverage` copy, as the E4.3 and F5 runs left their own fixtures; `server.properties` was restored
 to `world`.
+
+### A2 life stages, on a real server (2026-09-28)
+
+One boot, two reads and one restart on the same `world-coverage` world, headless with nobody connected and
+driven over RCON, after backing the file up (`simulation.dat.a2-backup`). It exists because A2 changed what
+that same operator line says: the derived stage is now printed beside the derived age. Nothing else
+changed, so nothing else is claimed here.
+
+- **It loaded as the schema it was written at, and the stage cost the file nothing.** `data schema v20` in,
+no `Upgraded simulation data` line, 4 settlements, 177 persons, 4 households, 15 historical facts, the same
+five subsystems, and **`population correction(s)=0`** — there is no stage column, no dependency flag and no
+schema change, because a stage is read from a birth tick that was already there.
+- **A known child reads as a child.** `person info 177` — the person A1's run left born at tick 612715 —
+printed `birth: tick 612715` and
+`elapsed lifetime: 43795 tick(s) (age 0 year(s), 1 day(s), stage CHILD)`. The stage is the age that line
+already printed, read by the one policy.
+- **An unknown birth still has no age and no stage.** `person info 1` (in this world since schema 12) and
+`person info 175` (created without a birth by A1's run) each printed `birth: unknown` and
+`elapsed lifetime: unknown` with **no `(age …)` and no `stage` clause at all**. A stage is never inferred
+from the household, the occupation, the parent link or the tick.
+- **The restart returned the same stage.** After `/save-all flush` and a clean `stop`, the server came back
+at tick 656630 with `177 person(s)`, `15 historical fact(s)`, the same five subsystems and
+`population correction(s)=0`, and `person info 177` read the same birth tick and
+`45257 tick(s) (age 0 year(s), 1 day(s), stage CHILD)`. **The stage survived because nothing about it was
+stored** — the birth tick came back, and so did the clock.
+- **What the world could not show, and did not pretend to.** Every other identity in this world has an
+unknown birth, so no known `ADULT` or `ELDER` exists to print and none was fabricated for the command's
+sake. The two boundaries are exact in `LifeStageTest`, which is where a boundary belongs; the live world
+is here to show the line on real state, including the honest unknown.
+- **Only one file is authority, and nothing else was left changed.** The data directory holds
+`simulation.dat` plus the prepared candidate and this run's backup (`simulation.dat.a2-backup`, beside
+A1's); only `simulation.dat` is ever read. `server.properties` was left exactly as it was found
+(`level-name=world-coverage`) — this run did not move it.
 
 ## What these layers have already caught
 

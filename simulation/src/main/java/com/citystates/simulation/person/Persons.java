@@ -631,6 +631,45 @@ public final class Persons {
     }
 
     /**
+     * The coarse life stage this person is in at the given simulation time, or empty when their birth
+     * time is unknown.
+     *
+     * <p>The one path from a stored birth to a stage, and it is deliberately short:
+     * {@link #ageAt} answers the age, and {@link LifeStage#at} is the policy that reads it. No caller
+     * subtracts a birth from a tick to decide whether somebody is a child, so two domains cannot end up
+     * with two adulthoods. Asking changes nothing, and a stage boundary crossing rewrites nobody: this is
+     * a read, and crossing {@code CHILD → ADULT} or {@code ADULT → ELDER} is only a different answer to
+     * the same question at a later tick.
+     *
+     * <p><b>Empty and {@code CHILD} are different answers.</b> Empty means the birth time is unknown — a
+     * permanent, structural state that is never inferred from a household, an occupation, a parent link, a
+     * spouse, creation order, a settlement, a name or the current tick — while a person born a few ticks
+     * ago is a known {@code CHILD}. The distinction is the same one {@link #ageAt} keeps between no age and
+     * age zero, carried through rather than collapsed.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known birth —
+     *     absent information is empty, but information that contradicts the requested time is refused
+     */
+    public Optional<LifeStage> lifeStageAt(PersonId id, SimulationTime at) {
+        return ageAt(id, at).map(LifeStage::at);
+    }
+
+    /**
+     * Whether this person is age-dependent at the given simulation time, or empty when their birth time
+     * is unknown.
+     *
+     * <p>Derived from {@link #lifeStageAt}, never stored and never inferred: the model's one age-derived
+     * dependency is {@link LifeStage#isAgeDependent()}'s, and this asks that rather than defining a second
+     * threshold. Empty is "unknown", which is not "not dependent"; a known adult or elder answers
+     * {@code false}; only a known child answers {@code true}.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known birth
+     */
+    public Optional<Boolean> isAgeDependentAt(PersonId id, SimulationTime at) {
+        return lifeStageAt(id, at).map(LifeStage::isAgeDependent);
+    }
+
+    /**
      * The one current spouse, answered from the lower-id endpoint's canonical link.
      *
      * <p>The spouse link is deliberately stored only once. On the owning endpoint this is O(1); on

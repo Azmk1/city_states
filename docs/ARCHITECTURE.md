@@ -364,9 +364,12 @@ Not "planned" — absent, with an argument recorded:
   universal discrete-event engine remains out of scope.
 - **No person demographics or society.** `Person` proves identity, lifecycle, relations and one
   point in time: parentage, one spouse and an optional known birth, all recorded as ids and ticks and
-  nothing more. An age is derived from the clock rather than stored, so there is no aging pass, no
-  age field and no age category — the ticks have one human reading, a day and a year of 365 of them
-  ([ADR-0036](adr/0036-human-time.md)), and what any age *means* is still absent. A person has one
+  nothing more. An age is derived from the clock rather than stored, so there is no aging pass and no
+  age field — the ticks have one human reading, a day and a year of 365 of them
+  ([ADR-0036](adr/0036-human-time.md)), and one coarse, derived, non-persisted stage on top of it,
+  `CHILD` / `ADULT` / `ELDER` ([ADR-0037](adr/0037-life-stages.md)). What any age *means*
+  behaviourally is still absent: nobody reproduces, works, fights, retires or dies because of a stage.
+  A person has one
   closed semantic location, settlement or household home, but that does not imply movement or travel. A birth exists as one deliberately invoked transaction — create the
   identity, record both parents, join a household, append one fact — and not as a growth rule, so
   there is no pregnancy, conception, fertility, genetics, ceremony, divorce, inheritance,

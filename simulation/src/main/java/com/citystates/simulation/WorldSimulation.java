@@ -16,6 +16,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.HumanTime;
+import com.citystates.simulation.person.LifeStage;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -989,9 +990,53 @@ public final class WorldSimulation {
      *
      * <p>{@link #ageAt} at the current tick, which is the question a rule, a view or an operator
      * almost always has.
+     *
+     * <p>A stage is asked the same way and at the same tick: {@link #lifeStageOf} is this age, read by
+     * the one policy in {@link LifeStage}.
      */
     public Optional<HumanTime.Age> ageOf(PersonId id) {
         return ageAt(id, context.time());
+    }
+
+    /**
+     * The coarse life stage a person is in at a given simulation time; empty when their birth time is
+     * unknown.
+     *
+     * <p>The one path from a stored birth to a stage: {@link #ageAt} answers the age and
+     * {@link LifeStage#at} is the policy that reads it, so no domain subtracts a birth from a tick to
+     * decide who is a child and two adulthoods cannot coexist. This is a query, not an operation —
+     * advancing past a stage boundary rewrites no person, records no fact and schedules nothing.
+     *
+     * @throws IllegalArgumentException if there is no such person, or {@code at} precedes a known birth
+     */
+    public Optional<LifeStage> lifeStageAt(PersonId id, SimulationTime at) {
+        return context.persons().lifeStageAt(id, at);
+    }
+
+    /**
+     * The coarse life stage a person is in now; empty when their birth time is unknown.
+     *
+     * <p>{@link #lifeStageAt} at the current tick, which is the question a rule, a view or an operator
+     * almost always has.
+     */
+    public Optional<LifeStage> lifeStageOf(PersonId id) {
+        return lifeStageAt(id, context.time());
+    }
+
+    /**
+     * Whether a person is age-dependent at a given simulation time; empty only when their birth time is
+     * unknown.
+     *
+     * <p>Derived from {@link #lifeStageAt} rather than from a second threshold, so the model has one
+     * meaning of age dependency. Empty is "unknown" and is not "not dependent".
+     */
+    public Optional<Boolean> isAgeDependentAt(PersonId id, SimulationTime at) {
+        return context.persons().isAgeDependentAt(id, at);
+    }
+
+    /** Whether a person is age-dependent now; empty when their birth time is unknown. */
+    public Optional<Boolean> isAgeDependent(PersonId id) {
+        return isAgeDependentAt(id, context.time());
     }
 
     /**

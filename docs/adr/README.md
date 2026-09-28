@@ -5,7 +5,7 @@ When a decision is overturned or narrowed, the record stays and gains a note say
 when — because the *reasoning that was wrong* is as valuable as the reasoning that survived.
 
 This index exists for routing: find the decision that constrains the thing you are about to change,
-without reading 35 records. It does not restate any of them.
+without reading 37 records. It does not restate any of them.
 
 **Where an ADR sits next to the other documents.** An ADR answers *why*, and as of *when*. It is not a
 description of current behaviour — that is [SIMULATION.md](../SIMULATION.md) — and it is not the boundary
@@ -53,8 +53,9 @@ the ADR is authoritative and the code is wrong.
 | [0034](0034-cohort-identity-creation.md) | Cohort identity creation: one commit for a cohort, all-or-none, and no history invented for the identities it creates | accepted (engine infrastructure; the demographic policy that will use it is not decided) | Demographics | I / E |
 | [0035](0035-demographic-authority.md) | **The living identities are the population**, and the aggregate is a derived compatibility count of them — with the era's declared target scale | accepted, **implemented** (E4.2) and **complete** (E4.3) | Demographics | I / E |
 | [0036](0036-human-time.md) | A human day is the clock's own day, a human year is 365 days, and an age is derived on demand — never stored, never aged by a cadence, and never a calendar | accepted (implemented) | Persons and time | **II / A** |
+| [0037](0037-life-stages.md) | A life stage is `CHILD`/`ADULT`/`ELDER` read from that age on demand — three stages, exact whole-year boundaries, unknown is never `CHILD`, and age dependency means only "not yet an adult", never an elder | accepted (implemented) | Persons and time | **II / A** |
 
-**All 36 are listed exactly once**, and none is summarised beyond what its own title and status say.
+**All 37 are listed exactly once**, and none is summarised beyond what its own title and status say.
 Nothing here may be used to settle a question the ADR itself settles: open the record.
 
 ## Who superseded whom
@@ -87,9 +88,9 @@ persisted shape, a determinism or scheduling rule, a contract in [OWNERSHIP.md](
 would be expensive to reverse. A decision that is a detail of an existing decision belongs in that
 record's consequences, not in a new file.
 
-**Roadmap II's first record is [ADR-0036](0036-human-time.md)**, written by its first decision slice
-(`Roadmap II / Campaign A` A1). The era's remaining slices owe a decision each in the same way —
-demographic policy, labour allocation and migration are all authorized but undecided — so a reader
+**Roadmap II's first two records are [ADR-0036](0036-human-time.md) and [ADR-0037](0037-life-stages.md)**, written
+by its first two decision slices (`Roadmap II / Campaign A` A1 and A2). The era's remaining slices owe a
+decision each in the same way — demographic policy, labour allocation and migration are all authorized but undecided — so a reader
 looking for how Roadmap II does something should expect the answer to be in
 [ROADMAP-II.md](../ROADMAP-II.md) and not yet in an ADR.
 

@@ -629,11 +629,13 @@ class SimulationCommandsTest {
 
         assertTrue(bornInfo.contains("birth: tick 2000"), bornInfo);
         assertTrue(bornInfo.contains("elapsed lifetime: 3000 tick(s)"), bornInfo);
-        assertTrue(bornInfo.contains("(age 0 year(s), 0 day(s))"), bornInfo);
+        assertTrue(bornInfo.contains("(age 0 year(s), 0 day(s), stage CHILD)"), bornInfo);
         assertTrue(unknownInfo.contains("birth: unknown"), unknownInfo);
         assertTrue(unknownInfo.contains("elapsed lifetime: unknown"), unknownInfo);
         assertFalse(unknownInfo.contains("(age"),
                 "an unknown birth has no age at all, not an age of zero: " + unknownInfo);
+        assertFalse(unknownInfo.contains("stage"),
+                "and an unknown birth has no stage either, never the stage of a child: " + unknownInfo);
     }
 
     /**
@@ -659,7 +661,7 @@ class SimulationCommandsTest {
 
         String info = String.join("\n", SimulationCommands.personInfoLines(simulation, born.id()));
 
-        assertTrue(info.contains("elapsed lifetime: " + now + " tick(s) (age 1 year(s), 366 day(s))"),
+        assertTrue(info.contains("elapsed lifetime: " + now + " tick(s) (age 1 year(s), 366 day(s), stage CHILD)"),
                 "one tick short of the third day boundary is still 366 completed days: " + info);
         assertEquals(Optional.of(new HumanTime.Age(366L, 1L)),
                 simulation.ageOf(born.id()),

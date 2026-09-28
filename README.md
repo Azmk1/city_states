@@ -66,7 +66,8 @@ depend on it, and a settlement with a million food and one with none still grow 
 There is still no travel, pregnancy, fertility, marriage ceremony, divorce, inheritance,
 hiring, wage or economy simulation, no starvation, hunger, nutrition, spoilage, market,
 trade or transport, no household pantry or rationing, no population growth that runs by itself, no
-lifespan, mortality cadence or cause of death, and no calendar, era or age category.
+lifespan, mortality cadence or cause of death, and no calendar or era. A person does have one coarse,
+derived reading of their age — `CHILD`, `ADULT` or `ELDER` — and nothing acts on it yet.
 
 ## Target platform
 
@@ -209,9 +210,12 @@ expensive to retrofit later.
     predates the field keeps an unknown birth rather than being given a derived one. Elapsed ticks
     stay canonical; what they mean for a life is defined once in `HumanTime` — a human day is the
     clock's day, a human year is 365 of them, and an age is completed days and years derived on
-    demand — and there is still no calendar, no named date and no age category. See
-    [docs/adr/0016-temporal-identity.md](docs/adr/0016-temporal-identity.md) and
-    [docs/adr/0036-human-time.md](docs/adr/0036-human-time.md).
+    demand — and there is still no calendar and no named date. What that age *means* is one coarse,
+    derived reading — `CHILD`, `ADULT` or `ELDER`, with a derived and equally unpersisted notion of
+    age dependency — and nothing is stored, scheduled or wiped because somebody crosses a boundary.
+    See [docs/adr/0016-temporal-identity.md](docs/adr/0016-temporal-identity.md),
+    [docs/adr/0036-human-time.md](docs/adr/0036-human-time.md) and
+    [docs/adr/0037-life-stages.md](docs/adr/0037-life-stages.md).
 14. **A relation between two persistent people has one canonical owner.** A person's parents are
     stored on the child, in the order they were assigned; a spouse pair is stored once, on the
     lower id, and the other endpoint's answer is derived from that one field — so no relation can be
@@ -388,8 +392,8 @@ level. Not gameplay, and deliberately not a framework.
                                         no birth, household, occupation or history is invented
 /citystates person birth <name> <first-parent-id> <second-parent-id> <household-id>
 /citystates person info <id>                   including household, parents, children, spouse, birth,
-                                                 lifetime, the derived age and the derived routine
-                                                 phase and eligibility
+                                                 lifetime, the derived age and life stage, and the
+                                                 derived routine phase and eligibility
 /citystates person parent <child-id> <parent-id>
 /citystates person spouse <first-id> <second-id>
 /citystates person place settlement <id>

@@ -1,9 +1,10 @@
 # Roadmap II — Living Civilization
 
-**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and two of its slices are done: **A0** (the
-repository knowledge architecture) and **A1** (human time, [ADR-0036](adr/0036-human-time.md)). Everything
+**Status: ACTIVE.** `Roadmap II / Campaign A` is `CURRENT`, and three of its slices are done: **A0** (the
+repository knowledge architecture), **A1** (human time, [ADR-0036](adr/0036-human-time.md)) and **A2**
+(derived life stages, [ADR-0037](adr/0037-life-stages.md)). Everything
 else this file describes is designed and **not built** — the era is authorized, its decisions are taken
-one slice at a time, and neither of the two that exist adds gameplay behaviour.
+one slice at a time, and none of the three that exist adds gameplay behaviour.
 
 This is the canonical source of truth for **Roadmap II**. It records what this era exists to make
 true, which campaigns compose it, what is current, what each campaign has to prove before it may be
@@ -278,7 +279,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0 and A1 `COMPLETE / FROZEN`; A2 is the frontier.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0, A1 and A2 `COMPLETE / FROZEN`; A3 is the frontier.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -295,8 +296,8 @@ need, and the substrate they all read.
 | --- | --- | --- |
 | A0 — Repository Knowledge Architecture V1 | Make the repository loadable as targeted context before it grows again — see [§12](#12-repository-knowledge-architecture-v1) | `COMPLETE / FROZEN` — documentation only; [§12](#12-repository-knowledge-architecture-v1) records what it built and what it refused to |
 | A1 — Human time | Decide what a tick, a day and a year mean for a person, as one recorded decision, and expose the conversion the rest of this era reads | `COMPLETE / FROZEN` — [ADR-0036](adr/0036-human-time.md) |
-| A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT |
-| A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | KNOWN ENOUGH TO IMPLEMENT |
+| A2 — Life stages as derived state | Child, adult, elder as predicates over `birthAt` and the clock; dependency as a derived predicate; the direction is **derived rather than stored**, since only ticks are stored today and a derived stage needs no migration. If a slice later proves it genuinely needs a stored stage, that is a schema change with a version bump and a migration, decided then — not assumed now | `COMPLETE / FROZEN` — [ADR-0037](adr/0037-life-stages.md) |
+| A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | **`CURRENT NEXT`** — KNOWN ENOUGH TO IMPLEMENT |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **R&D FIRST** ([§9](#9-research-what-must-not-be-implemented-before-rd)) |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **R&D FIRST** |
 | A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | KNOWN ENOUGH TO IMPLEMENT (a decision) |
@@ -337,6 +338,37 @@ path refuses it) and reachable at runtime only through the record-construction s
 no clock. The query refuses and the operator line reports it; no storage-layer validation was added,
 because a storage layer that knew the clock would be the defect. This is characterized in ADR-0036
 rather than patched.
+
+### A2 as built
+
+`COMPLETE / FROZEN`. **What it delivered is one enum, two derived queries and no new stored byte**: a
+coarse stage a rule can name, so that no later rule has to decide for itself who is a child.
+
+| | |
+| --- | --- |
+| **The decision** | [ADR-0037](adr/0037-life-stages.md) — a stage is a reading of A1's age: `CHILD`/`ADULT`/`ELDER` with exact whole-year boundaries at 16 and 60, unknown is never a child, and age dependency means only "not yet an adult" |
+| **The contract** | `LifeStage`: `CHILD`, `ADULT`, `ELDER`, `ADULTHOOD_YEARS`, `ELDERHOOD_YEARS`, `at(Age)` and `isAgeDependent()` |
+| **The query** | `WorldSimulation.lifeStageAt(id, at)` / `lifeStageOf(id)`, and `isAgeDependentAt(id, at)` / `isAgeDependent(id)` derived from the first pair, so the model has one meaning of dependency and one path from `birthAt` to a stage |
+| **The operator line** | `person info` prints the derived stage beside the derived age it already printed; an unknown birth still prints `elapsed lifetime: unknown` with no age and no stage |
+| **What it did not add** | no stored stage, no dependency flag, no next-birthday field, no stage subsystem, no age bucket, no cache, no schema change, and no behavioural meaning of a stage |
+
+**The properties it was judged on.** The two boundaries are exact (one tick short of the sixteenth or the
+sixtieth birthday is the previous stage, and the birthday itself is the next); an unknown birth has no
+stage and is never `CHILD`; a time before a known birth is refused rather than answered; a shuffled
+restore order changes nobody's stage; a save and reload at the same tick return the identical stage; and
+advancing across a boundary replaces no person record, appends no historical fact, dirties no saved byte
+because of a stage, and registers no subsystem (`LifeStageTest`).
+
+**The audit it started with found nothing to unify.** No production rule and no test compared an age — the
+only day/year arithmetic outside `HumanTime` is a handful of subsystem cadences measured in the clock's
+own days — so A2 needed no migration and reopened no Roadmap I behaviour: it added a reading where none
+existed. This is the first slice in the era whose contract is a *meaning* rather than a mechanism, and it
+is deliberately the smallest possible one: two constants, three names and two predicates.
+
+**What a stage deliberately does not mean.** Nothing may be read off it. Reproductive, marital,
+occupational, military, legal, educational, health, retirement and leadership eligibility and age-based
+mortality are the policy of the slices that own them, and `ADULT` is not a permission flag
+([ADR-0037](adr/0037-life-stages.md)).
 
 **Exit gate.** With no operator, no player and nothing loaded: a settlement's population changes over
 simulated years, every change reaches the model as a `Person` transition through the existing
@@ -940,7 +972,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | ---: | --- | --- | --- |
 | 1 | `6a9ba4a` | This document: the Roadmap II thesis, the capability audit and missing causal links it starts from, seven campaigns derived from those dependencies, the era's exit gate, the research boundary, the carried-forward limits and the non-authorization | — (documentation only; the era's authoring checkpoint) |
 | 2 | `e5a7a03` | Repository Knowledge Architecture V1: the router, the ADR index and the contract map, with no new source of truth and no reorganization | A0 |
-| 3 | *(stamped by the next revision that touches this file)* | Human time: the one definition of a human day, year and age, plus the derived query every later life rule reads — Roadmap II's first ADR | A1 |
+| 3 | `a914949` | Human time: the one definition of a human day, year and age, plus the derived query every later life rule reads — Roadmap II's first ADR | A1 |
+| 4 | *(stamped by the next revision that touches this file)* | Life stages: `CHILD`/`ADULT`/`ELDER` as a derived reading of an age, with the model's one age dependency — no stored stage, no subsystem, no schema change | A2 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

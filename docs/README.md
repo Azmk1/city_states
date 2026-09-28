@@ -57,12 +57,14 @@ tests pass.
 [0016](adr/0016-temporal-identity.md), [0017](adr/0017-birth-transaction.md),
 [0018](adr/0018-logical-death.md), [0030](adr/0030-identity-scale-and-demographic-authority.md),
 [0034](adr/0034-cohort-identity-creation.md), [0035](adr/0035-demographic-authority.md),
-[0036](adr/0036-human-time.md) (what a day, a year and an age are) · the clock's own day length is
+[0036](adr/0036-human-time.md) (what a day, a year and an age are),
+[0037](adr/0037-life-stages.md) (what an age means — a stage, and what a stage does not mean) · the
+clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`PersonCohortTest`.
+`LifeStageTest`, `PersonCohortTest`.
 
 **Working on households, families and kinship.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign B — household formation, splitting and dissolution are its

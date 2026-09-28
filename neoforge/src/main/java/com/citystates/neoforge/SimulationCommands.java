@@ -20,6 +20,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.settlement.HouseholdFoodAllocation;
 import com.citystates.simulation.person.HumanTime;
+import com.citystates.simulation.person.LifeStage;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -1464,10 +1465,14 @@ public final class SimulationCommands {
                 lifetime = "not yet at tick " + person.birthAt().orElseThrow().tick();
             } else {
                 // Ticks are what the model stores, so they stay printed; the parenthesised age is the
-                // human reading of the same fact, from the one place that defines it.
+                // human reading of the same fact, from the one place that defines it, and the stage is
+                // that same age read by the one policy — derived, never stored, and printed only where
+                // the birth is known, so an unknown birth invents no stage.
                 HumanTime.Age age = simulation.ageOf(id).orElseThrow();
+                LifeStage stage = simulation.lifeStageOf(id).orElseThrow();
                 lifetime = simulation.lifetimeAt(id, SimulationTime.of(now)).orElseThrow()
-                        + " tick(s) (age " + age.years() + " year(s), " + age.days() + " day(s))";
+                        + " tick(s) (age " + age.years() + " year(s), " + age.days() + " day(s), stage "
+                        + stage + ")";
             }
             return List.of(
                     "Person " + person.id().value(),
