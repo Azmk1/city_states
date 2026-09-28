@@ -38,6 +38,7 @@ import com.citystates.simulation.settlement.SettlementFoodStress;
 import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -630,32 +631,162 @@ public final class WorldSimulation {
         Objects.requireNonNull(secondParentId, "secondParentId");
         Objects.requireNonNull(householdId, "householdId");
         Objects.requireNonNull(biologicalSex, "biologicalSex");
-        Household household = requireHousehold(householdId);
-        Person firstParent = requirePerson(firstParentId);
-        Person secondParent = requirePerson(secondParentId);
-        if (firstParentId.equals(secondParentId)) {
-            throw new IllegalArgumentException("a birth needs two distinct parents, but person "
-                    + firstParentId.value() + " was named twice");
+        DemographicOutcome outcome = commitBirthBatch(List.of(new DemographicTransition.Birth(name,
+                biologicalSex, firstParentId, secondParentId, householdId))).get(0);
+        if (outcome instanceof DemographicOutcome.Refused refused) {
+            throw new IllegalArgumentException(refused.reason());
         }
-        requireLivingParent(firstParent);
-        requireLivingParent(secondParent);
-        SimulationTime now = context.time();
-        context.history().latestAt().filter(latest -> latest.tick() > now.tick()).ifPresent(latest -> {
-            throw new IllegalArgumentException("cannot record a birth at tick " + now.tick()
-                    + " because history already holds a fact at tick " + latest.tick());
-        });
+        return ((DemographicOutcome.Committed) outcome).person();
+    }
 
-        Person born = context.persons().createBorn(name, household.settlementId(), now,
-                List.of(firstParentId, secondParentId), biologicalSex);
-        // The demographic half of the birth is the identity and the settlement's count, committed
-        // together before anything else: one more living person exists, so the projection of living
-        // people says one more. Household membership and the historical fact are not demographic and
-        // follow, so a world that failed between them would hold a birth whose count is right and
-        // whose record is incomplete — never a count that claims a person who does not exist.
-        context.settlements().applyLivingPopulationChanges(Map.of(household.settlementId(), 1L));
-        addHouseholdMember(householdId, born.id());
-        context.history().record(new PersonBorn(now, born));
-        return born;
+    /**
+     * Commits a window of births as one batch, returning one outcome per proposal in proposal order.
+     *
+     * <p><b>There is one birth rule, and this is it.</b> {@link #birthPerson} is this method with a
+     * list of one, so a single birth and a window of births are two entry shapes into the same
+     * validation and the same commit rather than two implementations that could drift
+     * ({@code docs/adr/0042-batched-canonical-birth.md}).
+     *
+     * <p><b>Why the batch exists.</b> A fertility window proposes births together, and each birth
+     * separately copies the person index, the creation-ordered list and the household collection —
+     * <i>k</i> rebuilds of an <i>n</i>-person structure, the product rather than the sum. Measured at
+     * 29–32 seconds for a thousand births in a hundred-thousand-identity world, one at a time. This
+     * method pays each of those rebuilds <b>once</b> per call.
+     *
+     * <p><b>What is validated, and against what.</b> Every universal canonical birth condition, and
+     * nothing beyond them: the household exists, both parents exist, they are distinct, both are
+     * alive, a supplied name and a supplied classification are ones the model accepts, and history can
+     * accept a fact dated now. <b>It does not judge whether the two parents could produce this
+     * child</b> — that is fertility policy, and this transaction also serves a founding population, an
+     * import and operator tooling, only one of which has a notion of compatibility.
+     *
+     * <p><b>Every proposal is judged against the state as it was when this call began</b>, not against
+     * the newborns earlier in the list. That is not a shortcut; for a run of births it is the same
+     * answer a sequence of single births would give, because <b>no birth's validation can depend on
+     * an earlier accepted birth</b>:
+     * <ul>
+     *   <li>a birth kills nobody, so a parent's liveness is unchanged by any earlier birth;</li>
+     *   <li>a newborn's id is allocated here, so no proposal can name a parent who does not yet
+     *       exist — a caller has no way to predict the id the transaction will hand out;</li>
+     *   <li>each newborn is a fresh id belonging to no household, so adding it cannot conflict with
+     *       any earlier addition;</li>
+     *   <li>every fact in the run is dated at the same tick, and the history guard declines only a
+     *       fact dated <i>before</i> the newest one.</li>
+     * </ul>
+     *
+     * <p><b>Publication is staged, then all-or-nothing.</b> Every proposal is inspected, the accepted
+     * ones are turned into records, household memberships and settlement deltas, and only then are
+     * the four collections replaced. Nothing is published until every fallible step has already
+     * succeeded, so a refused proposal — or a structural failure in any part of the staging — leaves
+     * the world exactly as it was rather than half a window applied.
+     *
+     * <p><b>Ids are contiguous over the accepted subset.</b> A refused proposal consumes no identity,
+     * so one refused birth between two accepted ones does not leave a gap.
+     *
+     * @param births the proposed births, in the order they should be attempted
+     * @return one outcome per proposal, in that same order
+     */
+    public List<DemographicOutcome> commitBirthBatch(List<DemographicTransition.Birth> births) {
+        Objects.requireNonNull(births, "births");
+        if (births.isEmpty()) {
+            return List.of();
+        }
+        SimulationTime now = context.time();
+
+        // --- stage 1: judge every proposal against the state as it was when this call began -----
+        //
+        // `outcomes` holds one slot per proposal, in proposal order, and is written once at the end;
+        // `acceptedAt` remembers which slots the accepted proposals claimed, so a window that refuses
+        // half its births still returns exactly one outcome per input in input order.
+        List<DemographicOutcome> outcomes = new ArrayList<>(Collections.nCopies(births.size(), null));
+        List<DemographicTransition.Birth> accepted = new ArrayList<>(births.size());
+        List<Integer> acceptedAt = new ArrayList<>(births.size());
+        Map<HouseholdId, Household> householdsTouched = new LinkedHashMap<>();
+        for (int index = 0; index < births.size(); index++) {
+            DemographicTransition.Birth birth = Objects.requireNonNull(births.get(index), "birth");
+            try {
+                Household household = requireHousehold(birth.householdId());
+                householdsTouched.putIfAbsent(household.id(), household);
+                Person first = requirePerson(birth.firstParentId());
+                Person second = requirePerson(birth.secondParentId());
+                if (first.id().equals(second.id())) {
+                    throw new IllegalArgumentException("a birth needs two distinct parents, but person "
+                            + first.id().value() + " was named twice");
+                }
+                requireLivingParent(first);
+                requireLivingParent(second);
+                // A name the model refuses is refused here rather than at the commit, so that one bad
+                // name is one refused birth and not a thrown exception that takes the whole window
+                // with it. It calls the same rule the record constructor calls.
+                Person.validateProposedName(birth.name());
+                accepted.add(birth);
+                acceptedAt.add(index);
+            } catch (IllegalArgumentException refused) {
+                outcomes.set(index, new DemographicOutcome.Refused(birth,
+                        refused.getMessage() == null
+                                ? refused.getClass().getSimpleName() : refused.getMessage()));
+            }
+        }
+        if (accepted.isEmpty()) {
+            return List.copyOf(outcomes);
+        }
+
+        // History must be able to take a fact dated now, checked once for the whole run: every fact
+        // in it is dated at the same tick, and the guard declines only a fact dated before the newest
+        // one, so deciding it per proposal would decide it identically k times.
+        Optional<SimulationTime> blockedBy = context.history().latestAt()
+                .filter(latest -> latest.tick() > now.tick());
+        if (blockedBy.isPresent()) {
+            for (int position = 0; position < accepted.size(); position++) {
+                outcomes.set(acceptedAt.get(position), new DemographicOutcome.Refused(
+                        accepted.get(position), "cannot record a birth at tick " + now.tick()
+                        + " because history already holds a fact at tick "
+                        + blockedBy.orElseThrow().tick()));
+            }
+            return List.copyOf(outcomes);
+        }
+
+        // --- stage 2: build everything that can still be built from the pre-batch state ---------
+        List<Persons.BornChild> children = new ArrayList<>(accepted.size());
+        Map<SettlementId, Long> deltas = new LinkedHashMap<>();
+        for (DemographicTransition.Birth birth : accepted) {
+            SettlementId settlementId = householdsTouched.get(birth.householdId()).settlementId();
+            children.add(new Persons.BornChild(settlementId, birth.name(),
+                    List.of(birth.firstParentId(), birth.secondParentId()), birth.biologicalSex()));
+            deltas.merge(settlementId, 1L, Long::sum);
+        }
+        // The deltas name settlements; checked here rather than at the commit, because the count of a
+        // settlement that is not there is not a delta.
+        for (Map.Entry<SettlementId, Long> delta : deltas.entrySet()) {
+            if (context.settlements().find(delta.getKey()).isEmpty()) {
+                throw new IllegalStateException("no settlement with id " + delta.getKey().value()
+                        + " to move " + delta.getValue() + " born people into");
+            }
+        }
+
+        // --- stage 3: publish, in an order where every step is already known to succeed ----------
+        //
+        // Every check that can decline ran in stage 1, and every record is built in stage 2 from data
+        // that is now final, so what follows is snapshot replacement and nothing else. The demographic
+        // half goes first for the reason the single birth has always given: one more living person
+        // exists, so the projection of living people says one more, and a world that somehow stopped
+        // between the two would never hold a count claiming a person who does not exist. Household
+        // membership and the facts follow, because they are not demographic.
+        List<Person> newborns = context.persons().createBornBatch(now, children);
+        context.settlements().applyLivingPopulationChanges(deltas);
+        Map<HouseholdId, List<PersonId>> joining = new LinkedHashMap<>();
+        for (int position = 0; position < accepted.size(); position++) {
+            joining.computeIfAbsent(accepted.get(position).householdId(), id -> new ArrayList<>())
+                    .add(newborns.get(position).id());
+        }
+        context.households().addMembers(joining);
+        for (int position = 0; position < accepted.size(); position++) {
+            Person newborn = newborns.get(position);
+            context.history().record(new PersonBorn(now, newborn));
+            outcomes.set(acceptedAt.get(position),
+                    new DemographicOutcome.Committed(accepted.get(position), newborn));
+        }
+        return List.copyOf(outcomes);
     }
 
     /** Assigns one existing parent to an existing child, preserving parent assignment order. */
@@ -1522,8 +1653,29 @@ public final class WorldSimulation {
             return List.of();
         }
         List<DemographicOutcome> outcomes = new ArrayList<>(transitions.size());
-        for (DemographicTransition transition : transitions) {
-            outcomes.add(commitDemographicTransition(Objects.requireNonNull(transition, "transition")));
+        int index = 0;
+        while (index < transitions.size()) {
+            DemographicTransition transition = Objects.requireNonNull(transitions.get(index), "transition");
+            if (transition instanceof DemographicTransition.Birth) {
+                // Take the whole contiguous run of births and commit it as one batch. The run is what
+                // keeps the frozen ordering contract intact: a death proposed between two births is
+                // still committed between them, and the run after it is judged against the state that
+                // death left behind. See the ordering note below and
+                // `docs/adr/0042-batched-canonical-birth.md`.
+                int end = index;
+                while (end < transitions.size()
+                        && transitions.get(end) instanceof DemographicTransition.Birth) {
+                    end++;
+                }
+                List<DemographicTransition.Birth> run = transitions.subList(index, end).stream()
+                        .map(birth -> (DemographicTransition.Birth) birth)
+                        .toList();
+                outcomes.addAll(commitBirthBatch(run));
+                index = end;
+            } else {
+                outcomes.add(commitDemographicTransition(transition));
+                index++;
+            }
         }
         return List.copyOf(outcomes);
     }

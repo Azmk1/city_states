@@ -226,17 +226,92 @@ public final class Persons {
      */
     public Person createBorn(Optional<String> name, SettlementId settlementId, SimulationTime birthAt,
             List<PersonId> parents, Optional<BiologicalSex> biologicalSex) {
-        Objects.requireNonNull(settlementId, "settlementId");
+        return createBornBatch(birthAt,
+                List.of(new BornChild(settlementId, name, parents, biologicalSex))).get(0);
+    }
+
+    /**
+     * Creates <i>k</i> newborns in one commit, with one rebuild of this collection's snapshots.
+     *
+     * <p>This is the birth-shaped sibling of {@link #createCohort}, and it exists for one measured
+     * reason. A fertility window proposes births <i>together</i>, and a loop of {@link #createBorn}
+     * copies the person index and the creation-ordered list once per child — <i>k</i> rebuilds of an
+     * <i>n</i>-person structure, the product rather than the sum, which is 19 MiB of garbage per birth
+     * in a hundred-thousand-identity world. This method builds every record first, validates every
+     * parent, and then performs {@link #commitNew} exactly once, whatever the children's settlements
+     * ({@code docs/adr/0042-batched-canonical-birth.md}).
+     *
+     * <p><b>Whole-call atomic.</b> Every record is constructed and every parent is checked before
+     * either snapshot is replaced, so a bad record anywhere in the list leaves <i>every</i> child
+     * uncreated rather than the ones earlier in the list existing. The identity counter is advanced
+     * only inside {@code commitNew}, so a refusal consumes no identity, and the ids it hands out are
+     * contiguous from the previous next id, numbered in the order the children were given.
+     *
+     * <p><b>This is not a general transaction engine.</b> It shares {@code commitNew} with
+     * {@link #createCohort} rather than generalizing it: a cohort invents no birth time, records no
+     * parents, joins no household and appends no fact, and contorting either shape into the other
+     * would be a worse duplication than two methods that share one commit.
+     *
+     * <p>Parent existence is checked against the state <b>as it was when this call began</b>, which
+     * is the same answer a sequence of {@code createBorn} calls would give: a freshly allocated id
+     * cannot be an ancestor of anybody, because every stored parent edge was written against an
+     * identity that already existed and no stored record can name an id this call has not yet handed
+     * out. Callers therefore cannot make one child's parents depend on another child existing.
+     *
+     * @throws IllegalArgumentException if a parent id names no person, or a record is invalid (name,
+     *     birth time, settlement, or parent list shape); nothing is created and no identity is consumed
+     */
+    public List<Person> createBornBatch(SimulationTime birthAt, List<BornChild> children) {
         Objects.requireNonNull(birthAt, "birthAt");
-        Objects.requireNonNull(parents, "parents");
-        Objects.requireNonNull(biologicalSex, "biologicalSex");
-        Person person = new Person(PersonId.of(nextId), name, settlementId, true, 0L, false, parents,
-                Optional.empty(), Optional.of(birthAt), PersonLocation.atSettlement(),
-                Occupation.UNASSIGNED, biologicalSex);
-        for (PersonId parent : parents) {
-            require(parent);
+        Objects.requireNonNull(children, "children");
+        if (children.isEmpty()) {
+            return List.of();
         }
-        return commitNew(List.of(person)).get(0);
+
+        List<Person> newborns = new ArrayList<>(children.size());
+        long id = nextId;
+        for (BornChild child : children) {
+            Objects.requireNonNull(child, "child");
+            Objects.requireNonNull(child.settlementId(), "settlementId");
+            newborns.add(new Person(PersonId.of(id), child.name(), child.settlementId(), true, 0L,
+                    false, child.parents(), Optional.empty(), Optional.of(birthAt),
+                    PersonLocation.atSettlement(), Occupation.UNASSIGNED, child.biologicalSex()));
+            id++;
+        }
+        // Every parent, for every child, before either snapshot is touched. This is the check that
+        // makes the batch atomic and the refusal free: it is the only part of the commit that can
+        // decline, and it runs to completion over the whole list first.
+        for (Person newborn : newborns) {
+            for (PersonId parent : newborn.parents()) {
+                require(parent);
+            }
+        }
+        return commitNew(newborns);
+    }
+
+    /**
+     * One child being born, as the batch commit takes it.
+     *
+     * <p><b>This is a transport, not a domain concept.</b> A list of births needs a per-element
+     * parameter somewhere, and this introduces no fact the model did not already record: the
+     * settlement is the household's, and the name, the two parent ids and the stated biological
+     * classification are exactly what a birth already carried. It is deliberately not a general "the
+     * facts about a newborn" type, because a newborn has three caller-supplied facts and the birth
+     * signature is not repeating itself. <b>The trigger to reconsider is a third independent stable
+     * newborn fact becoming caller-supplied together with the birth signature repeating validation or
+     * plumbing</b> — at which point this becomes a real domain type with a real home, rather than the
+     * parameter of one method.
+     */
+    public record BornChild(SettlementId settlementId, Optional<String> name, List<PersonId> parents,
+            Optional<BiologicalSex> biologicalSex) {
+
+        public BornChild {
+            Objects.requireNonNull(settlementId, "settlementId");
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(parents, "parents");
+            Objects.requireNonNull(biologicalSex, "biologicalSex");
+            parents = List.copyOf(parents);
+        }
     }
 
     /**

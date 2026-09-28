@@ -753,6 +753,16 @@ WorldSimulation.birthPerson(Optional<String> name, Optional<BiologicalSex> biolo
 A `String` overload sits beside it for the operator-assertion path: it wraps the name the caller
 supplied and invents nothing, so an operator command that requires a name does not wrap it by hand.
 
+A **window** of births is committed by one call rather than by repeating it:
+
+```java
+WorldSimulation.commitBirthBatch(List<DemographicTransition.Birth> births) -> List<DemographicOutcome>
+```
+
+**These are one rule, not two.** `birthPerson` *is* that method with a list of one, and a batch
+returns one outcome per proposal in proposal order — committed, or refused with the reason
+([Batched birth](#batched-birth)).
+
 - **Everything is checked before anything is written.** The household and both parents exist, the
   parents are distinct people, both are alive, and history can accept a fact dated now. A refusal
   throws with the reason and changes nothing at all: no identity is consumed, no parent link is
@@ -846,6 +856,34 @@ Person.biologicalSex() -> Optional<BiologicalSex>
 - **Nothing generates one yet.** No frequency, no distribution, no draw and no `SimulationRandom` call
   exist; the first rule that produces people by itself owes its own decision
   ([ADR-0040](adr/0040-reproductive-identity.md)).
+
+## Batched birth
+
+A birth is a copy-on-write mutation of three world-sized collections, so a window of births committed
+one at a time costs *k* rebuilds of an *n*-person structure — the product, not the sum. Measured at a
+hundred-thousand identities, a thousand-birth window was **44.4 seconds**; committed as one batch it is
+**51 milliseconds**. See [PERFORMANCE.md](PERFORMANCE.md#measured-a-window-of-births-is-hundreds-and-one-transaction-at-a-time-cannot-carry-it).
+
+- **The commit is staged, then published, and publication is all-or-nothing.** Every proposal is judged,
+  the accepted ones are turned into records, memberships and settlement deltas, and only then are the
+  collections replaced. Nothing is published until every fallible step has already succeeded, so a
+  refused proposal — or a structural failure anywhere in the window — leaves the world exactly as it
+  was rather than half a window applied.
+- **Every proposal is judged against the state as it was when the call began**, and for a run of births
+  that is provably the same answer a sequence of single births would give: a birth kills nobody, a
+  newborn's id is allocated inside the run so no proposal can name a parent who does not exist yet, each
+  newborn belongs to no household until the commit, and every fact in the run is dated at the same tick.
+- **Accepted births receive contiguous ids** in accepted-input order. A refused proposal consumes no
+  identity, so one refusal between two acceptances leaves no gap.
+- **Households and settlements are grouped, not repeated.** Accepted births are grouped by the household
+  they join and each affected household's final record is built once; they are summed per settlement and
+  applied as one delta map, so an affected settlement's count moves by exactly the number of children
+  that landed in it.
+- **Every committed child earns exactly one `PersonBorn` fact, in committed order.** A window is never
+  collapsed into an aggregate fact — a hundred births are a hundred individually meaningful events.
+- **It changes when the world is rebuilt, never what it contains.** Committing a window and committing
+  the same births one at a time produce identical people, ids, memberships, counts and facts
+  ([ADR-0042](adr/0042-batched-canonical-birth.md)).
 
 ## Name and identity labels
 

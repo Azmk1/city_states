@@ -289,6 +289,21 @@ public record Person(
     }
 
     /**
+     * Refuses a name the record constructor would refuse, without building a record.
+     *
+     * <p>Exists for the batched birth commit, which must decide whether one proposal is acceptable
+     * <i>before</i> any identity is allocated, so that a refused proposal is a refusal rather than a
+     * thrown exception that would take its whole window down with it. It calls the same
+     * {@link #validateName} the constructor calls, so the two can never disagree: there is one set of
+     * name rules, reached two ways.
+     *
+     * @throws IllegalArgumentException if a present name is blank, over-long or control-bearing
+     */
+    public static void validateProposedName(Optional<String> name) {
+        validateName(name);
+    }
+
+    /**
      * The canonical name validation, applied to a present value and skipped entirely for an absent
      * one.
      *

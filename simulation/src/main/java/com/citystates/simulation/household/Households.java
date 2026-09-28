@@ -264,6 +264,72 @@ public final class Households {
     }
 
     /**
+     * Adds many members across many households at once, rebuilding every snapshot exactly once.
+     *
+     * <p>This exists for the same reason {@link #recordDailyFoodResults} does. A birth adds one
+     * member through {@link #addMember}, and {@link #replace} rebuilds the ordered list <b>and the
+     * whole member index</b> — so a window of <i>k</i> births into <i>k</i> households copies a
+     * structure the size of the world's membership <i>k</i> times. This method takes the members
+     * already grouped by the household they are joining, builds each affected household's
+     * <b>final</b> record, and replaces the three snapshots once
+     * ({@code docs/adr/0042-batched-canonical-birth.md}).
+     *
+     * <p><b>Whole-call atomic.</b> Every household is required and every member is checked for
+     * exclusivity before any snapshot is replaced, so a refusal leaves <i>every</i> household exactly
+     * as it was rather than the ones earlier in the list having been updated. That matters more here
+     * than in most places, because the caller is mid-commit: a newborn in no household is not a state
+     * the world can describe.
+     *
+     * <p><b>Member order is the existing contract, unchanged.</b> A household's members stay in the
+     * order they joined, and a batch appends in the order given, so batching a window produces the
+     * same ordered list the same sequence of {@code addMember} calls would have.
+     *
+     * @param membersByHousehold the members joining each household, in join order
+     * @throws IllegalArgumentException if a household is unknown, or a member already belongs to one
+     */
+    public void addMembers(Map<HouseholdId, List<PersonId>> membersByHousehold) {
+        Objects.requireNonNull(membersByHousehold, "membersByHousehold");
+        if (membersByHousehold.isEmpty()) {
+            return;
+        }
+
+        // Build every affected household's final record first, touching no snapshot.
+        Map<HouseholdId, Household> updated = new LinkedHashMap<>();
+        for (Map.Entry<HouseholdId, List<PersonId>> entry : membersByHousehold.entrySet()) {
+            HouseholdId householdId = Objects.requireNonNull(entry.getKey(), "householdId");
+            Household household = require(householdId);
+            Household grown = household;
+            for (PersonId member : Objects.requireNonNull(entry.getValue(), "members")) {
+                Objects.requireNonNull(member, "member");
+                Optional<Household> existing = householdOf(member);
+                if (existing.isPresent()) {
+                    Household other = existing.orElseThrow();
+                    throw new IllegalArgumentException(other.id().equals(householdId)
+                            ? "household " + householdId.value() + " already has person "
+                                    + member.value() + " as a member"
+                            : "person " + member.value() + " already belongs to household "
+                                    + other.id().value());
+                }
+                grown = grown.withMember(member);
+            }
+            updated.put(householdId, grown);
+        }
+
+        // Every member succeeded, so one rebuild carries them all. The member index is rebuilt from
+        // the updated records rather than patched, so it cannot drift from the lists it summarises.
+        Map<HouseholdId, Household> updatedById = new LinkedHashMap<>(byId);
+        updatedById.putAll(updated);
+        List<Household> updatedInOrder = new ArrayList<>(ordered.size());
+        for (Household existing : ordered) {
+            Household replacement = updated.get(existing.id());
+            updatedInOrder.add(replacement == null ? existing : replacement);
+        }
+        this.byId = immutableSnapshot(updatedById);
+        this.ordered = List.copyOf(updatedInOrder);
+        this.householdOfMember = membershipIndex(updatedInOrder);
+    }
+
+    /**
      * One household's completed daily food allocation: what it asked for and what it received.
      *
      * <p>A record rather than four loose arguments because a batch is a list of these and each one has

@@ -73,14 +73,17 @@ absence is unknown, and why whether two people can conceive is fertility's predi
 invariant of the birth transaction — **decided and implemented; nothing generates one yet**),
 [0041](adr/0041-name-and-identity-label-semantics.md) (why a person's name is a label that may be
 **unknown**, why `PersonId` is the whole of machine identity, and why no technical label is ever stored
-or reserved — **decided, not implemented; a rule-created person's name is still required today**) · the
+or reserved — **decided and implemented; a rule-created person's name may be unknown today**),
+[0042](adr/0042-batched-canonical-birth.md) (why a window of births is **one** canonical commit with
+staged publication and one rebuild per owning collection, and how A3's proposal-order contract survives
+it — **implemented; mechanism only, no fertility policy exists**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
 `SettlementPopulationAuthorityTest`, `DemographicTransactionTest`, `PopulationReconciliationTest`,
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
-`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `ReproductiveIdentityTest`,
-`PersonNameSemanticsTest`;
+`LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`,
+`ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest` and `MeasureBirthWindowCostTest`,
 and the two per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 `MeasureOptionalPersonNameCostTest`

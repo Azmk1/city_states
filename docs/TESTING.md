@@ -350,6 +350,16 @@ Each of these has at least one test that fails if the property is broken.
 | `person info` prints `name: unknown` in the name field, never an id-derived reference and never `Optional[`, and an id-derived reference elsewhere is derived at render time and stored nowhere | `SimulationCommandsTest` |
 | **No rename exists**: `Person` has no `withName`, `rename` or `assignName`, and no transition revises a known name or fills in an absent one | `OptionalPersonNameTest` |
 | The implemented name component is `Optional<String>` **exactly** as the A4.4.1 cost harness priced it, so the recorded figures still describe this code | `PersonNameRepresentationShapeTest` |
+| **A batched birth window leaves the world identical to the same births committed one at a time** — people, ids, membership, counts and facts — because batching changes when the world is rebuilt, never what it contains | `BatchedBirthCommitTest` |
+| A window returns **one outcome per proposal in proposal order**, mixing committed and refused, and a refused proposal consumes no identity so accepted ids are contiguous with no gap where it was | `BatchedBirthCommitTest` |
+| An empty window touches nothing; a window of one is the canonical birth; a structural failure in one proposal leaves the **whole** window unpublished | `BatchedBirthCommitTest` |
+| Births into one household keep the membership order single births would have produced, and births across households and settlements leave every count equal to its authoritative living-person count | `BatchedBirthCommitTest` |
+| Every committed child earns **exactly one** `PersonBorn` fact in committed order — a window is never collapsed into an aggregate fact | `BatchedBirthCommitTest` |
+| A batch still judges nobody by their biology: two recorded male parents and a female newborn commit | `BatchedBirthCommitTest` |
+| Duplicate names, unknown names and stated-or-unknown biological sex are all carried through a batch unchanged | `BatchedBirthCommitTest` |
+| A committed window survives save and restart with **no demographic reconciliation** afterwards | `BatchedBirthCommitTest` |
+| **A3's mixed-window ordering survives batching**: `death(P)` then `birth(P)` still refuses the birth, `birth(P)` then `death(P)` still commits both, and a death between two runs decides the second run and not the first | `BatchedBirthCommitTest` |
+| The batch pays **one rebuild per owning collection per window**, not one per child — asserted as an allocation ratio against *k*, so a refactor returning to k rebuilds fails a measurement rather than passing silently | `MeasureBirthWindowCostTest` |
 | A settlement is state, not a system: it receives no per-tick work | `SubsistenceDriftSubsystemTest` (object identity between boundaries) |
 | Population and capacity stay within their validated ranges | `SettlementTest`, `SubsistenceDriftSubsystemTest` |
 | Time passing moves no population: a year of logical days leaves the count at the identities | `SettlementPopulationAuthorityTest`, `SimulationDataRoundTripTest` |
@@ -1901,6 +1911,45 @@ leaked into the record would have shown up as 186 new distinct names.
 - **What the world was left with, and what it was not.** The world is unchanged except for the schema
 stamp; the pre-upgrade file is beside it as `simulation.dat.a4.4.2-backup`; `server.properties` was left as
 found; the server was stopped cleanly.
+
+### A4.5 batched canonical birth, on a real server (2026-09-28)
+
+Two boots and one restart on the same `world-coverage` world, headless with nobody connected and driven
+over RCON, after backing the file up (`simulation.dat.a4.5-backup`). It exists because **canonical
+demographic transactions changed shape** — and, just as honestly, because it can only cover half of what
+this slice did.
+
+**What the live server could and could not show, said first.** There is no operator command that commits a
+*window* of births, and **none was added to make the demonstration possible**: a batch exists for a rule
+that proposes births together, and A4.6 is the first caller that will. A command built purely to exercise
+a schema or a mechanism is the ceremony this repository refuses. So the live world verifies the
+**delegation** — that `birthPerson` now runs through `commitBirthBatch` and still behaves exactly as it
+did — and the multi-birth window itself is covered by `BatchedBirthCommitTest` and by
+`MeasureBirthWindowCostTest`, which is where a claim about *k* births can actually be made. A handful of
+children were created rather than the hundreds that would have demonstrated nothing new.
+
+- **Births through the delegated path commit exactly as before.** Persons 187 and 188 were created and
+made household 6; `person birth` then committed 189, 190 and 191, each reporting *"the identity, both
+parent links, the household membership and the birth fact were committed together"*. Every child
+recorded both parents in the order the command named them, joined household 6, carried its stated
+classification, and took the tick it was born at.
+- **A refused birth still refuses with ADR-0017's own words, and still consumes nothing.**
+`person birth A5Child2 male 187 187 6` answered *"a birth needs two distinct parents, but person 187
+was named twice"*, and **the next birth took id 191, not a gapped one** — the refusal consumed no
+identity, which is the contiguous-over-the-accepted-subset rule holding on real state.
+- **Counts moved by exactly the committed number.** Aquileia went from 51 to **56**: the two parents and
+the three children, and nothing else. The other three settlements did not move.
+- **Household 6 lists its five members in the order they joined**, parents first, and the daily demand
+line moved with them — so the membership the batch staged is the membership the world reports.
+- **`/save-all` was durable and the restart changed nothing.** The shutdown promoted a prepared file
+(generation 13) and then committed synchronously (generation 14); the next boot reported
+`data schema v22, 191 person(s), 6 household(s), 21 historical fact(s)` with **no `Upgraded` line** and
+`population correction(s)=0`. **The fact count is the check worth reading**: 18 before, 21 after, one per
+committed child and **none for the refused one**. Every child's name, parents, household and stated
+biology came back identical, including the one recorded as `unknown`.
+- **What was left behind.** Household 6 and persons 187–191 remain in the `world-coverage` copy, as the
+E4.3, F5, A1, A2, A4.3 and A4.4.2 runs left their own; the pre-run file is beside it as
+`simulation.dat.a4.5-backup`; `server.properties` was left as found; the server was stopped cleanly.
 
 ## What these layers have already caught
 

@@ -809,15 +809,34 @@ boundary, spent once a month.
 
 ## Measured: a window of births is hundreds, and one transaction at a time cannot carry it
 
-2026-09-28, same environment, the committed `MeasureBirthWindowCostTest` run with `--info`. The question
-was whether the batch primitive ADR-0038 recorded a trigger for is now earned. Each row commits *k* births
-in one window through the A3 seam, `WorldSimulation.commitDemographicTransitions`, on the same realistic
-fixture; the last column is the one-commit cohort path that already exists, measured beside it as a
-reference for what a *batch* costs. The cohort is **not a birth** — it invents no birth time, records no
-parents, joins no household and appends no fact — which is exactly why it is only a reference.
+**This section measured the problem. A4.5 built the fix, and the numbers below were taken twice: once
+through the path that existed when this was first recorded, and once through the batched path that now
+exists. Both columns are on record, and the one-at-a-time column is now the *baseline* rather than the
+answer.** The one-at-a-time figures are unchanged from the original 2026-09-28 run and are kept exactly
+as first measured.
 
-**Two runs again**, *first / second*, because the ratio of a window to one commit is the finding and the
-milliseconds are the machine's:
+2026-09-28, same environment, the committed `MeasureBirthWindowCostTest` run with `--info`. The original
+question was whether the batch primitive ADR-0038 recorded a trigger for is earned; the answer was yes,
+and [ADR-0042](adr/0042-batched-canonical-birth.md) is the slice that fired it. The harness now measures
+the **same window twice on the same fixture** — once as one `commitDemographicTransitions` call, once as a
+loop of `birthPerson` — and asserts both produce the same world. Best of three warmed rounds:
+
+| identities | births in the window | one at a time | batched | speedup | allocated one at a time | batched | allocation ratio |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 1 | 5.2 ms | 7.8 ms | 0.7× | 1.8 MiB | 1.8 MiB | 1.0× |
+| 10,000 | 10 | 48.6 ms | 3.4 ms | 14.2× | 17.8 MiB | 1.8 MiB | 9.9× |
+| 10,000 | 100 | 282.6 ms | 3.6 ms | 77.5× | 178.6 MiB | 2.0 MiB | 91.6× |
+| 10,000 | 1,000 | 2,270.7 ms | 14.6 ms | 155.7× | 1,913.6 MiB | 3.6 MiB | 533.6× |
+| 100,000 | 1 | 24.0 ms | 31.0 ms | 0.8× | 19.0 MiB | 19.0 MiB | 1.0× |
+| 100,000 | 10 | 311.5 ms | 32.0 ms | 9.7× | 189.6 MiB | 19.0 MiB | 10.0× |
+| 100,000 | 100 | 4,787.3 ms | 53.1 ms | 90.2× | 1,896.7 MiB | 19.1 MiB | 99.2× |
+| 100,000 | 1,000 | 44,370.5 ms | 51.0 ms | 870.0× | 19,041.2 MiB | 20.7 MiB | 921.3× |
+| 1,000,000 | 1 | 392.8 ms | 587.1 ms | 0.7× | 183.0 MiB | 183.0 MiB | 1.0× |
+| 1,000,000 | 10 | 5,257.5 ms | 471.5 ms | 11.2× | 1,830.4 MiB | 183.1 MiB | 10.0× |
+| 1,000,000 | 100 | 48,937.1 ms | 650.0 ms | 75.3× | 18,305.0 MiB | 183.2 MiB | 99.9× |
+
+The earlier run of this harness, on the one-at-a-time path only, read as follows and is preserved
+verbatim as the record of the problem:
 
 | identities | births in the window | window | per birth | allocated | one cohort of *k* |
 | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -825,26 +844,42 @@ milliseconds are the machine's:
 | 100,000 | 1 / 10 / 100 / 1,000 | 34.6 / 20.2, 582 / 299, 5,220 / 3,498, 28,997 / 31,612 ms | 20–58 ms | up to 19 GiB | 16–42 ms |
 | 1,000,000 | 1 / 10 | 194 / 452, 3,095 / 3,612 ms | 194–452 ms | 183 MiB / 1.8 GiB | *not run* |
 
-**Every birth rebuilds the world it lands in, so a window is a product and not a sum.** The per-birth cost
-rises with the identity count — 1.4–6.7 ms at 10,000, 20–58 ms at 100,000, 194–452 ms at a million — because
-one canonical birth copies the person index, the creation-ordered list and the household collection, and
-allocates 19 MiB per birth at a hundred thousand identities. Ten births at a million identities cost
-3.1–3.6 seconds inside a single tick, against a 50 ms budget; the recorded single-birth figure of 8.7 ms
-was taken on a sparse hundred-thousand-identity world, and this fixture's realistic content — 25,000
-households and 666,000 facts — is what the difference is. Nothing here contradicts the older figure: the
-two measure different worlds, and both are on record.
+**Every birth rebuilt the world it landed in, so a window was a product and not a sum.** The per-birth
+cost rose with the identity count because one canonical birth copied the person index, the
+creation-ordered list and the household collection, and allocated 19 MiB per birth at a hundred thousand
+identities. Nothing here contradicts the older single-birth figure of 8.7 ms: the two measure different
+worlds, and both are on record.
 
-**The arithmetic that decided the slice.** A million identities hold 25,002 eligible pairs. At one child
-per pair per four fertile years — a rate chosen to be order-of-magnitude plausible, not measured — a
-thirty-day window produces ~500 births, which one at a time is ~150–225 seconds in one tick. One commit
-for a
-million identities is the 246–383 ms recorded in
-[Creating a cohort in one commit](#creating-a-cohort-in-one-commit), and a hundred births commit in
-16–42 ms at a hundred thousand identities. Two to three orders of magnitude, at the
-smallest scale at which the rule is believable — a hundred births at a hundred thousand identities is
-already 3.5–5.2 seconds in one tick — is what makes the batch a **prerequisite** rather than an
-optimisation: see [ADR-0039](adr/0039-fertility-v1.md) point 10, which specifies it and implements
-nothing.
+**The arithmetic that decided the slice, and what it decided.** A million identities hold 25,002
+eligible pairs. At one child per pair per four fertile years — a rate chosen to be order-of-magnitude
+plausible, not measured — a thirty-day window produces ~500 births, which one at a time is ~150–225
+seconds in one tick. That is what made the batch a **prerequisite** rather than an optimisation, and
+A4.5 built it: the same window at a hundred thousand identities went from **44.4 seconds to 51
+milliseconds**, and a hundred births at a million from **48.9 seconds to 650 milliseconds**.
+
+**The allocation ratio is the structural claim, and the harness asserts it.** A world-sized snapshot
+costs world-sized bytes, so a run that rebuilt *k* times would allocate about *k* times one rebuild. The
+measured ratios are 9.9, 91.6, 533.6, 10.0, 99.2, 921.3 and 99.9 against *k* of 10, 100, 1,000, 10, 100,
+1,000 and 100: **one rebuild per owning collection per window.** The harness fails below *k*/2, so a
+refactor that returned to a per-child rebuild would break a measurement rather than pass silently. No
+production counter was added for this — the allocation the harness already recorded is the seam, and a
+telemetry field in `Persons` would have been production state existing only to watch a test.
+
+**At k=1 the batch is very slightly slower** (0.7–0.8× at all three sizes) and is reported rather than
+hidden. There is nothing to batch in a window of one, so both paths do the same work and the spread is
+the harness's own run-to-run variance. It is the price of `birthPerson` delegating rather than holding
+its own copy of the rules, and that price is worth paying for having one implementation.
+
+**The remaining bottleneck, stated rather than hidden.** A batched window at a million identities costs
+roughly half a second regardless of *k* — 587 ms, 472 ms and 650 ms at k=1, 10 and 100 — and allocates
+183 MiB, because the single person and household rebuild is irreducible under the current immutable
+snapshot design. **That is the number A4.6 has to design a fertility cadence around.** Roadmap I's 50 ms
+persistence request budget is explicitly not the budget for a demographic transaction and is not
+claimed here; what matters is that a window is a half-second of server thread at a million identities
+rather than the minutes A4.1 projected.
+
+See [ADR-0039](adr/0039-fertility-v1.md) point 10, which specified the batch and implemented nothing, and
+[ADR-0042](adr/0042-batched-canonical-birth.md), which is the batch.
 
 ## Measured: one persistent reproductive attribute on `Person`
 

@@ -74,6 +74,19 @@ class MeasureBirthWindowCostTest {
     /** A window at a million identities is a seconds-long measurement, so it is taken once. */
     private static final int IDENTITIES_PER_HEAVY_RUN = 1_000_000;
 
+    /**
+     * The largest window measured at a million identities.
+     *
+     * <p>A hundred, not ten, because the one-at-a-time baseline at a million is 545–616 ms <i>per
+     * birth</i> and A4.6 will choose a fertility rate from this number rather than from an
+     * extrapolation of it. The cost is that this one cell spends over a minute on the baseline before
+     * the batched figure it exists to record is taken. The override exists so a caller who only wants
+     * the batched side can shorten it — {@code -Dcitystates.birthWindow.heavyMaxWindow=10} on the
+     * test JVM — and the whole run takes about four minutes rather than five.
+     */
+    private static final int HEAVY_MAX_WINDOW =
+            Integer.getInteger("citystates.birthWindow.heavyMaxWindow", 100);
+
     /** Rounds per measurement: a window mutates, so every round restores its own world. */
     private static final int ROUNDS = 3;
 
@@ -81,7 +94,7 @@ class MeasureBirthWindowCostTest {
     void measureAWindowOfBirthsCommittedOneTransactionAtATime() {
         for (int identities : IDENTITY_SIZES) {
             for (int window : WINDOW_SIZES) {
-                if (identities == IDENTITIES_PER_HEAVY_RUN && window > 10) {
+                if (identities == IDENTITIES_PER_HEAVY_RUN && window > HEAVY_MAX_WINDOW) {
                     continue;
                 }
                 // A big window, or a world that takes seconds to restore, is measured once: every round
@@ -93,39 +106,95 @@ class MeasureBirthWindowCostTest {
     }
 
     private static void run(int identities, int window, int rounds) {
-        Round best = null;
+        Round batched = null;
+        Round oneAtATime = null;
         for (int round = 0; round < rounds; round++) {
-            Fixture fixture = fixture(identities);
-            List<DemographicTransition> proposals = proposals(fixture, window);
+            Fixture forBatch = fixture(identities);
+            List<DemographicTransition> batchProposals = proposals(forBatch, window);
             long before = allocatedBytes();
             long start = System.nanoTime();
-            List<DemographicOutcome> outcomes = fixture.simulation()
-                    .commitDemographicTransitions(proposals);
+            List<DemographicOutcome> outcomes = forBatch.simulation()
+                    .commitDemographicTransitions(batchProposals);
             long nanos = System.nanoTime() - start;
             long allocated = allocatedSince(before);
-            assertWindow(fixture, window, outcomes);
+            assertWindow(forBatch, window, outcomes);
             Round measured = new Round(nanos, allocated, outcomes);
-            best = best == null ? measured : best.min(measured);
+            batched = batched == null ? measured : batched.min(measured);
+
+            // The same window, one canonical birth at a time. This is the path A4.1 measured and the
+            // one a caller that never batches pays, so it is the baseline the batch has to beat and
+            // the row that stays on record after this slice.
+            Fixture forSingles = fixture(identities);
+            List<DemographicTransition> singleProposals = proposals(forSingles, window);
+            long singleBefore = allocatedBytes();
+            long singleStart = System.nanoTime();
+            List<DemographicOutcome> singleOutcomes = commitOneAtATime(forSingles, singleProposals);
+            long singleNanos = System.nanoTime() - singleStart;
+            long singleAllocated = allocatedSince(singleBefore);
+            assertWindow(forSingles, window, singleOutcomes);
+            Round singles = new Round(singleNanos, singleAllocated, singleOutcomes);
+            oneAtATime = oneAtATime == null ? singles : oneAtATime.min(singles);
         }
-        assert best != null;
-        assertEquals(window, best.outcomes().size());
-        assertEquals(window, best.outcomes().stream()
+        assert batched != null && oneAtATime != null;
+        assertEquals(window, batched.outcomes().size());
+        assertEquals(window, batched.outcomes().stream()
                 .filter(outcome -> outcome instanceof DemographicOutcome.Committed).count(),
                 "a legitimate window commits every proposal in it");
 
-        // The batch primitive that already exists, on its own world, at the sizes where a second world is
-        // affordable to build. It is not a birth; the difference between the rows is what a future batch
-        // birth would have to add on top of a batch identity commit.
+        // The structural claim, asserted rather than asserted-about in a comment. A world-sized
+        // snapshot costs world-sized bytes, so a k-birth window that rebuilt k times would allocate
+        // about k times a one-birth window's, and one that rebuilds once would not. No production
+        // counter is added for this: the allocation the existing harness already records is the seam,
+        // and it fails the run if batching ever regresses to one rebuild per child.
+        if (batched.allocated() > 0L && oneAtATime.allocated() > 0L && window > 1) {
+            long batchBytes = batched.allocated();
+            long singleBytes = oneAtATime.allocated();
+            double ratio = (double) singleBytes / batchBytes;
+            assertTrue(ratio >= window / 2.0,
+                    () -> "at n=" + identities + " a window of " + window + " one-at-a-time births"
+                            + " allocated " + mebibytes(singleBytes)
+                            + " and the batched window " + mebibytes(batchBytes)
+                            + ", a ratio of " + String.format(Locale.ROOT, "%.1f", ratio)
+                            + ": below k/2 means the batch is not paying the per-child rebuild it is"
+                            + " supposed to have removed, whatever the wall clock says today");
+        }
+
+        // The cohort batch that already existed, on its own world, at the sizes where a second world is
+        // affordable to build. It is not a birth; it is the identity half of what a batch birth adds to.
         Cohort cohort = identities <= 100_000 ? cohort(identities, window) : null;
         System.out.printf(Locale.ROOT,
-                "birth-window n=%d k=%d wall=%.1fms perBirth=%.3fms allocated=%s "
-                        + "cohortWall=%s cohortPerIdentity=%s cohortAllocated=%s%n",
-                identities, window, millis(best.nanos()), millis(best.nanos()) / window,
-                mebibytes(best.allocated()),
+                "birth-window n=%d k=%d batchWall=%.1fms batchPerBirth=%.3fms batchAllocated=%s "
+                        + "singleWall=%.1fms singlePerBirth=%.3fms singleAllocated=%s speedup=%.1fx "
+                        + "allocRatio=%.1fx cohortWall=%s cohortPerIdentity=%s cohortAllocated=%s%n",
+                identities, window, millis(batched.nanos()), millis(batched.nanos()) / window,
+                mebibytes(batched.allocated()),
+                millis(oneAtATime.nanos()), millis(oneAtATime.nanos()) / window,
+                mebibytes(oneAtATime.allocated()),
+                oneAtATime.nanos() == 0L ? 0.0 : (double) oneAtATime.nanos() / batched.nanos(),
+                batched.allocated() == 0L ? 0.0 : (double) oneAtATime.allocated() / batched.allocated(),
                 cohort == null ? "n/a" : String.format(Locale.ROOT, "%.1fms", millis(cohort.nanos())),
                 cohort == null ? "n/a"
                         : String.format(Locale.ROOT, "%.1fus", cohort.nanos() / 1_000.0 / window),
                 cohort == null ? "n/a" : mebibytes(cohort.allocated()));
+    }
+
+    /**
+     * The same births as the batch, each through {@code birthPerson}, returning one outcome each.
+     *
+     * <p>This is the path A4.1 measured and the one a caller that never batches still pays, so it has
+     * to be as strictly asserted as the batch's own: if the two paths disagreed about a birth, one of
+     * these two runs would fail rather than the difference being reported as a performance result.
+     */
+    private static List<DemographicOutcome> commitOneAtATime(Fixture fixture,
+            List<DemographicTransition> proposals) {
+        List<DemographicOutcome> outcomes = new ArrayList<>(proposals.size());
+        for (DemographicTransition proposal : proposals) {
+            DemographicTransition.Birth birth = (DemographicTransition.Birth) proposal;
+            outcomes.add(new DemographicOutcome.Committed(birth,
+                    fixture.simulation().birthPerson(birth.name(), birth.biologicalSex(),
+                            birth.firstParentId(), birth.secondParentId(), birth.householdId())));
+        }
+        return outcomes;
     }
 
     // ------------------------------------------------------------------------------------------
