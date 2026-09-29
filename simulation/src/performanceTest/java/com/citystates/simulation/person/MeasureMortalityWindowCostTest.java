@@ -5,7 +5,6 @@ import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.WorldSimulation;
-import com.citystates.simulation.building.Building;
 import com.citystates.simulation.demography.DemographicSeam;
 import com.citystates.simulation.demography.DemographicTransition;
 import com.citystates.simulation.demography.FertilitySubsystem;
@@ -14,8 +13,6 @@ import com.citystates.simulation.demography.MortalityV1Policy;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
-import com.citystates.simulation.household.Household;
-import com.citystates.simulation.person.BiologicalSex;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -73,18 +70,6 @@ class MeasureMortalityWindowCostTest {
 
     /** Repetitions. The <b>fastest</b> is reported: the least noisy estimator of a cost. */
     private static final int REPEATS = 3;
-
-    /**
-     * The band mixture, one bucket per hundred identities: undated, then the six dated bands.
-     *
-     * <p>Undated people are a fifth of the population because
-     * {@link IdentityScaleFixture}'s own detailed fixture already produces that share of them, and
-     * because the unknown-age fallback is a real code path which a fixture of only dated people
-     * would never execute at all. The dated buckets carry a representative age <i>inside</i> their
-     * band so every band is represented and so a lookup costs the same whichever band it lands in.
-     * These proportions are a City States fixture parameter and nothing more.
-     */
-    private static final int[] MIX_BUCKETS = {20, 10, 20, 30, 10, 6, 4};
 
     @Test
     void aMortalityWindowCostsWhatEveryPartOfItCosts() {
@@ -330,89 +315,15 @@ class MeasureMortalityWindowCostTest {
     // --- the fixture -------------------------------------------------------------------------------
 
     /**
-     * The detailed identity mixture with its ages moved into the band spread above.
+     * The detailed identity mixture with its ages moved into the band spread.
      *
-     * <p>Only {@code birthAt} changes. Households, kinship, workplaces, spouses, settlements and the
-     * dead are the fixture's own mixture, because what a window costs depends on how many people
-     * there are and what reading one costs — not on who they live with.
+     * <p><b>The mixture and the ageing live in the fixture</b>
+     * ({@link IdentityScaleFixture#demographic}), not here: the mortality decade's harness ages the
+     * same population the same way, and one of the two holding its own copy is how a fixture quietly
+     * stops being the fixture a recorded figure was taken on.
      */
     private static IdentityScaleFixture.Lists mortalityLists(int size) {
-        IdentityScaleFixture.Lists base = IdentityScaleFixture.detailed(size, 0L);
-        List<Person> reaged = new ArrayList<>(base.people().size());
-        for (Person person : base.people()) {
-            reaged.add(aged(person));
-        }
-        List<Household> households = IdentityScaleFixture.households(reaged);
-        List<Building> buildings =
-                IdentityScaleFixture.buildings(base.settlements().size(), households);
-        return new IdentityScaleFixture.Lists(base.settlements(), reaged, households, buildings,
-                IdentityScaleFixture.history(base.settlements(), reaged));
-    }
-
-    /** One person with the birth time their band implies, or none at all if they are undated. */
-    private static Person aged(Person person) {
-        int bucket = bucketOf(person.id().value());
-        Optional<SimulationTime> birthAt = bucket == 0
-                ? Optional.empty()
-                : Optional.of(SimulationTime.of(
-                        BOUNDARY_TICK - representativeAgeYears(bucket) * HumanTime.TICKS_PER_YEAR));
-        return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
-                person.projectionEpoch(), person.projectionActive(), person.parents(),
-                person.canonicalSpouse(), birthAt, person.location(), person.occupation(),
-                Optional.of(sexOf(person.id().value())));
-    }
-
-    /**
-     * A biological classification for every identity, so the spouse links are usable pairs.
-     *
-     * <p><b>Without this the combined measurement is a lie about fertility.</b> The shared identity
-     * fixture builds its people through the constructor that leaves the classification empty, and
-     * fertility V1 will not conceive for a pair whose biology it does not know — so a combined
-     * boundary measured on it reports a scan and no births, and the reader concludes the birth batch
-     * is free. The fixture's links run from {@code id} to {@code id + 1} for every {@code id} that
-     * is 2 modulo 5, so the two slots that meet in those pairs are given opposite classifications and
-     * every linked pair is a pair the rule can act on.
-     */
-    private static BiologicalSex sexOf(long id) {
-        long slot = id % 10L;
-        if (slot == 2L) {
-            return BiologicalSex.FEMALE;
-        }
-        if (slot == 7L) {
-            return BiologicalSex.MALE;
-        }
-        return id % 2L == 0L ? BiologicalSex.FEMALE : BiologicalSex.MALE;
-    }
-
-    /**
-     * Which mixture bucket an identity falls in, by id.
-     *
-     * <p>By id and not by a random draw, so the spread is exact at every size rather than exact on
-     * average, and so a ten-thousand-identity world and a million-identity world contain the same
-     * mixture in the same proportions — which is what makes the per-identity figures comparable.
-     */
-    private static int bucketOf(long id) {
-        int offset = (int) ((id - 1L) % 100L);
-        int running = 0;
-        for (int bucket = 0; bucket < MIX_BUCKETS.length; bucket++) {
-            running += MIX_BUCKETS[bucket];
-            if (offset < running) {
-                return bucket;
-            }
-        }
-        throw new IllegalStateException("the mixture does not cover a hundred identities");
-    }
-
-    /** A representative completed age inside each dated band; unused for the undated bucket. */
-    private static long representativeAgeYears(int bucket) {
-        return switch (bucket) {
-            case 0, 1 -> 0L;
-            case 2 -> 7L;
-            case 3 -> 30L;
-            case 4 -> 50L;
-            case 5 -> 65L;
-            default -> 80L;
-        };
+        return IdentityScaleFixture.demographic(size, BOUNDARY_TICK);
     }
 
     /** Whole completed years at a boundary, or empty when the model cannot date the person. */

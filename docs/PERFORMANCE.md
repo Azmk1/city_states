@@ -1187,6 +1187,14 @@ hundredths of a microsecond per second, and **that number is quoted only to be d
 precisely the figure that would hide a near-second stall in a single tick if it were the only one
 reported. The worst-boundary stall is the one that matters and it is 957 ms.
 
+**A correction to the amortised figure, added beside it by A6.5 rather than substituted for it.** 957 ms
+over 36,000 s is **26.6 µs per second**, not twelve hundredths of one — the arithmetic recorded here is
+200× smaller than the arithmetic it describes, while the sibling figure in
+[ADR-0043](adr/0043-fertility-v1-policy.md) (265.3 ms over the same 36,000 s → 7.4 µs/s) is right. The
+decision above does not move, and the paragraph's own rule is why: the amortised figure is not the one a
+reader should carry, and 27 µs/s is as irrelevant to the question as 0.12 µs/s is. The decade's figures
+below are amortised with the same arithmetic, stated where they are stated.
+
 **One redundancy was found and deliberately not fixed.** The subsystem looks the band up once for its
 census and then asks the policy for the same person's hazard, which looks the band up again — a second
 branch and an array index against a 32 ms classification phase. The era's law is that nothing is
@@ -1379,6 +1387,124 @@ than *k* is measured in the section above.
 **Century extinction, reported for the record only, and deliberately not an input to the selection**:
 6 / 16 runs empty at year 100 at fifty founders, 4 / 16 at one hundred, 1 / 16 at two hundred. A larger
 founding population buys more people, not more generations.
+
+## Measured: a decade at the target scale, and what the exit gate's clause costs
+
+2026-09-28, same environment and the same committed-harness rule as every figure above:
+`MeasureDecadeAtTargetScaleTest`, 4 GiB heap, `performanceTest` executor. This is the measurement
+Campaign A's fifth exit clause named and A6.4 had never taken — *a decade of unattended running at the
+target scale stays inside the recorded budgets* — and what the budgets are is
+[ADR-0050](adr/0050-target-scale-decade-gate.md)'s decision rather than this page's: the demographic
+transaction's own recorded trigger of **1 s at a million identities**, with the 50 ms figure above being a
+prepared-path *persistence* budget that its own records say is not invoked for a demographic boundary.
+
+**The fixture is the committed one, at 1,000,000 persistent identities**, which is Roadmap I §9a's
+capacity target and means living and dead records rather than a million living people: 800,000 living,
+200,000 dead records, 640,000 dated and 160,000 undated, 4,167 settlements inside
+`Settlement.MAX_CAPACITY`, 150,000 households and 200,000 canonical pairs of which 30,000 are eligible
+for Fertility V1. Nothing about it is physical; the fixture's world view throws if a rule reads it.
+
+**The horizon is derived, not written down.** A decade is `ceil(10 × 365 / 30)` windows of the
+policies' own cadence, both policies asserted to agree on it: **122 windows = 3,660 days = 87,840,000
+ticks = 10.03 logical years.** The run starts a whole window before its first boundary, so every
+boundary it passes is one, and each tick is timed by the kind of boundary it is — the worst stall is
+never averaged into a mean.
+
+Five executions of the identical horizon, one of them the first run of the harness and four of it
+unchanged:
+
+| execution | boundary min | median | p95 | max | mean | total server-thread | quiet tick |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| first run | 457.9 ms | 661.0 ms | 867.4 ms | **933.6 ms** | 665.2 ms | 83.3 s | 24.6 ns |
+| run 1 | 393.6 ms | 567.4 ms | 672.4 ms | 730.1 ms | 548.8 ms | 69.2 s | 24.6 ns |
+| run 2 | 387.9 ms | 570.6 ms | 685.5 ms | 761.9 ms | 556.5 ms | 69.2 s | 14.0 ns |
+| run 3 | 399.6 ms | 580.8 ms | 678.7 ms | 714.2 ms | 557.4 ms | 69.6 s | 17.9 ns |
+| run 4 | 436.3 ms | 610.3 ms | 720.9 ms | 802.5 ms | 600.2 ms | 75.0 s | 17.8 ns |
+
+**Every structural figure is identical in all five executions and no timing is**, which is the fourth
+time this page has recorded that split. Births **93,420**, deaths **101,385**, living 800,000 →
+**792,035**, identities 1,000,000 → **1,093,420**, history 644,167 → **838,972** facts, pairs 200,000 →
+200,000, eligible pairs 30,000 → 46,821, a flat 58,748–58,752 MiB allocated, retained heap 474 → 513
+MiB. The worst boundary spans **714.2–933.6 ms across the five runs (1.31×)**, inside the 1.2×–1.6×
+spread this machine has recorded for mutating passes since A4.5, and it is the *whole* boundary — the
+population walk, the judgements, the draws and both batched commits — so the trigger's own subject, the
+demographic commit, is smaller than the number measured against it.
+
+**The stall does not grow with the decade.** The run that reports where its worst boundary fell puts it
+in **window 113 of 122** — 80,640,000 ticks in, where the decade's largest birth cohort is committing —
+and that run's last quarter averages **616.2 ms** against its first quarter's **582.8 ms**, a 5.7% rise
+over ten years. What moves is a cohort effect, not a population effect: the 200,000 people aged seven
+become eligible, eligible pairs rise 30,000 → 46,821, and births rise from around 600 a window mid-decade
+to 1,643 in window 111 against 575 deaths in window 122. **The quiet tick under this composition is
+14.0–24.6 ns**, against the 0.09–0.12 µs recorded above with six and seven subsystems registered, which
+is what two `isDue` checks cost instead of seven.
+
+**Amortised, and quoted for the same reason the 957 ms figure is.** 933.6 ms per 720,000 ticks is one
+boundary per 36,000 real seconds, or **25.9 µs per real second** and 1.3 µs per server tick. The decade
+in total is **69.2–83.3 s** of server-thread time over 87,840,000 ticks, which is 0.79–0.95 µs per tick
+— and the stall, not the amortisation, is the number a planner should use, because 25.9 µs/s would remain
+true of a stall that had doubled.
+
+**A decade run twice, once straight through and once interrupted halfway by a capture and a real load,
+ends byte-identical.** 1,093,420 identities, 838,972 facts and 4,167 settlements agree record for record,
+the resumed world needed **zero** population corrections, and the capture of a 1.05-million-identity world
+took 683.3 ms against a 788.1 ms load. Both are whole-document figures on the synchronous path the §9a
+contract explicitly does not budget; **Campaign A changed no persistence path, so the prepared flush's
+4.47–5.40 ms against the 50 ms budget stands as recorded and was not re-measured here.**
+
+Every boundary of every run also asserts, per settlement, that its stored population is still the
+projection of the living identities beside it, and per window that identities grew by exactly the births
+committed, that living moved by exactly births minus deaths, and that the boundary wrote nothing but
+`PersonBorn` and `PersonDied`. **No correction was needed, in 122 boundaries and 194,805 facts, in any
+run** — and no identity a birth fact names is missing, misdated or born twice.
+
+### The daily share, measured for thirty days rather than assumed for ten years
+
+A decade of the *whole* production composition is not run here, and the arithmetic is the reason: at the
+target scale a full in-game day is recorded above at 1,450–1,872 ms, so 3,660 of them are roughly ninety
+minutes of server-thread work per run, and the gate needs several runs and a save/restart run. The
+demographic horizon is measured end to end and the daily share is measured beside it, with the exact
+seven-subsystem production composition — its ids asserted against the server's own registration before
+anything is timed:
+
+| | run 1 | run 2 | run 3 | run 4 |
+| --- | ---: | ---: | ---: | ---: |
+| day boundaries, median (of the 29) | 264.0 ms | 246.6 ms | 251.8 ms | 251.2 ms |
+| day boundaries, worst | 453.8 ms | 482.3 ms | 518.4 ms | 470.7 ms |
+| the shared boundary, whole world | **1,185.5 ms** | 980.8 ms | 1,080.8 ms | 1,077.9 ms |
+| the same boundary, demographic rules alone | 534.5 ms | 544.5 ms | 494.5 ms | 592.5 ms |
+| births · deaths at that boundary | 1,453 · 1,451 | 1,453 · 1,451 | 1,453 · 1,451 | 1,453 · 1,451 |
+| a whole 30-day window | 10.2 s | 9.8 s | 10.0 s | 9.8 s |
+| mean day | 339.0 ms | 327.5 ms | 334.0 ms | 327.3 ms |
+
+**The same boundary commits the same people with the whole world registered as with the two rules alone**
+— 1,453 births and 1,451 deaths, asserted rather than observed — which is what makes the decade run a
+demographic measurement rather than a measurement of a different world. The daily work is *not* free of
+the boundary, though: it costs 451–651 ms on top of it.
+
+**The measured day is three to five times cheaper than the recorded one, and both are on the page.**
+The fixture credits its settlements no food (`detailed(size, 0L)`), so the consumption and production
+passes run their arithmetic over targets that never actually move a quantity, and this page's own note
+above says mutating day figures read higher in the full suite, where seventeen harnesses share one heap.
+Neither explanation is a measurement, so the **recorded 1,450–1,872 ms stays the conservative bound** and
+the decade's daily share is quoted against both:
+
+- **measured day**: 3,660 × 327.3–339.0 ms = **20.0–20.7 minutes** of server-thread time per decade;
+- **recorded day**: 3,660 × 1,450–1,872 ms = **88.5–114.2 minutes**.
+
+**That arithmetic is labelled as arithmetic.** It multiplies a measured day by 3,660; it is not a
+measurement of 3,660 days, and no row above may be read as one. What *was* measured end to end is the
+demographic horizon, at 69.2–83.3 s, and what the campaign's gate was judged on is
+[ADR-0050](adr/0050-target-scale-decade-gate.md).
+
+**What this is not.** It is not an equilibrium result: the decade's population falls from 800,000 to
+792,035 because the elderly bands die faster than the young ones reproduce, and nothing was tuned to make
+those two numbers meet. It is not a claim about a million-identity *server*: the target-scale contract
+claims a world of that size is supported, and this measures the rules that run in one. And it does not
+reopen the snapshot debt — the shared boundary still commits twice per window, which is the second
+recorded trigger, crossed before this slice and owned by [ADR-0044](adr/0044-mortality-v1-research.md)
+§12.1 as named debt rather than a blocker. The trigger that governs the gate is the other one, and the
+worst boundary of five executions is 933.6 ms against it.
 
 ## Measured: one persistent reproductive attribute on `Person`
 

@@ -276,12 +276,12 @@ structure rather than from feature names. Each states its architectural purpose,
 era, its prerequisites, its provisional slices, what it has to prove, what it deliberately does not do,
 its scale risk, the frozen surfaces it depends on, and what evidence could move it.
 
-Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Campaign A`, which is
-`CURRENT`.
+Status of every campaign in this era: `Roadmap II / Campaign A` is **`COMPLETE / FROZEN`**,
+`Roadmap II / Campaign B` is **`CURRENT`**, and every later campaign is **`NOT BEGUN`**.
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3, A6.1, A6.2, A6.3 and A6.4 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`** and **A6 is `COMPLETE / FROZEN`**; **A6.5 — Campaign A Exit Gate Closure is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: its exit gate was evaluated by A6.4 and one clause — a decade of unattended running **at the target scale** — is `NOT MET`, so B does not start yet ([A6.4 as built](#a64-as-built)):** *Thesis:* a civilization that
+**Status: `COMPLETE / FROZEN`.** Every slice from A0 to A6.5 is `COMPLETE / FROZEN`, so **A5**, **A6** and **Campaign A itself** are `COMPLETE / FROZEN`, and **Campaign B — Kin, Household and Continuity is `CURRENT NEXT`**. The exit gate was evaluated twice rather than assumed: A6.4 found four clauses met and the fifth — a decade of unattended running **at the target scale** — unmeasured, and A6.5 measured it, five executions of a decade at a million identities with the worst demographic boundary at 933.6 ms against the transaction's own recorded 1 s trigger ([A6.5 as built](#a65-as-built), [ADR-0050](adr/0050-target-scale-decade-gate.md)):** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -302,7 +302,7 @@ need, and the substrate they all read.
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed three times by its own research** — see below; **A4 is `COMPLETE / FROZEN`** (A4.1 through A4.6), and the campaign is **not** frozen with it |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **`COMPLETE / FROZEN`** — decomposed by its own research into A5.1, A5.2 and A5.3, all three now frozen: the research, the batch, and the policy that reproduces the researched curve exactly and reads three fields of a person |
-| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `COMPLETE / FROZEN`; **A6.1, A6.2, A6.3 and A6.4 are all `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched), [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built), [ADR-0048](adr/0048-fresh-world-bootstrap.md) [as built](#a63-as-built) and [ADR-0049](adr/0049-founding-population-policy.md) [as built](#a64-as-built): a world cannot now begin any other way. The campaign that contains them is **not** frozen — the gate evaluation in [A6.4 as built](#a64-as-built) leaves one clause `NOT MET` and names **A6.5** as the closure slice |
+| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `COMPLETE / FROZEN`; **A6.1, A6.2, A6.3, A6.4 and A6.5 are all `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched), [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built), [ADR-0048](adr/0048-fresh-world-bootstrap.md) [as built](#a63-as-built), [ADR-0049](adr/0049-founding-population-policy.md) [as built](#a64-as-built) and [ADR-0050](adr/0050-target-scale-decade-gate.md) [as measured](#a65-as-built): a world cannot now begin any other way, and a decade of one at the target scale is measured. **Campaign A is `COMPLETE / FROZEN`** |
 
 ### A1 as built
 
@@ -1248,16 +1248,17 @@ fail on a surface resolution while the other two passed all ten.
 | every change reaches the model as a `Person` transition through the existing transactions | the same test asserts identities: persons = founders + births, dead identities = death facts, and no fact type other than `PersonBorn`/`PersonDied` exists | **MET** |
 | the compatibility count stays a projection of the identities | `livingPopulationOf` equals the stored count and `populationCorrections()` is empty on the founded path — and the real server reported `population correction(s)=0` on the fresh boot and on every reload | **MET** |
 | the same seed and the same world produce the same lives in the same order | `FoundingPolicyTest` (a plan is a pure function of size and epoch), `twoIdenticalSimulationRunsEncodeToIdenticalBytes`, and a reloaded world that ends byte-identical to an uninterrupted one | **MET** |
-| a decade of unattended running **at the target scale** stays inside the recorded budgets | never run: the characterization reaches year 100 at 200 identities, not a decade at 10⁶, and the recorded 10⁶ demographic boundary is **434.5 ms for mortality alone** (about 957 ms combined, A5.3's named and deliberately unfixed debt) against which no budget exists — [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract)'s budgets are persistence budgets | **NOT MET** |
+| a decade of unattended running **at the target scale** stays inside the recorded budgets | **run, five times**: 122 windows = 3,660 days = 87,840,000 ticks at 1,000,000 persistent identities, unattended, no world view and no operator. Worst demographic boundary **933.6 ms** (714–934 ms across runs) against the demographic transaction's own recorded 1 s trigger, which is the applicable instrument — [§9a](ROADMAP.md#9a-the-target-scale-contract)'s 50 ms is a *prepared-path persistence* budget by its own text, and Roadmap II's own A4.6 record says it is not invoked for a demographic transaction. Identical structure in every run: 93,420 births, 101,385 deaths, living 800,000 → 792,035, history 644,167 → 838,972 facts, no population correction at any of the 122 boundaries; and the same decade interrupted halfway by a save and a real load ends **byte-identical**. The daily share is measured for 30 production days rather than run for 3,660 and is labelled as such ([ADR-0050](adr/0050-target-scale-decade-gate.md)) | **MET** |
 
-So **A6 closes and Campaign A does not.** Four of five clauses are met on evidence and the unmet one is
-scale and cost rather than behaviour: a world can begin, live and turn over with no operator, which is
-what this campaign exists to establish, and what is missing is a *measurement of a decade at the target
-scale*. Naming it is the point — the gate is a claim about observation, not a formality to waive
-because the slice that came last works. The next slice is therefore **A6.5 — Campaign A Exit Gate
-Closure**: run a decade of unattended simulated time at the target scale, report what it costs against
-the recorded budgets, and either close the campaign or name the performance slice that measurement
-earns. Campaign B does not start while an explicit Campaign A gate remains unmet.
+**A6.4 closed A6 and left Campaign A open on purpose**, and A6.5 closed it on evidence rather than on a
+formality: the clause was scale and cost rather than behaviour, and the fix was to measure it rather
+than to argue it. The applicable budget was the one thing the gate left ambiguous — [ADR-0050](adr/0050-target-scale-decade-gate.md)
+decides it, quoting the instruments rather than choosing among them, and records that nothing was
+loosened: the 1 s threshold was in the file before this slice ran anything, the second recorded trigger
+(more than one non-empty demographic commit per window) stays crossed and stays owned by
+[ADR-0044 §12.1](adr/0044-mortality-v1-research.md#121-the-snapshot-debt-decision), and the snapshot
+debt is still exactly where A5.3 left it. **Campaign A is `COMPLETE / FROZEN`**, and Campaign B is
+`CURRENT NEXT`.
 
 **What A6.4 deliberately does not do.** No second-generation pairing, household formation or kinship
 (that is Campaign B's B1). No change to either hazard, either window, or settlement capacity. No new
@@ -1265,9 +1266,77 @@ subsystem, no new cadence, **no schema change** — the schema stays 23 and a fo
 ordinary person with no founder flag, ordinal or marker. No generic initialization framework. And no
 attempt at the 957 ms snapshot debt, which remains owned by its own trigger.
 
+### A6.5 as built
+
+`COMPLETE / FROZEN`. **This slice added no production behaviour at all.** It is a measurement and a
+definition: one committed harness in `:simulation`'s performance source set, one ADR deciding which
+recorded instrument Campaign A's scale clause is judged against, and the gate table above re-evaluated on
+what the harness found. No policy, no constant, no cadence, no subsystem, no schema and no persistence
+path changed; the only production file touched anywhere in the slice is the measurement that was already
+there.
+
+**The definition, decided by quotation rather than preference.** Four recorded instruments bear on the
+clause, and reading them in order settles it: [§9a](ROADMAP.md#9a-the-target-scale-contract)'s 50 ms is a
+*prepared-path persistence* budget that says so about itself; Roadmap II's own A4.6 record says explicitly
+that it "is not the budget for a demographic transaction and is not invoked here"; the demographic
+snapshot debt's own trigger is **over 1 s at the target, or more than one non-empty demographic commit in
+a single 30-day window**; and A5.3 already measured the combined boundary against both and accepted the
+second as named debt. So the gate is judged on the demographic transaction's 1 s trigger, the second
+trigger stays crossed and owned, and the persistence budgets are left uninvoked because Campaign A changed
+no persistence path. [ADR-0050](adr/0050-target-scale-decade-gate.md) is that decision, and it records
+explicitly that nothing was loosened — the threshold was in the file before the measurement existed.
+
+**The measurement.** `MeasureDecadeAtTargetScaleTest` builds the committed fixture at 1,000,000
+persistent identities and runs **122 windows = 3,660 days = 87,840,000 ticks = 10.03 logical years**, with
+the horizon derived from the policies' own cadence and both policies asserted to agree on it. Every tick
+is attributed to one of three kinds — a quiet tick, an ordinary day boundary, or a demographic boundary —
+so the worst stall is never averaged into a mean. Five executions, one of them the harness's first run:
+
+| | |
+| --- | --- |
+| **Worst demographic boundary** | **933.6 ms** (714.2–933.6 ms across the five runs, a 1.31× spread), against the trigger's 1,000 ms — and that is the *whole* boundary, so the commit the trigger names is smaller than the number compared to it |
+| **Decade totals** | 69.2–83.3 s of server-thread time over 87,840,000 ticks (0.79–0.95 µs per tick); quiet tick **14.0–24.6 ns**, which is what two `isDue` checks cost against the 0.09–0.12 µs recorded with six and seven |
+| **Identical in every run** | 93,420 births, 101,385 deaths, living 800,000 → 792,035, identities 1,000,000 → 1,093,420, history 644,167 → 838,972 facts, pairs 200,000 → 200,000, eligible pairs 30,000 → 46,821, 58,748–58,752 MiB allocated, heap 474 → 513 MiB |
+| **The stall does not grow with the decade** | the run that reports where its worst fell puts it in **window 113 of 122** — where the decade's largest birth cohort is committing, not where the population is largest — with the last quarter of the horizon averaging 616.2 ms against the first quarter's 582.8 ms |
+| **The restart half** | the same decade run twice, once straight through and once interrupted halfway by a capture and a real load, ends **byte-identical** — 1,093,420 identities, 838,972 facts and 4,167 settlements agreeing record for record — with **zero** population corrections, a 683.3 ms capture and a 788.1 ms load at 1.05 million identities |
+| **Every boundary's invariants** | per settlement, stored population still equals the living identities beside it; per window, identities grew by exactly the births committed, living moved by exactly births minus deaths, and nothing but `PersonBorn` and `PersonDied` was written. **No correction anywhere, in 122 boundaries and 194,805 facts** |
+
+The full figures, the run-to-run table and the allocation record are on
+[the performance page](PERFORMANCE.md#measured-a-decade-at-the-target-scale-and-what-the-exit-gates-clause-costs).
+
+**The daily share was measured for thirty days and is labelled as arithmetic, not as a decade.** At the
+target scale a full production in-game day is recorded at 1,450–1,872 ms, so a decade of the *whole*
+composition is roughly ninety minutes of server-thread work per run, and the gate needs several runs plus
+a save/restart run. The demographic horizon is measured end to end; the seven-subsystem production
+composition — its ids asserted against the server's own registration — is measured for one 30-day window,
+where it costs a mean day of 327.3–339.0 ms and a shared boundary of 980.8–1,185.5 ms against 494.5–592.5 ms
+for the two demographic rules alone, committing the *same* 1,453 births and 1,451 deaths either way. The
+decade's daily share is then that measured day multiplied by 3,660 — **20.0–20.7 minutes** on this
+harness's day and **88.5–114.2 minutes** on the recorded one — and every place it appears says it is
+arithmetic. A gate closed on a substituted workload would be the fifth time this repository measured
+something other than what it claimed; this one says which half was measured and which half was not.
+
+**The debt is unchanged, and saying so is part of the result.** The shared boundary still commits twice
+per window, the snapshot representation is still the immutable whole-people rebuild A4.6 and A5.3 named,
+and the trigger that would reopen it is still the one they recorded — now measured rather than asserted,
+at 933.6 ms against 1 s, once per ten real hours, in a world at the target scale. **What A6.5 does not do:**
+no change to Fertility V1, Mortality V1, [FoundingPolicy](adr/0049-founding-population-policy.md), the
+settlement capacity, the cadence, or any birth, death or snapshot semantic; no new subsystem; no schema
+change; no performance slice, because the measurement named none. A reader looking for the deferred
+unified `Person` mutation batch will find it where it was — [ADR-0044 §12.1](adr/0044-mortality-v1-research.md#121-the-snapshot-debt-decision)
+— with a decade of evidence beside it rather than an assumption.
+
+**What the decade says about the next campaign.** Pairs begin at 200,000 and end at 200,000. The frozen
+loop forms none, so 93,420 children are born into pairs that already existed, the 200,000 people aged
+seven become eligible without anyone to pair with, the eligible count rises from 30,000 to 46,821, and the
+original cohort then ages out — the ~45-year cliff [ADR-0046](adr/0046-founding-population-research.md)
+characterized. That is the case for **Campaign B**, whose first slice is **B1 — Pairing from a cause**:
+what makes two people a couple in the model, whether pairing is a fact, and the lifecycle of an existing
+pair, which today cannot change at all. No part of B1 is implemented here.
+
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
-**Status: `NOT BEGUN`.** *Thesis:* the unit that continues across a generation is not the settlement and
+**Status: `CURRENT`; no slice begun.** *Thesis:* the unit that continues across a generation is not the settlement and
 not the person — it is the household. This campaign makes pairing, household formation, splitting,
 dissolution and continuity *rules*, so that a family can outlive its founders without an operator
 reassembling it.
@@ -1783,7 +1852,7 @@ because each of these was actually run against the design above.
 | Campaign | Architectural purpose | Owns | Prerequisites | Scale risk that must be measured | Status |
 | --- | --- | --- | --- | --- | --- |
 | A — The Demographic Turn | Give time a human meaning and life a substrate, then make birth and death rules | Whether anyone is born, ages or dies | Roadmap I only | A demographic rule over all identities | ACTIVE / CURRENT |
-| B — Kin, Household and Continuity | Make the household the unit that outlives its founders | Formation, pairing, splitting, dissolution, continuity | A | Household creation and reverse lookups | NOT BEGUN |
+| B — Kin, Household and Continuity | Make the household the unit that outlives its founders | Formation, pairing, splitting, dissolution, continuity | A | Household creation and reverse lookups | **CURRENT** — B1 next |
 | C — Need, Scarcity and Consequence | Give an unmet need a consequence and give capacity a cause | Needs, their effects, what land supports | A, B | A per-person per-day consequence | NOT BEGUN |
 | D — Work, Production and Provisioning | Make what is produced follow from who is present | Who works at what, and what is produced | B, C | Allocation as a matching scan | NOT BEGUN |
 | E — Mobility | Let people move, as logic | Relocation, logical distance, in-transit state, the decision to leave | B, C, D | Two-settlement invariant in one commit; in-transit persistence | NOT BEGUN |
@@ -1847,7 +1916,8 @@ here when the next one lands.
 
 | 18 | `b925ba8` | Found a world's initial population in one transaction, not one founder at a time: a third creation shape with per-person `birthAt` and no parents at all, plan-local ordinal references, ids in founder order with none consumed on refusal, the canonical spouse link staged on the lower id, **no fertility check**, and all-or-nothing publication with the per-step proof it cannot fail — 1,000 founders in 2.72 ms against 74.26 ms for the loop, allocating 53.9× less. **Called by nothing** | A6.2 |
 | 19 | `164777c` | Begin a genuinely new world at its epoch, with one settlement, exactly once: the durable create/load discriminator is the simulation document's existence rather than a schema stamp — because a migrated empty world carries the current version exactly as a bootstrapped one does, which falsified A6.1's proposal — and the epoch (974 whole 30-day windows = 701,280,000 ticks) is derived from the oldest authorised founder age. One settlement from the ordinary allocator, unnamed and unrecorded; `Settlement.name` optional at schema 23; no person and no founding commit. **The seam A6.4 works behind** | A6.3 |
-| 20 | *(stamped when the next checkpoint lands)* | A world begins with **one hundred dated people**, and the beginning is **one indivisible write**: the production founding policy (six bands apportioned by largest remainder, ages spread **in ticks** so no two founders share a birthday, recorded biology alternating with no invented `INTERSEX` frequency, 80% of reproductive-age founders paired by corresponding positions in two age-ordered lists, four per household with a pair never split to fit), one automatic caller for the founding transaction with **no save requested between the settlement and the people**, every founder dated so the unknown-age fallback carries none of them, and the schema unchanged at 23. A disposable dedicated server booted four times closed the discriminator's file-existence half end-to-end — fresh once, `fresh bootstrap=false` three times on the same document — and exposed that a brand-new world's first flush was failing `NoSuchFileException` because nothing created its own data directory, now fixed and pinned. **Campaign A's gate is evaluated rather than assumed: four clauses `MET`, the target-scale clause `NOT MET`** | A6.4 |
+| 21 | *(stamped when the next checkpoint lands)* | Measure Campaign A's last clause instead of arguing it: a decade of unattended logical time at the target scale, **122 windows = 3,660 days = 87,840,000 ticks at 1,000,000 persistent identities**, with every tick attributed to a quiet tick, an ordinary day boundary or a demographic boundary. Five executions: worst demographic boundary **933.6 ms** against the demographic transaction's own recorded 1 s trigger (714–934 ms across runs), 69.2–83.3 s of server-thread time for the whole horizon, quiet ticks 14.0–24.6 ns, and identical structure in every run — 93,420 births, 101,385 deaths, history 644,167 → 838,972 facts and **no population correction at any of the 122 boundaries**. The same decade interrupted halfway by a capture and a real load ends **byte-identical**, and the production composition's own day is measured at one 30-day window rather than run for 3,660 days, with that arithmetic labelled wherever it appears. The applicable budget is decided by quotation — the 50 ms is a prepared-path persistence budget by its own text, so the gate is judged on the transaction's 1 s trigger and the crossed second trigger stays owned debt. **No production behaviour changed; Campaign A's gate is `MET` and the campaign is `COMPLETE / FROZEN`** | A6.5 |
+| 20 | `ed631db` | A world begins with **one hundred dated people**, and the beginning is **one indivisible write**: the production founding policy (six bands apportioned by largest remainder, ages spread **in ticks** so no two founders share a birthday, recorded biology alternating with no invented `INTERSEX` frequency, 80% of reproductive-age founders paired by corresponding positions in two age-ordered lists, four per household with a pair never split to fit), one automatic caller for the founding transaction with **no save requested between the settlement and the people**, every founder dated so the unknown-age fallback carries none of them, and the schema unchanged at 23. A disposable dedicated server booted four times closed the discriminator's file-existence half end-to-end — fresh once, `fresh bootstrap=false` three times on the same document — and exposed that a brand-new world's first flush was failing `NoSuchFileException` because nothing created its own data directory, now fixed and pinned. **Campaign A's gate is evaluated rather than assumed: four clauses `MET`, the target-scale clause `NOT MET`** | A6.4 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

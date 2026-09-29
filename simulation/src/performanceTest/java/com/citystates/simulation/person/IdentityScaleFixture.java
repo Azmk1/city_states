@@ -161,6 +161,114 @@ final class IdentityScaleFixture {
                 List.of());
     }
 
+    /**
+     * The age mixture of the target-scale demographic fixture, per hundred identities: the undated,
+     * then one bucket per dated band.
+     *
+     * <p><b>A City States fixture parameter and nothing else</b> — it is not an observed age
+     * distribution and no figure measured on it may be reported as one. A fifth of the population is
+     * undated because this fixture already produces that share of them and because the unknown-age
+     * fallback is a real code path a fixture of only dated people never executes; the dated buckets
+     * carry a representative age <i>inside</i> their band so every band is exercised and a lookup
+     * costs the same whichever band it lands in.
+     *
+     * <p>It is here rather than inside one harness because two of them need it — the mortality
+     * window's and the decade's — and a second copy is how a fixture quietly stops being the fixture
+     * the recorded numbers were taken on.
+     */
+    static final int[] AGE_MIX_BUCKETS = {20, 10, 20, 30, 10, 6, 4};
+
+    /**
+     * The fixtures' people re-aged into {@link #AGE_MIX_BUCKETS} and given a recorded biology, with
+     * households, buildings and history rebuilt from them.
+     *
+     * <p>Only what a demographic rule reads changes. Households, kinship, workplaces, settlements
+     * and the dead are the detailed mixture's own, because what a window costs depends on how many
+     * people there are and what reading one costs — not on who they live with. The rebuild is
+     * necessary rather than cosmetic: {@code Households.restore} and {@code SimulationData}'s
+     * cross-check both refuse a fixture whose members and people disagree, so the aged people must
+     * be the ones the households are built from.
+     *
+     * @param size identities
+     * @param anchorTick the clock the ages are stated against; every age is measured back from it
+     */
+    static Lists demographic(int size, long anchorTick) {
+        Lists base = detailed(size, 0L);
+        List<Person> reaged = new ArrayList<>(base.people().size());
+        for (Person person : base.people()) {
+            reaged.add(agedByMixture(person, anchorTick));
+        }
+        List<Household> households = households(reaged);
+        List<Building> buildings = buildings(base.settlements().size(), households);
+        return new Lists(base.settlements(), reaged, households, buildings,
+                history(base.settlements(), reaged));
+    }
+
+    /** One person with the birth time their bucket implies, or none at all when they are undated. */
+    static Person agedByMixture(Person person, long anchorTick) {
+        int bucket = ageBucketOf(person.id().value());
+        Optional<SimulationTime> birthAt = bucket == 0
+                ? Optional.empty()
+                : Optional.of(SimulationTime.of(
+                        anchorTick - representativeAgeYears(bucket) * HumanTime.TICKS_PER_YEAR));
+        return new Person(person.id(), person.name(), person.settlementId(), person.alive(),
+                person.projectionEpoch(), person.projectionActive(), person.parents(),
+                person.canonicalSpouse(), birthAt, person.location(), person.occupation(),
+                Optional.of(pairCompatibleSex(person.id().value())));
+    }
+
+    /**
+     * The bucket an identity falls in, by id.
+     *
+     * <p>By id and not by a random draw, so the spread is exact at every size rather than exact on
+     * average, and so a small world and a million-identity one contain the same mixture in the same
+     * proportions — which is what makes a per-identity figure comparable across scales.
+     */
+    static int ageBucketOf(long id) {
+        int offset = (int) ((id - 1L) % 100L);
+        int running = 0;
+        for (int bucket = 0; bucket < AGE_MIX_BUCKETS.length; bucket++) {
+            running += AGE_MIX_BUCKETS[bucket];
+            if (offset < running) {
+                return bucket;
+            }
+        }
+        throw new IllegalStateException("the age mixture does not cover a hundred identities");
+    }
+
+    /** A representative completed age inside one dated bucket; unused for the undated bucket. */
+    static long representativeAgeYears(int bucket) {
+        return switch (bucket) {
+            case 0, 1 -> 0L;
+            case 2 -> 7L;
+            case 3 -> 30L;
+            case 4 -> 50L;
+            case 5 -> 65L;
+            default -> 80L;
+        };
+    }
+
+    /**
+     * A biological classification that makes every canonical spouse link a pair the model can read.
+     *
+     * <p><b>Without a rule like this the combined boundary is a lie about fertility.</b> The
+     * detailed mixture leaves the classification empty, and fertility V1 will not conceive for a
+     * pair whose biology it does not know — so a boundary measured on it reports a scan and no
+     * births, and a reader concludes the birth batch is free. The fixture's links run from an id that
+     * is 2 modulo 5 to the id above it, so the two slots that meet in a pair are given opposite
+     * classifications and every linked pair is one the rule can act on.
+     */
+    static BiologicalSex pairCompatibleSex(long id) {
+        long slot = id % 10L;
+        if (slot == 2L) {
+            return BiologicalSex.FEMALE;
+        }
+        if (slot == 7L) {
+            return BiologicalSex.MALE;
+        }
+        return id % 2L == 0L ? BiologicalSex.FEMALE : BiologicalSex.MALE;
+    }
+
     /** The detailed mixture with nobody householded: what unrepresented identities would cost. */
     static Lists detailedWithoutHouseholds(int size) {
         List<Settlement> settlements = settlements(size, 0L);

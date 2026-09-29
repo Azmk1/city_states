@@ -124,7 +124,16 @@ reproductive-age founders paired by corresponding positions in two age-ordered l
 household with **a pair never split to fit**, no name, no parent, no occupation and **no history at
 all**, no randomness anywhere — and **no save request between the settlement and the people**, so a
 world cannot be recorded as begun and empty. **Implemented and called only by the startup path; the
-Campaign A gate it evaluates leaves its target-scale clause `NOT MET`**) · the
+Campaign A gate it evaluated left its target-scale clause unmeasured, which
+[0050](adr/0050-target-scale-decade-gate.md) then measured and closed**) ·
+[0050](adr/0050-target-scale-decade-gate.md) (**a target-scale decade is judged against the demographic
+transaction's own recorded trigger of 1 s at a million identities, and it stays inside it**: the 50 ms
+figure is a prepared-path *persistence* budget by its own text, so it is not invoked for a demographic
+boundary; the second recorded trigger — more than one non-empty demographic commit per window — stays
+crossed and stays [0044](adr/0044-mortality-v1-research.md) §12.1's owned debt. Five executions of a
+decade at the target scale, the same decade interrupted by a save and a real load ending
+**byte-identical**, and the daily share measured for thirty production days rather than run for 3,660 —
+**implemented; nothing was loosened, and no production behaviour changed**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -133,6 +142,7 @@ clock's own day length is
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
 `FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`,
 `MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`, `FreshWorldTest`,
+`MeasureDecadeAtTargetScaleTest` (the exit-gate decade),
 `FoundingPolicyTest`, `FreshWorldFoundingTest`, `CampaignATurnoverTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
 `MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
@@ -182,6 +192,10 @@ harnesses in `neoforge/src/test/java/com/citystates/neoforge/persistence/`.
 **Investigating a slow server tick, a stall, or a benchmark.**
 → [PERFORMANCE.md](PERFORMANCE.md) §The maturity rule first — no optimization without a measurement on
 this workload · [§Running the harnesses](PERFORMANCE.md#running-the-harnesses) ·
+the target-scale decade and the demographic boundary's own trigger are
+[§a decade at the target scale](PERFORMANCE.md#measured-a-decade-at-the-target-scale-and-what-the-exit-gates-clause-costs)
+and [ADR-0050](adr/0050-target-scale-decade-gate.md); the snapshot debt's decision and its trigger are
+[ADR-0044 §12.1](adr/0044-mortality-v1-research.md#121-the-snapshot-debt-decision) ·
 [TESTING.md §Scale measurements](TESTING.md#scale-measurements) ·
 [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract) for the budget a number is judged against ·
 [PERSISTENCE.md §The durability contract](PERSISTENCE.md#the-durability-contract) if the stall is on the
