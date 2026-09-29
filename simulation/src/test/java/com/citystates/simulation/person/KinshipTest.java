@@ -139,8 +139,16 @@ class KinshipTest {
         assertTrue(simulation.recordPersonDeath(parent.id(), projection.projectionEpoch()));
 
         assertEquals(List.of(parent.id()), simulation.parentsOf(child.id()).orElseThrow());
-        assertEquals(Optional.of(spouse.id()), simulation.spouseOf(parent.id()));
-        assertEquals(Optional.of(parent.id()), simulation.spouseOf(spouse.id()));
+        assertEquals(Optional.empty(), simulation.spouseOf(parent.id()),
+                "the pair this death ended is no longer current, and the survivor is unpaired");
+        assertEquals(Optional.empty(), simulation.spouseOf(spouse.id()),
+                "from the survivor's side too, because the link is stored on one endpoint and read"
+                        + " from both");
+        assertEquals(1, simulation.endedPairs().size(),
+                "and the relationship is not gone: it is one ended record, which is the whole"
+                        + " difference between \"not current\" and \"never happened\"");
+        assertTrue(simulation.endedPairs().get(0).involves(parent.id())
+                        && simulation.endedPairs().get(0).involves(spouse.id()));
         assertEquals(List.of(child.id()), simulation.childrenOf(parent.id()).orElseThrow());
         assertFalse(simulation.persons().find(parent.id()).orElseThrow().alive());
         assertEquals(householdsBefore, simulation.households().all());
@@ -170,7 +178,7 @@ class KinshipTest {
     }
 
     @Test
-    void relationshipsSurviveSaveReloadExactlyIncludingADeadParentAndCanonicalSpouse() {
+    void relationshipsSurviveSaveReloadExactlyIncludingADeadParentAndAnEndedPair() {
         WorldSimulation simulation = world();
         Person parent = simulation.createPerson("Parent", AQUILEIA, Optional.empty());
         Person coParent = simulation.createPerson("Co-parent", AQUILEIA, Optional.empty());
@@ -182,6 +190,7 @@ class KinshipTest {
         Person projection = simulation.materializePerson(parent.id());
         simulation.recordPersonDeath(parent.id(), projection.projectionEpoch());
         List<Person> peopleBefore = simulation.persons().all();
+        List<EndedPair> endedBefore = simulation.endedPairs();
         List<Household> householdsBefore = simulation.households().all();
         List<?> settlementsBefore = simulation.settlements().all();
         List<?> buildingsBefore = simulation.buildings().all();
@@ -189,11 +198,16 @@ class KinshipTest {
 
         WorldSimulation reloaded = reload(simulation);
 
-        assertEquals(peopleBefore, reloaded.persons().all());
+        assertEquals(peopleBefore, reloaded.persons().all(),
+                "every identity comes back byte for byte, the cleared link included");
+        assertEquals(endedBefore, reloaded.endedPairs(),
+                "and the pair that ended comes back as exactly the record that was written — a restart"
+                        + " cannot resurrect it as current, and cannot lose it either");
         assertEquals(List.of(coParent.id(), parent.id()), reloaded.parentsOf(child.id()).orElseThrow());
         assertEquals(List.of(child.id()), reloaded.childrenOf(parent.id()).orElseThrow());
-        assertEquals(Optional.of(spouse.id()), reloaded.spouseOf(parent.id()));
-        assertEquals(Optional.of(parent.id()), reloaded.spouseOf(spouse.id()));
+        assertEquals(Optional.empty(), reloaded.spouseOf(parent.id()),
+                "a dead parent is nobody's current spouse of record: the relationship is historical");
+        assertEquals(Optional.empty(), reloaded.spouseOf(spouse.id()));
         assertEquals(householdsBefore, reloaded.households().all());
         assertEquals(settlementsBefore, reloaded.settlements().all());
         assertEquals(buildingsBefore, reloaded.buildings().all());
@@ -249,15 +263,17 @@ class KinshipTest {
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one: this is the snapshot a
+        // live world captures, so every collection this build persists is in it and a new one cannot
+        // be forgotten here.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         return new WorldSimulation(new SimulationContext(SimulationTime.of(migrated.tick()), NO_WORLD,
                 Settlements.restore(migrated.settlements()), WorldHistory.restore(migrated.history()),
                 new SimulationRandom(migrated.seed()), Persons.restore(migrated.people()),
                 com.citystates.simulation.building.Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households())), List.of());
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs())), List.of());
     }
 
     private static Person person(long id, List<PersonId> parents, Optional<PersonId> spouse) {

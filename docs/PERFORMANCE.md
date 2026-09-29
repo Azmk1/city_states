@@ -3310,14 +3310,17 @@ limit rather than hiding it: fertility-eligible pairs fall to zero while live pa
 because the pairs this rule forms are cross-household and it moves nobody. **Relationship continuity is
 what it restores; co-residential continuity is B2's.** No equilibrium is claimed and none is shown.
 
-## Measured: what a relationship lifecycle would cost
+## Measured: what a relationship lifecycle would cost (B1.4.1, superseded)
 
-`MeasureRelationshipLifecycleTest`, for `B1.4.1`, measures the *shape* of the fix that
-[ADR-0054](adr/0054-relationship-lifecycle.md) proposes, beside the two shapes it rejects, because the
+`MeasureRelationshipLifecycleTest` measured, for `B1.4.1`, the *shape* of the fix that
+[ADR-0054](adr/0054-relationship-lifecycle.md) proposed, beside the two shapes it rejected, because the
 number that decides it is not whether a store can exist but what it costs to keep and what it costs to
-commit. **No production behaviour changed for any figure here**: the store, the migration and the
-projection live in the performance source set, and the only production operations measured are the ones
-already there.
+commit. **At the time no production behaviour changed for any figure here** — the store, the migration
+and the projection lived in the performance source set — and the section is kept for exactly that
+reason: it is the pre-implementation measurement, and its 29–32 B/record figure is what the production
+migration then reproduced. B1.4.2 shipped the model, deleted the research copy and re-pointed the same
+harness at production; its figures are
+[below](#measured-what-both-steps-that-end-a-pair-cost).
 
 ### The store: three shapes, one record count
 
@@ -3374,7 +3377,9 @@ each boundary sees the world as it is rather than a world plus its own pairs; an
 addressed by the boundary and the pair, so a pair the real rule already considered at that boundary gets
 the *same* verdict — what the projection adds is what the enlarged pool actually changes, and its
 effective rate is **not** the 5% hazard applied to a bigger pool. **The real century needs the ends
-committed, which is B1.4.3's.**
+committed, which B1.4.2 did** — its simulated century is
+[below](#measured-what-both-steps-that-end-a-pair-cost) — and the rate that century re-validates is
+B1.4.3's.
 
 ### Two methodology findings, recorded because they changed the work
 
@@ -3386,6 +3391,78 @@ committed, which is B1.4.3's.**
   half a million ends — collector noise, made worse by comparing shapes that held different numbers of
   records. Every shape is now built twice (a warm-up that is dropped, then the measured build) and holds
   the same record count. The number was not published; the fix is.
+
+## Measured: what both steps that end a pair cost
+
+`MeasureRelationshipLifecycleTest` now measures the **production** code: the shipped
+`EndedPair`/`EndedPairs`, the shipped staging inside `Persons.recordDeathsBatch`, and the shipped
+`archiveEndedPairs` migration step. The figures that differ from §B1.4.1's are the ones that depend on
+what a record *owns*.
+
+### The store, by what a record owns
+
+| identities | ends | migration shape (ids the world holds, undated) | runtime shape (ids the world holds, dated) | counterfactual (the store owns its ids, dated) | one container per identity |
+| --- | --- | --- | --- | --- | --- |
+| 100,000 | 50,000 | **29.7 B** (1.42 MiB) | 68.9 B (3.28 MiB) | 116.9 B (5.58 MiB) | 375.8 B (17.92 MiB) |
+| 500,000 | 250,000 | **32.4 B** (7.72 MiB) | 72.4 B (17.27 MiB) | 120.4 B (28.72 MiB) | 361.4 B (86.15 MiB) |
+| 1,000,000 | 500,000 | **32.4 B** (15.45 MiB) | 72.4 B (34.53 MiB) | 120.5 B (57.44 MiB) | 357.2 B (170.31 MiB) |
+
+The first column reproduces §B1.4.1's 29–32 B/record and is the honest cost of a *migrated* store (an
+earlier run of the same harness read 27.3 B at 100,000). A record the simulation commits also carries a `SimulationTime`, and a fixture that allocates a
+fresh `PersonId` per endpoint pays for two more objects; at a million ends the slice is therefore
+**~32 MiB migrated / ~72 MiB committed**, not 29 and not 120. The counterfactual column is §B1.4.1's
+measurement error corrected and kept as a column rather than as a conclusion.
+
+### The death window: flat in the number of ends
+
+| at 1,000,000 identities | window | per end |
+| --- | --- | --- |
+| 100 deaths, no pair ended | 141.04 ms | — |
+| 100 deaths, 100 pairs ended, **survivor** carries the link | 149.74 ms | ~15.7 KiB by the ten-thousandth end |
+| 100 deaths, 100 pairs ended, **corpse** carries the link | 141.45 ms | ~15.7 KiB by the ten-thousandth end |
+| 1,000 deaths and 1,000 pairs | 142.19 – 147.63 ms | ~15.7 KiB by the ten-thousandth end |
+| 10,000 pairs ended | 137.20 ms | ~0.014 ms, ~15.7 KiB |
+
+The total does not grow with the number of ends — the per-end figure at small *k* is dominated by the
+window's own constant, and the marginal cost is the 10,000-end row. An earlier run of the same harness
+read these totals ~10–20 ms lower (128.9 / 126.1 / 129.5 / 121.8 / 132.2 ms); the shape is the claim,
+not the millisecond.
+
+Ending pairs is invisible beside the publication it rides in, whichever endpoint is rewritten, and
+A5.2's own harness on its own fixture still reads **258.8 / 272.1 / 381.9 ms** for 100 / 500 / 1,000
+deaths at the same scale — inside the 250.9–357.9 ms §B1.4.1 recorded — so the death batch's own cost
+did not move.
+
+### The 23 → 24 migration, and the load
+
+| identities | links | archived | dated | step |
+| --- | --- | --- | --- | --- |
+| 10,000 | 5,000 | 500 | **0** | 2.8 ms |
+| 100,000 | 50,000 | 5,000 | **0** | 31.7 ms |
+| 1,000,000 | 500,000 | 50,000 | **0** | **468.4 ms** |
+
+Slower than §B1.4.1's isolated probe (174.1 ms) because the production step builds the whole people
+list and validates a new document where the probe only archived, and because this fixture is 2.5× as
+large; both numbers stay on the record rather than one replacing the other (an earlier run of the same
+harness read 2.8 / 31.7 / 443.2 ms). Loading a million
+identities with 300,000 current links and 100,000 ended pairs pays `Persons.restore` **298.7 ms**, the
+whole-document validation **292.7 ms**, and `EndedPairs.restore` **6.87 / 47.62 / 177.68 ms** at 100k /
+500k / 1M — the one part of a load that grows faster than its record count, because its uniqueness
+check is a hash set of boxed keys. It is paid once per boot and is recorded rather than optimized, on
+the maturity rule.
+
+### The century, simulated rather than projected
+
+Three deterministic seeds of the **registered** production composition — founding, subsistence,
+construction, work, food, consumption, pairing, fertility, mortality — for 100 years. At year 100:
+**23 / 13 / 12 living**, 240 / 208 / 227 identities, **91 / 70 / 96 ended relationships**, 3 / 3 / 3
+widows **all available to the pairing rule**, 1 / 0 / 0 living people **paired again after an earlier
+pair ended** (none holding two ended pairs), **0 / 0 / 0 living people whose link names a dead
+partner**, 6 / 1 / 3 live pairs whose partners were both born after the world began, and **zero
+relationship facts**. People do pair twice in these centuries rather than merely being able to — 5 / 0 /
+4 are on a second pair at year 75. The end column and the population column both
+moved once the widowed stopped being locked out, which is why the rate is re-validated by `B1.4.3`
+rather than re-tuned here.
 
 ## What we know is fast, and why
 

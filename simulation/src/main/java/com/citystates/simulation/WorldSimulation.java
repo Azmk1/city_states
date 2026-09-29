@@ -7,6 +7,7 @@ import com.citystates.simulation.building.BuildingType;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.data.SimulationSnapshot;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.demography.DemographicOutcome;
 import com.citystates.simulation.founding.Founding;
 import com.citystates.simulation.founding.FoundingHousehold;
@@ -1507,11 +1508,17 @@ public final class WorldSimulation {
      * @return whether this call recorded the transition and its fact
      */
     public boolean recordPersonDeath(PersonId id, long projectionEpoch) {
-        var dead = context.persons().markDead(id, projectionEpoch);
-        if (dead.isEmpty()) {
+        var batch = context.persons().markDead(id, projectionEpoch, context.time());
+        if (batch.isEmpty()) {
             return false;
         }
-        Person died = dead.orElseThrow();
+        Persons.DeathBatch deaths = batch.orElseThrow();
+        // The pair — when there is one — ends in the same publication as the death, before the
+        // settlement count and the fact. Nothing between these steps can decline, which is what makes
+        // "a dead person is nobody's current partner" an invariant of the commit rather than a
+        // promise about the order a caller happens to use.
+        context.endedPairs().record(deaths.endedPairs());
+        Person died = deaths.dead().get(0);
         context.settlements().applyLivingPopulationChanges(Map.of(died.settlementId(), -1L));
         context.history().record(new PersonDied(context.time(), died));
         return true;
@@ -1684,7 +1691,14 @@ public final class WorldSimulation {
         // facts follow, and nothing after this point can decline: `recordDeathsBatch` is snapshot
         // replacement, `applyLivingPopulationChanges` was pre-checked above, and every fact is dated
         // at the tick the history guard has already cleared.
-        List<Person> dead = context.persons().recordDeathsBatch(accepted);
+        Persons.DeathBatch batch = context.persons().recordDeathsBatch(accepted, now);
+        List<Person> dead = batch.dead();
+        // A death ends the pair its subject is in, and the ended record rides the same publication as
+        // the corpse rather than being a second commit. The order matters and is deliberate: the
+        // relationship state is settled first, then the population projection, then the facts, and
+        // nothing after this point can decline — so a world that somehow stopped here would never be
+        // left holding a dead person as somebody's current partner.
+        context.endedPairs().record(batch.endedPairs());
         context.settlements().applyLivingPopulationChanges(deltas);
         for (int position = 0; position < accepted.size(); position++) {
             context.history().record(new PersonDied(now, dead.get(position)));
@@ -1969,7 +1983,25 @@ public final class WorldSimulation {
      */
     public SimulationSnapshot captureSnapshot() {
         return new SimulationSnapshot(tickCount(), randomSeed(), settlements().all(), persons().all(),
-                buildings().all(), households().all(), history().all());
+                buildings().all(), households().all(), history().all(),
+                context.endedPairs().all());
+    }
+
+    /**
+     * The pairs one person has been in that have ended, in the order they ended.
+     *
+     * <p>A scan of the ended-pair store, like {@link #spouseOf} answers the current link, because no
+     * surface yet needs this on a hot path and this project does not index what nobody reads. It is
+     * <b>not</b> read by any rule: {@link #spouseOf} answers the current pair for the two rules that
+     * need one, and an ended pair is deliberately invisible to both.
+     */
+    public List<EndedPair> endedPairsOf(PersonId personId) {
+        return context.endedPairs().of(personId);
+    }
+
+    /** Every pair this world has seen end, in the order the ends were committed. */
+    public List<EndedPair> endedPairs() {
+        return context.endedPairs().all();
     }
 
     /**

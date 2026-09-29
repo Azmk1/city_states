@@ -26,6 +26,7 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -499,15 +500,16 @@ class DemographicSeamTest {
 
     /** What a load does: rebuild every family from the document, and register the same subsystems. */
     private static Restored reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one: one call, and every
+        // collection this build persists is in it.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         SimulationContext context = new SimulationContext(SimulationTime.of(migrated.tick()),
                 UNREADABLE_WORLD, Settlements.restore(migrated.settlements()),
                 WorldHistory.restore(migrated.history()), new SimulationRandom(migrated.seed()),
                 Persons.restore(migrated.people()), Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households()));
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs()));
         return new Restored(context, new WorldSimulation(context, List.of()));
     }
 

@@ -267,7 +267,8 @@ class PairingV1CompositionTest {
                 UNREADABLE_WORLD, Settlements.restore(migrated.settlements()),
                 WorldHistory.restore(migrated.history()), new SimulationRandom(migrated.seed()),
                 Persons.restore(migrated.people()), Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households()));
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs()));
         return new WorldSimulation(context, productionComposition());
     }
 

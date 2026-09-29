@@ -22,6 +22,7 @@ import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -712,9 +713,9 @@ class HouseholdsTest {
 
     /** The persisted projection of a live simulation. */
     private static SimulationData data(WorldSimulation simulation) {
-        return new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one, so a collection added to
+        // the model reaches this mirror without an argument being remembered here.
+        return simulation.captureSnapshot().document();
     }
 
     /** The save/load round trip, through the persisted shape and the real migration chain. */
@@ -727,7 +728,8 @@ class HouseholdsTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings()),
-                        Households.restore(migrated.households())),
+                        Households.restore(migrated.households()),
+                        EndedPairs.restore(migrated.endedPairs())),
                 List.of(new ConstructionSubsystem()));
     }
 }

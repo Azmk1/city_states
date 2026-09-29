@@ -691,8 +691,16 @@ class MortalityV1CompositionTest {
             for (Person before : peopleBefore) {
                 Person now = simulation.persons().find(before.id()).orElseThrow();
                 assertEquals(before.parents(), now.parents(), "parent links survive a death");
-                assertEquals(before.canonicalSpouse(), now.canonicalSpouse(),
-                        "and so does the spouse link, for the same reason");
+                if (now.canonicalSpouse().isPresent()) {
+                    assertEquals(before.canonicalSpouse(), now.canonicalSpouse(),
+                            "a current pair is never invented, moved or replaced by mortality: the"
+                                    + " only thing a death does to a relationship is end it");
+                }
+                assertTrue(now.canonicalSpouse().isEmpty()
+                                || simulation.persons().find(now.canonicalSpouse().orElseThrow())
+                                        .orElseThrow().alive(),
+                        "and no current link in this world points at somebody dead — a pair whose"
+                                + " endpoint dies is archived and cleared in the death's own commit");
             }
             Set<PersonId> died = new LinkedHashSet<>();
             for (HistoricalFact fact : history()) {

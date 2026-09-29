@@ -24,6 +24,7 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.PairingSubsystem;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.Persons;
@@ -174,9 +175,7 @@ class CampaignATurnoverTest {
 
         // The save a flush would write, read back the way a boot reads it — including the migration the
         // load path always runs, so the version a restarted world carries is the one it really has.
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, world.tickCount(), SEED,
-                world.settlements().all(), world.persons().all(), world.buildings().all(),
-                world.households().all(), world.history().all());
+        SimulationData saved = world.captureSnapshot().document();
         SimulationData reloaded = SimulationDataMigrations.migrate(saved);
 
         assertFalse(FreshWorld.isGenuinelyNew(true, reloaded),
@@ -231,7 +230,8 @@ class CampaignATurnoverTest {
         SimulationContext context = new SimulationContext(SimulationTime.of(data.tick()), NO_WORLD,
                 Settlements.restore(data.settlements()), WorldHistory.restore(data.history()),
                 new SimulationRandom(data.seed()), Persons.restore(data.people()),
-                Buildings.restore(data.buildings()), Households.restore(data.households()));
+                Buildings.restore(data.buildings()), Households.restore(data.households()),
+                EndedPairs.restore(data.endedPairs()));
         return new WorldSimulation(context, productionSubsystems());
     }
 

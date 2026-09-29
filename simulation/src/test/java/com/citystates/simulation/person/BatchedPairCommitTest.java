@@ -244,24 +244,31 @@ class BatchedPairCommitTest {
     }
 
     @Test
-    void aDeadSpouseStillOccupiesTheCanonicalLink() {
+    void aPairEndedByDeathLeavesTheSurvivorFreeToPairAgainAndKeepsTheFirstRelationship() {
         World world = world();
-        // The link is stored on the lower id, so this pairs a survivor who is the *higher* id: the
-        // survivor's answer can only come from the derived index, which is the path being tested.
+        // The link is stored on the lower id, so this leaves a survivor who is the *higher* id: the
+        // survivor's availability can only come from the derived index, which is the path being
+        // tested — and the death clears that entry rather than the survivor's own record.
         world.simulation.establishSpouse(world.first.id(), world.second.id());
         world.simulation.recordLogicalDeath(world.first.id());
 
         List<PairOutcome> outcomes = world.simulation.establishSpousesBatch(
                 List.of(new PairFormation(world.second.id(), world.third.id())));
 
-        assertEquals(Optional.of(PairRefusal.ALREADY_PAIRED), outcomes.get(0).refusal(),
-                "a person whose canonical spouse is dead is still already paired: the model cannot yet"
-                        + " say that a pair has ended, and this transaction does not guess");
-        assertEquals(Optional.of(world.first.id()), world.simulation.spouseOf(world.second.id()));
-        assertTrue(world.simulation.persons().find(world.first.id()).orElseThrow()
-                .canonicalSpouse().isPresent(),
-                "the dead partner keeps the link they owned, and the only trace of the relationship"
-                        + " is not erased");
+        assertTrue(outcomes.get(0).committed(),
+                "the death ended the pair, so the survivor is structurally unpaired and this commit"
+                        + " has nothing to refuse: the transaction's rule is unchanged, and only the"
+                        + " world it reads has become truthful");
+        assertEquals(Optional.of(world.third.id()), world.simulation.spouseOf(world.second.id()),
+                "the second pair occupies the current link from the survivor's side");
+        assertEquals(List.of(new EndedPair(world.first.id(), world.second.id(),
+                        Optional.of(SimulationTime.ZERO))), world.simulation.endedPairs(),
+                "and the first relationship is still there, exactly once: a second pair does not"
+                        + " overwrite the pair that ended, which is the whole difference between this"
+                        + " and the field overload schema 24 removed");
+        assertEquals(Optional.empty(), world.simulation.spouseOf(world.first.id()),
+                "while the dead endpoint stays unpaired rather than becoming available through some"
+                        + " other door");
     }
 
     // --- what the transaction deliberately does not enforce --------------------------------------------
@@ -460,15 +467,16 @@ class BatchedPairCommitTest {
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one: the snapshot a live world
+        // captures, so the current pairs and the ended ones both travel through the round trip.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         SimulationContext context = new SimulationContext(SimulationTime.of(migrated.tick()),
                 UNREADABLE_WORLD, Settlements.restore(migrated.settlements()),
                 WorldHistory.restore(migrated.history()), new SimulationRandom(migrated.seed()),
                 Persons.restore(migrated.people()), Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households()));
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs()));
         return new WorldSimulation(context, List.of());
     }
 

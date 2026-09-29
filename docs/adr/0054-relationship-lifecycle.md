@@ -1,10 +1,14 @@
 # ADR-0054: A pair that has ended, and the smallest way to say so
 
 Date: 2026-09-29
-Status: proposed (research). **B1.4.1 — relationship state and lifecycle R&D.** No production
-behaviour changes in this record: no schema step, no new operation, no new fact, and not one line of
-`src/main`. The model it decides is implemented by B1.4.2 and calibrated by B1.4.3, and neither exists
-yet.
+Status: accepted, and **built** by B1.4.2 (schema 24, the end transition inside the death batch, and the
+23 → 24 migration — see [B1.4.2 as built](#b142-as-built)). B1.4.1 wrote this record as research with no
+production change at all; the implementation that followed is in the same record rather than in a second
+one, because it decided nothing this record had not already decided and differed from it in three
+narrow, stated ways (the document-level rules that make the two states mutually exclusive, the shape the
+death batch returns, and the measured cost of a record the store *owns*). Reference calibration —
+whether the 50-in-1,000 hazard is still the right rate now that the widowed return to the candidate pool
+— is **B1.4.3**, and nothing here may be read as having settled it.
 
 ## 1. Why this exists
 
@@ -374,6 +378,49 @@ staged record inside a publication that already happens (§9); the history quest
 | Does a new subsystem appear because a new collection did? | No: an owner is not a scheduled pass, and nothing reads an ended pair on a hot path. |
 | Did this slice optimise the accepted annual snapshot debt? | No: it adds no publication, and says so in §15. |
 | Is the projected century presented as a simulated one? | No: §14 states the shared-draw and fixed-world limits and names B1.4.3 as the slice that commits the ends and measures the real century. |
+
+## B1.4.2 as built
+
+`COMPLETE / FROZEN`, checkpoint `588e6cd`'s successor (the commit that carries this section). **What it delivered is the transition itself:** a death now ends the pair its subject is in, inside the death's own commit; a pair that ends is kept as one record in a canonical store beside the people; and a schema 23 world's dead-endpoint links are archived, undated, when it loads. The ontology §4 decided is implemented exactly — no `RelationshipId`, no start time, no end reason, no history fact, no household write, no new subsystem — and this section records only where the implementation had to decide something this record had not, and what it measured.
+
+### What exists now
+
+| | |
+| --- | --- |
+| **`EndedPair`** | `record EndedPair(PersonId first, PersonId second, Optional<SimulationTime> endedAt)`, canonically oriented in its own constructor, refusing a self-pair. Two small queries (`involves`, `otherThan`) and nothing else; no reader on a hot path uses either. |
+| **`EndedPairs`** | The store: `empty()`, `restore(List)`, `record(List)` (windows append, no scan), `all()` (immutable copy), `of(PersonId)` and `holds(a, b)` (both linear scans, both cold-path). `restore` is where the uniqueness rule lives. |
+| **`Person.withoutCurrentPair()`** | The one lifecycle transition on the record: the same identity with the link gone, returning `this` when there was nothing to clear. It is public because the death transition and the migration live in different packages, and it is deliberately **not** a general unpairing operation: nothing but those two callers exists, and no operator surface, command or rule can end a pair by hand. |
+| **`Persons.DeathBatch`** | What `recordDeathsBatch(ids, at)` returns: the published corpses **and** the ended records the window produced, in one immutable value. One value because they are one publication — a caller able to see the corpses without the endings would be looking at a world holding a dead man as somebody's current partner. |
+| **`SimulationData.endedPairs`** | The persisted list, schema 24. Written last in the document, tolerated as absent on read, restored with the world. |
+
+### The three places it decided something this record had not
+
+1. **A document may not hold one pair in both states.** `SimulationData`'s constructor refuses a file where a current link and an ended record name the same pair — a world that cannot answer "is A paired to B" is the overload schema 24 exists to remove, and it is refused rather than resolved in one direction. It also refuses an ended pair that names a person the file does not hold, one pair ended twice over (either orientation), and an end dated after the document's own clock.
+2. **At schema 24 and above, a current link must have two living endpoints.** This is the rule that makes §4's meaning a fact rather than a convention: without it a writer that forgot to archive an end could put the overload back, and the pairing rule would again refuse a survivor for a partner in the ground. It is checked **only at 24 and above** on purpose — at 23 and below the same field meant the wider thing this schema replaces, so a legacy file is read with the old meaning and then migrated, and holding it to the new rule while it is still in the old vocabulary would refuse the very files the migration exists to carry forward.
+3. **A pair ended for one person may be ended for another later, and validation must allow that.** §7's alternative to a container on every `Person` is one record per pair; after a death frees a survivor and they pair again, the same person holds two ended records. What uniqueness forbids is a second record for the *same* pair, never a second record for the same person. The representation this slice ships therefore already holds the shape §15 called "a feature, not a shortcut" — three pairs in one life, two of them over, are asserted in `RelationshipLifecycleTest` and survive a save/restart — while the *policy* that would choose a second pair remains B1.4.3's question.
+
+**Documentation the implementation invalidated, corrected in the same change.** `PairingV1Policy` said in three places that a canonical link outlives its partner and that a widow is therefore unavailable; the code never said that, and it does not say it now, so only the prose changed: the rule reads "no **current** pair", and the sentence forbidding an `if the partner is dead` branch stays, with a sharper reason — the ontology answers "is this pair over" once, and a liveness test here would be a second, competing owner of that answer. `Person` and `Persons.spouseOf` say the same thing from their own side: the spouse id means a pair whose members are both alive, a parent id is a fact about the past and is never cleared.
+
+### What was measured
+
+**The store, by what a record owns** (`MeasureRelationshipLifecycleTest`, 2026-09-29, same JVM and heap, one record per ended pair, every shape warmed up and held together). §7's table and this one measure *different things*, and the difference is the point:
+
+| Identities | Ends | migration shape (ids the world holds, undated) | runtime shape (ids the world holds, dated) | counterfactual (the store owns its ids, dated) | one container per identity |
+| --- | --- | --- | --- | --- | --- |
+| 100,000 | 50,000 | **29.7 B** (1.42 MiB) | 68.9 B (3.28 MiB) | 116.9 B (5.58 MiB) | 375.8 B (17.92 MiB) |
+| 500,000 | 250,000 | **32.4 B** (7.72 MiB) | 72.4 B (17.27 MiB) | 120.4 B (28.72 MiB) | 361.4 B (86.15 MiB) |
+| 1,000,000 | 500,000 | **32.4 B** (15.45 MiB) | 72.4 B (34.53 MiB) | 120.5 B (57.44 MiB) | 357.2 B (170.31 MiB) |
+
+- **The R&D figure reproduces, and the two production shapes cost more for a stated reason.** §7 measured 29–32 B/record on ids built *outside* the measured region with every end undated; the migration shape measures 29.7 / 32.4 / 32.4 B/record the same way (27.3 at 100,000 in an earlier run of the same harness). A record the simulation commits also carries a `SimulationTime` (68.9–72.4 B/record), and a fixture that allocates a fresh `PersonId` per endpoint pays for two more objects (116.9–120.5 B/record). The first version of the B1.4.2 harness measured only the third column and read the delta as a regression; all three are now recorded, because the honest cost of the slice at a million ends is **~32 MiB migrated / ~72 MiB committed**, not 29 MiB and not 120 MiB.
+- **Migration 23 → 24 at scale** (500,000 links and 10% dead endpoints at a million identities): 4.1 ms at 10k, 36.2 ms at 100k, **468.4 ms at 1M**, one record per cleared link and **none dated** (an earlier run of the same harness read 2.8 / 31.7 / 443.2 ms). Slower than §12's probe (174.1 ms) because the production step builds the whole people list and validates a new document where the probe only archived, and because the fixture is 2.5× as large; both numbers stay on the record rather than one replacing the other.
+- **A death window that ends pairs, at a million identities**: 100 deaths ending no pair 141.0 ms; 100 deaths ending 100 pairs **149.7 ms** with the survivor carrying the link and 141.5 ms with the corpse carrying it; 1,000 deaths and 1,000 pairs 147.6 / 142.2 ms; 10,000 pairs 137.2 ms. **The window's total does not grow with the number of ends**, and by the ten-thousandth end the marginal cost is **~0.014 ms and ~15.7 KiB per end.** Ending pairs is not visible in the publication, which is what "one more staged record, not a second commit" was supposed to mean. A5.2's own harness on its own fixture still reads 258.8 / 272.1 / 381.9 ms for 100 / 500 / 1,000 deaths, inside the 250.9–357.9 ms §9 recorded, so the death batch's own cost did not move. These are single-run figures on one machine and an earlier run read the window totals ~10–20 ms lower (128.9 / 126.1 / 129.5 / 124.0 / 121.8 / 132.2 ms); the shape is the claim, not the millisecond.
+- **Load, at a million identities with 300,000 current links and 100,000 ended pairs**: `Persons.restore` 298.7 ms, the whole-document validation 292.7 ms, `EndedPairs.restore(100,000)` 6.9 ms. The store's restore is the one part of a load that grows faster than its record count — 6.9 / 47.6 / **177.7 ms** at 100k / 500k / 1M — because its uniqueness set is a hash set of boxed keys; it is paid once per boot and is recorded rather than optimised, on the maturity rule.
+- **The century, now simulated rather than projected** (three deterministic seeds, the registered composition — founding, subsistence, construction, work, food, consumption, pairing, fertility, mortality — for 100 years): at year 100 the seeds end with **23 / 13 / 12 living**, 240 / 208 / 227 identities, **91 / 70 / 96 ended relationships**, 3 / 3 / 3 widows **all of whom are available to the pairing rule**, 1 / 0 / 0 living people **paired again after an earlier pair ended** (none holding two ended pairs), **0 / 0 / 0 living people whose link names a dead partner**, 6 / 1 / 3 live pairs whose partners were both born after the world began, and **zero relationship facts** of any kind. People do pair twice in these centuries rather than merely being able to: 5 / 0 / 4 are on a second pair at year 75. Every one of those numbers is upstream of B1.4.3's rate question, and none of them is a criterion: the end column and the population column both moved when the widowed stopped being locked out, which is exactly why the rate is re-validated there and not here.
+- **The falsifications the implementation earned rather than inherited.** Two arose from the new document rules and were caught by them, not by review: a harness fixture whose recorded births were dated after its own document clock, and one whose ended pairs named people who were already in current pairs. A third was a *measurement* error of exactly the kind §7 already confessed to — a footprint that included objects the runtime shape does not own — and it is now a table column instead of a wrong conclusion.
+
+### What B1.4.3 owns, explicitly
+
+Whether 50-in-1,000 is still the right hazard, and whether a survivor should face any delay at all. Nothing in this slice re-tunes it: the rate, the cadence, the settlement pool, the matcher, the four-generation kinship check, the draw's address and the subsystem order are byte-for-byte what B1.3 froze. The drawn address `(boundary, lower id)` stays valid for the same reason §15 gives — pairing runs before mortality, so a pair ended at one boundary cannot make its survivor eligible at that same boundary — and the century above shows the consequence rather than predicting it. Co-residence is still untouched and still B2's: newly formed pairs still span households, and nothing here moves anybody.
 
 ## Consequences
 

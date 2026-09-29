@@ -409,9 +409,12 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   spouse, a recorded birth time, age at least sixteen with **no ceiling**, one `MALE` and one `FEMALE`
   in either order, and no recorded kinship within four generations. Not read: name, occupation,
   household, location, food, resources, buildings, capacity, projection state, or anybody's opinion.
-- **A widow or widower is paired and stays paired.** A canonical link outlives its partner and the model
-  cannot say a pair has *ended*, so a survivor is not available and there is **no branch that frees
-  them**. That is the deliberate V1 limitation and it is B1.4's question
+- **A widow or widower is unpaired, and available again.** A death ends the pair its subject was in, so
+  the canonical link is gone and the survivor is an ordinary candidate at the next annual boundary
+  through this rule as written — **there is no branch that frees them** and no `if the partner is dead`
+  test, because the ontology answers "is this pair over" once
+  ([ADR-0054](adr/0054-relationship-lifecycle.md)). They return at the same `50/1,000` hazard, and
+  whether that rate is still right now that they are back in the pool is **B1.4.3's** question
   ([ADR-0053](adr/0053-pairing-v1-policy.md) §15).
 - **Kinship is the intersection of two bounded ancestor lists** — not a genealogy engine: no descendant
   index, no closure cache, no graph. It excludes parents and children, siblings and half-siblings,
@@ -438,8 +441,10 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   ([ADR-0053](adr/0053-pairing-v1-policy.md) §11). It is a City States baseline parameter and not a
   marriage rate, and no output of this rule is a finding about a human population.
 - **It writes no history, no household, no settlement and no identity.** No `PairFormed`, no `Marriage`,
-  no `RelationshipStarted`; nobody moved, merged or created; nothing allocated. Whether a pair formation
-  is ever a fact belongs beside the relationship-lifecycle question in B1.4.
+  no `RelationshipStarted`; nobody moved, merged or created; nothing allocated. **Whether a pair
+  formation is ever a fact is answered: not in this version** — a pair is canonical state and an end's
+  occurrence is already `PersonDied`
+  ([ADR-0054](adr/0054-relationship-lifecycle.md) §13).
 - **The pair it forms may not be able to conceive.** Fertility V1 needs a shared household, this rule
   creates none, and so a pair formed here is a relationship and not yet a reproductive unit. That is
   correct and it is Campaign B's **B2** that changes it.
@@ -699,8 +704,16 @@ That fact carries **no cause and no killer**, and the transaction has nowhere to
 **Death is not deletion, and the things that are not deleted are deliberate.** A dead person keeps
 their place in `Household.members` — that collection is a historical affiliation, not a roster, and
 the one place it is counted asks `HouseholdConsumptionSubsystem.livingMembers`, so a dead member
-consumes nothing. The canonical spouse link is **not** cleared, because it is kinship of the same kind
-as a parent link and a rule has no business destroying a fact about a person. A repeated death is a
+consumes nothing. **A dead person also stays a parent**: a parent link is a fact about the past and no
+operation clears one. **And a dead person stops being anybody's current partner**, which is the one
+relationship a death now changes twice over: the pair's link is cleared in the same commit and the
+relationship is kept as **one ended record dated at the tick the death was committed at**, so the
+survivor is structurally unpaired while the fact that the pair existed is not destroyed
+([ADR-0054](adr/0054-relationship-lifecycle.md)). Which endpoint the death rewrites follows from where
+the link is, so a window whose **survivor** carries the link rewrites a living person's record — and a
+window that kills both members of one pair ends it **once**, because the staged carrier is the
+canonically lower id. Nothing else moves: no household, no settlement count beyond the death's own `-1`,
+no name, no occupation, no location, no birth time. A repeated death is a
 no-op returning `false`, not a second fact; an unknown person throws, which the A3 seam turns into a
 refusal carrying the transaction's own reason. Inside a batch both of those become ordinary refusals
 carrying that same reason, so a window of a hundred proposals answers a hundred outcomes and commits
@@ -1010,12 +1023,15 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
 - **The limits are the model.** At most two parents and at most one spouse. `assignParent`
   refuses a self-parent, a duplicate parent and a third parent; `establishSpouse` refuses a
   self-spouse and a person who already has one, naming both endpoints and what each already holds.
-  **There is no removal, no divorce and no replacement** — and that missing operation is the whole of
-  the state this field is in today: the link is read as the *current* pair by both rules that want one,
-  and because nothing clears it, it also means *the only pair this person will ever have*. The audit
-  behind that reading, and the representation that separates the two, is
-  [ADR-0054](adr/0054-relationship-lifecycle.md) — **research: nothing in this file has changed for it,
-  and no operation ends a pair yet.**
+  **There is no removal, no divorce and no replacement**, and no operation ends a pair by hand — a
+  partner's death is the only cause in this version. The link means **a current pair, which is a pair
+  whose two members are both alive**: a death clears the link and keeps the relationship as one
+  `EndedPair`, in a canonical append-only store on the document beside the people, owned by the
+  person/kinship domain and maintained by no subsystem
+  ([ADR-0054](adr/0054-relationship-lifecycle.md)). The overload that used to live here — the link read
+  as *the current pair* by both rules that want one, and as *the only pair this person will ever have*
+  because nothing cleared it — is what schema 24 removed, and the migration that introduced it archives
+  every live-dead link it finds, **undated**, because a person carries no death tick.
 - **A window of pairs is one commit, and the single pair is a batch of one.**
   `Persons.establishSpousesBatch` takes a list of `PairFormation` requests — each canonicalised in its own
   constructor, so orientation cannot reach storage — and returns one `PairOutcome` per request, in input
@@ -1037,13 +1053,15 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   household, no kinship operation creates or moves one, and related people may live in different
   settlements. A kinship operation leaves households, settlements, buildings and history
   object-identical, and a household operation leaves kinship untouched.
-- **Death keeps it.** A dead person is still a parent and still a spouse; `die()` carries both fields
-  forward and no operation removes a relationship when somebody dies. There is no widowhood transition,
-  and the measured cost of not having one is in the pairing rule's own century: **4–27 living people per
-  checkpoint, 7–20% of the living, hold a link to a dead partner and are therefore permanently
-  unavailable to `pairing`** ([ADR-0053](adr/0053-pairing-v1-policy.md) §the century,
-  [ADR-0054](adr/0054-relationship-lifecycle.md) §1). A widow is not a vacancy, and does not treat
-  their own dead partner as one.
+- **Death keeps parentage and ends a pair.** `die()` carries both fields forward, so a dead person is
+  still a parent; the pair link is cleared and archived instead, which is what lets a survivor be
+  available again. The two are deliberately different because they are different claims: *this person is
+  your parent* is a fact about the past, and *this person is your current partner* is a fact about now.
+  Before schema 24 the second claim was made in the first one's vocabulary, and the measured cost was
+  **4–27 living people per checkpoint, 7–20% of the living, permanently unavailable to `pairing` while
+  carrying a link to a dead partner** ([ADR-0054](adr/0054-relationship-lifecycle.md) §1). With the
+  lifecycle committed that count is **zero at every checkpoint of a simulated century**, and 3 of 3
+  survivors per seed are back in the candidate pool through the unchanged rule.
 - **Kinship is state, not history.** No fact is recorded for a parent assignment or a spouse pair:
   ordinary state movement is exactly what [History](#history) does not log.
 - **Six things read it, and the list is the whole of them.** `Persons.spouseOf` and its derived index;
@@ -1354,10 +1372,12 @@ recordLogicalDeath(PersonId id)      // refused for an already-dead person; neve
   projection, so the fencing field is cleared in the same record; the adapter discards the stale
   entity through the existing lifecycle, and the `LivingDeathEvent` it may still deliver fails the
   alive check and cannot append a second death.
-- **Nothing else moves.** Parent links, spouse links, household membership, the home (a building
-  id) and the settlement association are untouched, and so is every other person in the world. Widowhood, inheritance,
-  succession, household restructuring and dependants are effects nobody has decided, not part of the
-  terminal transition.
+- **Nothing else moves but the pair.** Parent links, household membership, the home (a building
+  id) and the settlement association are untouched, and so is every other person in the world. The one
+  exception is the current pair: a death ends it, clears the one-sided link in the same commit, and keeps
+  the relationship as one ended record dated at the death's tick
+  ([ADR-0054](adr/0054-relationship-lifecycle.md)). Inheritance, succession, household restructuring
+  and dependants are still effects nobody has decided, and are not part of the terminal transition.
 - **No cause, no cadence, no clock beyond the tick.** Nothing calls the operation on its own, and
   there is no lifespan, aging threshold, disease, injury, starvation, accident or cause-of-death
   taxonomy. The operator command `person die <id>` calls the operation directly
@@ -1554,9 +1574,9 @@ to any result) rather than *by test* (no subsystem observes chunk state to be te
 ## Persistence projection
 
 `SimulationData` is the one persisted shape: `data_version`, `tick`, `seed`, settlements, people,
-buildings, households, history. It is deliberately not the live model — a projection is a stable
-contract, the model is free to refactor. Schema is at version 20. See [PERSISTENCE.md](PERSISTENCE.md)
-and [ADR-0003](adr/0003-persistence.md).
+buildings, households, the ended pairs, history. It is deliberately not the live model — a projection
+is a stable contract, the model is free to refactor. Schema is at version 24. See
+[PERSISTENCE.md](PERSISTENCE.md) and [ADR-0003](adr/0003-persistence.md).
 
 ## What the model does not have
 
@@ -1627,8 +1647,9 @@ Recorded so they stay decisions:
   accident or cause-of-death taxonomy. The first rule that decides a death by itself — a mortality
   model, a war, a famine — owns that decision, and the operation it would call already exists, reached
   the same way a birth is: propose through the demographic seam, let the logical-death transaction
-  commit ([ADR-0018](adr/0018-logical-death.md), [ADR-0038](adr/0038-demographic-seam.md)). So do the
-  effects of a death: widowhood, household
-  restructuring, inheritance and succession are all still undecided.
+  commit ([ADR-0018](adr/0018-logical-death.md), [ADR-0038](adr/0038-demographic-seam.md)). The pair a
+  death ends is the one effect that *is* decided ([ADR-0054](adr/0054-relationship-lifecycle.md)); the
+  rest of a death's effects — household restructuring, dependency, inheritance and succession — are all
+  still undecided.
 - **What should `WorldPosition` represent as the world grows?** It is still only a dimension and
   horizontal anchor, without height or extent; a semantic location does not change that.

@@ -22,6 +22,8 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.EndedPair;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
@@ -265,7 +267,17 @@ class BatchedDeathCommitTest {
         assertEquals(before.settlementId(), after.settlementId());
         assertEquals(before.birthAt(), after.birthAt());
         assertEquals(before.parents(), after.parents());
-        assertEquals(before.canonicalSpouse(), after.canonicalSpouse());
+        assertTrue(before.canonicalSpouse().isPresent(),
+                "the fixture pairs this person, so the difference below is about the pair ending");
+        assertEquals(Optional.empty(), after.canonicalSpouse(),
+                "the one field besides liveness a death may change: the pair is over, and the index"
+                        + " says so from the survivor's side as well");
+        assertEquals(Optional.empty(), world.simulation.spouseOf(before.canonicalSpouse().orElseThrow()),
+                "a survivor is nobody's current partner either, which is what makes them available to"
+                        + " the pairing rule at a later boundary");
+        assertEquals(List.of(new EndedPair(before.id(), before.canonicalSpouse().orElseThrow(),
+                        Optional.of(SimulationTime.ZERO))), world.simulation.endedPairs(),
+                "and the relationship itself is kept: one record, dated at the tick of this death");
         assertEquals(before.occupation(), after.occupation());
         assertEquals(before.location(), after.location());
         assertEquals(before.projectionEpoch(), after.projectionEpoch(),
@@ -278,22 +290,29 @@ class BatchedDeathCommitTest {
     }
 
     @Test
-    void aSpouseLinkAndAParentEdgeSurviveTheDeath() {
+    void aParentEdgeSurvivesTheDeathAndThePairEndsWithIt() {
         World world = world();
         Person child = world.simulation.createPerson("Nemo", AQUILEIA, Optional.empty());
         world.simulation.assignParent(child.id(), world.first.id());
         Optional<PersonId> spouse = world.simulation.spouseOf(world.first.id());
         Optional<List<PersonId>> parents = world.simulation.parentsOf(child.id());
+        assertTrue(spouse.isPresent(), "the fixture pairs first with second, so there is a pair to end");
 
         world.simulation.commitDeathBatch(List.of(new DemographicTransition.Death(world.first.id())));
 
-        assertEquals(spouse, world.simulation.spouseOf(world.first.id()),
-                "a widow is still married in the record: a future relationship system may distinguish"
-                        + " a historical spouse from a living pairing, and a mortality rule has no"
-                        + " business making that distinction for it");
+        assertEquals(Optional.empty(), world.simulation.spouseOf(world.first.id()),
+                "the death ended the pair, and the dead person is nobody's current partner: a link"
+                        + " that outlived its endpoint is the overload schema 24 removed");
+        assertEquals(Optional.empty(), world.simulation.spouseOf(spouse.orElseThrow()),
+                "the survivor is structurally unpaired through the derived index too, which is the"
+                        + " path the pairing rule walks");
+        assertEquals(List.of(new EndedPair(world.first.id(), spouse.orElseThrow(),
+                        Optional.of(SimulationTime.ZERO))), world.simulation.endedPairs(),
+                "and the relationship is not erased by any of that: it is one ended record, dated at"
+                        + " this death, which is what a widow still being married used to stand in for");
         assertEquals(parents, world.simulation.parentsOf(child.id()),
-                "and a dead person is still a parent, which is what makes a child orphaned rather"
-                        + " than rewritten");
+                "while a dead person is still a parent, which is what makes a child orphaned rather"
+                        + " than rewritten: parentage is not a relationship lifecycle");
     }
 
     // --- history --------------------------------------------------------------------------------------
@@ -555,20 +574,22 @@ class BatchedDeathCommitTest {
                 new SimulationRandom(SimulationData.DEFAULT_SEED),
                 Persons.restore(world.simulation.persons().all()),
                 Buildings.restore(world.simulation.buildings().all()),
-                Households.restore(world.simulation.households().all()));
+                Households.restore(world.simulation.households().all()),
+                EndedPairs.restore(world.simulation.endedPairs()));
         return new WorldSimulation(context, List.of());
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one, so the ends this world
+        // witnessed travel through the round trip exactly as the post-collection this world persists.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         SimulationContext context = new SimulationContext(SimulationTime.of(migrated.tick()),
                 UNREADABLE_WORLD, Settlements.restore(migrated.settlements()),
                 WorldHistory.restore(migrated.history()), new SimulationRandom(migrated.seed()),
                 Persons.restore(migrated.people()), Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households()));
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs()));
         return new WorldSimulation(context, List.of());
     }
 

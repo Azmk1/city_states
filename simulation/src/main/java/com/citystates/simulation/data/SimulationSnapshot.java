@@ -3,6 +3,7 @@ package com.citystates.simulation.data;
 import com.citystates.simulation.building.Building;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.household.Household;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.settlement.Settlement;
 import java.util.List;
@@ -50,9 +51,11 @@ import java.util.Objects;
  * @param buildings every logical building, in creation order
  * @param households every logical household, in creation order
  * @param history every historical fact, oldest first
+ * @param endedPairs every pair that has ended, in the order the ends were committed
  */
 public record SimulationSnapshot(long tick, long seed, List<Settlement> settlements, List<Person> people,
-        List<Building> buildings, List<Household> households, List<HistoricalFact> history) {
+        List<Building> buildings, List<Household> households, List<HistoricalFact> history,
+        List<EndedPair> endedPairs) {
 
     /**
      * Takes the lists as given this build's documents describe them, and copies only what is not
@@ -72,6 +75,13 @@ public record SimulationSnapshot(long tick, long seed, List<Settlement> settleme
         buildings = List.copyOf(Objects.requireNonNull(buildings, "buildings"));
         households = List.copyOf(Objects.requireNonNull(households, "households"));
         history = List.copyOf(Objects.requireNonNull(history, "history"));
+        endedPairs = List.copyOf(Objects.requireNonNull(endedPairs, "endedPairs"));
+    }
+
+    /** Compatibility constructor for snapshots taken before a pair could end; it holds no ends. */
+    public SimulationSnapshot(long tick, long seed, List<Settlement> settlements, List<Person> people,
+            List<Building> buildings, List<Household> households, List<HistoricalFact> history) {
+        this(tick, seed, settlements, people, buildings, households, history, List.of());
     }
 
     /**
@@ -86,13 +96,13 @@ public record SimulationSnapshot(long tick, long seed, List<Settlement> settleme
      */
     public SimulationData document() {
         return new SimulationData(SimulationData.CURRENT_VERSION, tick, seed, settlements, people,
-                buildings, households, history);
+                buildings, households, history, endedPairs);
     }
 
     /** Every record this snapshot holds, across every family. */
     public int records() {
         return settlements.size() + people.size() + buildings.size() + households.size()
-                + history.size();
+                + history.size() + endedPairs.size();
     }
 
     /** Whether this snapshot holds nothing at all, which a world that has never been simulated does. */

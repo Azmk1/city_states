@@ -187,14 +187,19 @@ public final class PairingV1Policy {
      * kinship. Not read: name, occupation, household, location, food, resources, buildings, capacity,
      * projection state, chunk loadedness, player proximity, or anything about anybody else's opinion.
      *
-     * <p><b>An already-paired person includes a widow or widower.</b> A canonical link outlives its
-     * partner, and this model cannot say that a pair has <i>ended</i> — so a survivor is paired, is not
-     * available, and stays that way. That is the deliberate V1 limitation
-     * [ADR-0051](../../../../../../../docs/adr/0051-pairing-from-a-cause.md) §3 decided and
-     * [ADR-0052](../../../../../../../docs/adr/0052-batched-canonical-pair-commit.md) preserved, and
-     * the slice that can represent a second pair in a life is B1.4. <b>There is no
-     * {@code if the partner is dead, treat them as free} branch here, and there must never be one:</b>
-     * it would destroy the only trace of the first relationship.
+     * <p><b>"Already paired" means a pair that is current.</b> Since B1.4.2 a canonical link means a
+     * pair whose two members are <i>both alive</i>: the death that ends such a pair archives it as one
+     * {@code EndedPair} and clears the link in the death's own commit, so a widow or widower arrives
+     * at this predicate with no current pair and is a candidate like anybody else. That is the whole
+     * point of the lifecycle slice — the population this rule reads got larger and the rule did not
+     * change ([ADR-0054](../../../../../../../docs/adr/0054-relationship-lifecycle.md)).
+     *
+     * <p><b>There is still no {@code if the partner is dead, treat them as free} branch here, and
+     * there must never be one.</b> It is refused for a sharper reason than it was refused under the old
+     * limitation: a liveness test on the partner would make this predicate a second, competing owner of
+     * "is this pair over", would resurrect a link the model deliberately cleared, and would make the
+     * answer depend on whether the person's record or their partner's record was read first. The
+     * ontology answers it once, and this rule reads the answer.
      *
      * <p><b>An unknown age is ineligible, and no fallback hazard is invented for it.</b> Pairing is
      * not inevitable in the way death is, so a person the model cannot date is not given a rate;
@@ -351,8 +356,9 @@ public final class PairingV1Policy {
     /**
      * Whether this person could be half of a pair at all, before any partner is considered.
      *
-     * <p>Living, no recorded pair — <b>including one whose partner has died</b> — a birth time the
-     * model has, and an age at or above {@link #MINIMUM_PAIRING_AGE_YEARS}. The pairwise judgement
+     * <p>Living, no <b>current</b> pair — a pair ended by a partner's death no longer counts, because
+     * the death cleared it — a birth time the model has, and an age at or above
+     * {@link #MINIMUM_PAIRING_AGE_YEARS}. The pairwise judgement
      * repeats the universal conditions and owns the rest; this exists so the forward pass holds only
      * people who could be pending, which is what keeps a pool of children and widows from spending
      * the pass on people who cannot be half of anything.
@@ -468,8 +474,10 @@ public final class PairingV1Policy {
         DIFFERENT_SETTLEMENT,
 
         /**
-         * At least one endpoint already holds a canonical spouse — before this call, or already
-         * accepted earlier in this window. <b>A spouse who has died still occupies the relation.</b>
+         * At least one endpoint holds a <b>current</b> canonical spouse — before this call, or already
+         * accepted earlier in this window. A pair that ended, which under this version means a partner
+         * died, is not current: it was archived and its link cleared by the death that ended it, so it
+         * is not this refusal ({@code docs/adr/0054-relationship-lifecycle.md}).
          */
         ALREADY_PAIRED,
 

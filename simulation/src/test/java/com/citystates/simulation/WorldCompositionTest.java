@@ -16,6 +16,7 @@ import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Occupation;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonDraft;
 import com.citystates.simulation.person.PersonId;
@@ -321,7 +322,8 @@ class WorldCompositionTest {
                 new SimulationContext(SimulationTime.of(data.tick()), UNREADABLE_WORLD,
                         Settlements.restore(data.settlements()), WorldHistory.restore(data.history()),
                         new SimulationRandom(data.seed()), Persons.restore(data.people()),
-                        Buildings.restore(data.buildings()), Households.restore(data.households())),
+                        Buildings.restore(data.buildings()), Households.restore(data.households()),
+                        EndedPairs.restore(data.endedPairs())),
                 productionSubsystems());
     }
 

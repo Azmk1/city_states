@@ -22,6 +22,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.Persons;
@@ -520,15 +521,17 @@ class BatchedBirthCommitTest {
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one: this is the snapshot a
+        // live world captures, so a collection added to the model reaches this mirror for free and the
+        // list of arguments here can never fall one behind the schema again.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         SimulationContext context = new SimulationContext(SimulationTime.of(migrated.tick()),
                 UNREADABLE_WORLD, Settlements.restore(migrated.settlements()),
                 WorldHistory.restore(migrated.history()), new SimulationRandom(migrated.seed()),
                 Persons.restore(migrated.people()), Buildings.restore(migrated.buildings()),
-                Households.restore(migrated.households()));
+                Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs()));
         return new WorldSimulation(context, List.of());
     }
 

@@ -26,11 +26,14 @@ import org.junit.jupiter.api.Test;
  * kinship, the recorded pair — and {@code BatchedPairCommitTest} keeps proving the complementary half,
  * that the transaction itself accepts relationships this rule would never choose.
  *
- * <p><b>The two pins that matter most.</b> A person whose canonical spouse has died is <b>still
- * paired</b>, and there is no {@code if the partner is dead, treat them as free} branch anywhere in
- * this rule. B1.4 exists precisely because the model cannot yet represent "was paired, is not now",
- * and it is the shortcut a later refactor is most tempted to take — so it is asserted here, in the
- * policy, and not only in the transaction.
+ * <p><b>The two pins that matter most.</b> The rule consults the <i>presence</i> of the canonical link
+ * and never the partner's liveness, and there is no {@code if the partner is dead, treat them as free}
+ * branch anywhere in it. That is deliberate: since schema 24 the link means <i>a pair whose two members
+ * are both alive</i>, so a death clears it and archives an ended record
+ * ({@code docs/adr/0054-relationship-lifecycle.md}), and a liveness test here would be a second,
+ * competing answer to a question the ontology already answers once. The fixture below hand-builds the
+ * pre-24 shape — a living person holding a link to a dead partner — precisely to pin that the rule would
+ * not free them if such a link existed; the shape itself is what a schema-24 document now refuses.
  *
  * <p>The fixture is a real {@code Persons} collection over records with stated birth times, so ages,
  * parent walks and spouse lookups are the production ones. The clock is a grid-aligned boundary, so an
@@ -121,16 +124,18 @@ class PairingV1Test {
     }
 
     @Test
-    void aLivingPersonWhoseSpouseHasDiedIsStillPaired() {
+    void theRuleReadsTheLinkAndNotThePartnersLiveness() {
         World world = world();
-        assertFalse(person(world, 18L).alive(), "the fixture's spouse really is dead");
+        assertFalse(person(world, 18L).alive(), "the fixture's partner really is dead");
         assertEquals(Optional.of(id(18L)), world.persons().spouseOf(id(17L)),
-                "the link survives the death: the surviving endpoint still carries it");
+                "the hand-built fixture keeps the pre-24 shape: the surviving endpoint still carries it");
         assertEquals(Optional.of(id(17L)), world.persons().spouseOf(id(18L)),
                 "and so does the derived answer");
         assertEquals(Optional.of(NotEligible.ALREADY_PAIRED), whyNotEligible(world, 17L, 13L),
-                "so a widow is NOT available: there is no liveness test on the partner anywhere in"
-                        + " this rule, and the slice that can represent a second pair in a life is B1.4");
+                "so a present link refuses its holder: the rule tests presence, not the partner's"
+                        + " liveness. Production never reaches this state — a death clears the link and"
+                        + " archives an ended record (ADR-0054) — and this pin is what keeps a liveness"
+                        + " test from appearing here as a second answer");
         assertFalse(PairingV1Policy.available(person(world, 17L), world.persons(), BOUNDARY),
                 "and the discovery pass does not hold her pending either");
     }
@@ -414,8 +419,9 @@ class PairingV1Test {
     }
 
     /**
-     * A world with one recorded family, two adults with no recorded family, a widow, a child, a dead man
-     * and undated identities, so a single fixture can answer every eligibility question.
+     * A world with one recorded family, two adults with no recorded family, a person hand-built holding
+     * a link to a dead partner, a child, a dead man and undated identities, so a single fixture can
+     * answer every eligibility question.
      *
      * <p>The family is deliberate rather than convenient: 1 and 2 are the parents of 3 and 4; 1 and 9 are
      * the parents of 5, which makes 5 a half-sibling of 3 and 4; 3 and 6 are the parents of 7, and 4 and

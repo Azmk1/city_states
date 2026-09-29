@@ -1152,7 +1152,7 @@ class FertilityV1Test {
         }
 
         void kill(long id) {
-            context.persons().markDead(PersonId.of(id));
+            context.persons().markDead(PersonId.of(id), context.time());
         }
 
         long randomSeed() {

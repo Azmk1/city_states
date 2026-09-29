@@ -78,7 +78,8 @@ class MeasureLogicalDeathCostTest {
                 Persons people = Persons.restore(population);
                 long before = allocatedBytes();
                 long start = System.nanoTime();
-                Person dead = people.markDead(PersonId.of(size)).orElseThrow();
+                Person dead = people.markDead(PersonId.of(size), SimulationTime.of(0L))
+                        .orElseThrow().dead().get(0);
                 long nanos = System.nanoTime() - start;
                 long alloc = allocatedSince(before);
                 if (nanos < personCommitNanos) {

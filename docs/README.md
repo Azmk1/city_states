@@ -193,17 +193,19 @@ per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 **Working on households, families and kinship.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched),
 [B1.2 as built](ROADMAP-II.md#b12-as-built), [B1.3 as built](ROADMAP-II.md#b13-as-built) and
-[B1.4.1 as researched](ROADMAP-II.md#b141-as-researched) — pairing
-**was researched first, its mechanism was built second, the rule is registered third and the lifecycle has
-now been researched fourth**:
+[B1.4.1 as researched](ROADMAP-II.md#b141-as-researched) and
+[B1.4.2 as built](ROADMAP-II.md#b142-as-built) — pairing
+**was researched first, its mechanism was built second, the rule is registered third, the lifecycle was
+researched fourth and the lifecycle is now built**:
 [ADR-0051](adr/0051-pairing-from-a-cause.md) decides what may cause a pair and finds the model cannot yet
 say that a pair has *ended*; [ADR-0052](adr/0052-batched-canonical-pair-commit.md) is the commit that
 forms a whole window of them in one rebuild; [ADR-0053](adr/0053-pairing-v1-policy.md) is the annual
 rule that chooses them; and [ADR-0054](adr/0054-relationship-lifecycle.md) audits `canonicalSpouse` and
-decides what "ended" will mean — **a pair may form autonomously now, in one settlement, once a life, and
-the smallest truthful way to say one has ended is decided and measured but not built** (B1.4.2), with the
-rate's own re-validation split out as B1.4.3 because the `50/1000` hazard was selected against a world in
-which nobody remarries. Household formation, splitting
+builds what "ended" means — **a pair may form autonomously now, in one settlement, once a life, and a
+death ends that pair**, clearing the link and keeping the relationship as one ended record inside the
+death's own commit, with schema 24 archiving a legacy world's dead-endpoint links **undated**. Only the
+rate's own re-validation is left, as B1.4.3, because the `50/1000` hazard was selected against a world in
+which nobody remarried and the widowed are now back in the pool. Household formation, splitting
 and dissolution are still B2's and still **not authorized**, and a pair formed by the rule is
 cross-household and therefore not yet able to conceive ·
 [SIMULATION.md §`pairing`](SIMULATION.md#pairing--every-twelve-thirty-day-windows) ·
@@ -212,7 +214,7 @@ cross-household and therefore not yet able to conceive ·
 [ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md),
 [0052](adr/0052-batched-canonical-pair-commit.md), [0053](adr/0053-pairing-v1-policy.md) ·
 `HouseholdsTest`, `KinshipTest`, `BirthTest`, `BatchedPairCommitTest`, `PairingV1Test`,
-`PairingV1CompositionTest`, `RelationshipLifecycleResearchTest`; `MeasureKinshipCostTest`, and for the
+`PairingV1CompositionTest`, `RelationshipLifecycleTest`; `MeasureKinshipCostTest`, and for the
 pairing work `MeasurePairingCostTest`, `MeasurePairingRateTest`, `MeasurePairingPolicyCostTest`,
 `MeasurePairingContinuityTest` and `MeasureRelationshipLifecycleTest`.
 

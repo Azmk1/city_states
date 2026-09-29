@@ -19,6 +19,7 @@ import com.citystates.simulation.household.FoodSecurity;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -696,6 +697,33 @@ final class SimulationDataCodec {
         }
     };
 
+    /**
+     * One pair that has ended: its two endpoints, canonically oriented, and when the model saw it end.
+     *
+     * <p><b>Both endpoints are written, and a symmetric copy is not.</b> A record at each endpoint would
+     * be two copies of one fact, free to disagree after a partial write, which is the failure the
+     * canonical one-sided spouse link exists to prevent; the endpoints are stored in canonical order and
+     * a file that lists them the other way round reads back as the same record, because the record's own
+     * constructor orients them.
+     *
+     * <p><b>An absent end tick is the meaning, not a missing value.</b> The {@code Optional}-returning
+     * overload is used deliberately: {@code optionalFieldOf(name, 0L)} would write a tick for every
+     * undated record and so make a migrated pair indistinguishable from one this simulation watched end
+     * at tick zero. A file that omits the field says what the model actually knows — that the pair is
+     * over and that nobody recorded when — and it is the same shape
+     * {@code docs/adr/0054-relationship-lifecycle.md} decided for every archived end.
+     */
+    private static final Codec<EndedPair> ENDED_PAIR_CODEC = RecordCodecBuilder.create(instance -> instance.group(
+                    Codec.LONG.fieldOf(PersistedFields.ENDED_PAIR_FIRST)
+                            .forGetter(pair -> pair.first().value()),
+                    Codec.LONG.fieldOf(PersistedFields.ENDED_PAIR_SECOND)
+                            .forGetter(pair -> pair.second().value()),
+                    Codec.LONG.optionalFieldOf(PersistedFields.ENDED_PAIR_ENDED_AT)
+                            .xmap(optional -> optional.map(SimulationTime::of), at -> at.map(SimulationTime::tick))
+                            .forGetter(EndedPair::endedAt))
+            .apply(instance, (first, second, endedAt) -> new EndedPair(PersonId.of(first),
+                    PersonId.of(second), endedAt)));
+
     static final Codec<SimulationData> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.INT.fieldOf(PersistedFields.DATA_VERSION).forGetter(SimulationData::dataVersion),
                     Codec.LONG.fieldOf(PersistedFields.TICK).forGetter(SimulationData::tick),
@@ -724,7 +752,14 @@ final class SimulationDataCodec {
                     // nothing had been recorded, which is exactly what those versions meant — and it
                     // means loading an old world adds no facts it never recorded.
                     optionalOnReadAlwaysWritten(HISTORICAL_FACT_CODEC, PersistedFields.HISTORY)
-                            .forGetter(SimulationData::history))
+                            .forGetter(SimulationData::history),
+                    // Tolerated as absent because schemas 1 to 23 could not record an ended pair at
+                    // all. Absent can only have meant "none as far as this file can say", so loading
+                    // an old world manufactures no relationship history — and a schema 23 link whose
+                    // endpoint is dead is turned into one of these records by the 23-to-24 migration
+                    // rather than here.
+                    optionalOnReadAlwaysWritten(ENDED_PAIR_CODEC, PersistedFields.ENDED_PAIRS)
+                            .forGetter(SimulationData::endedPairs))
             .apply(instance, SimulationData::new));
 
     private SimulationDataCodec() {

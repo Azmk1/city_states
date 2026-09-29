@@ -52,7 +52,7 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `23`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `24`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
@@ -110,23 +110,29 @@ payload is `SimulationData`:
 | `households[].food_shortage_days` | long | Consecutive days allocated less than demanded. **Always written**, defaulting to zero, because zero *is* the truthful streak for a household that has never been short. A nonzero value alongside a fully supplied most recent day is refused. |
 | `households[].food_episode_demand` | long | Total demand across the household's **current** consecutive shortage days. **Absent** unless that depth is known; added in schema 20, where absence means either no shortage is running or a shortage carried over from schema 19 whose earlier days were never recorded. Never defaulted to zero. |
 | `households[].food_episode_allocated` | long | Total allocated across those same days. **Always paired** with `food_episode_demand`, refused for the same reason as `food_allocated`, and stored beside the demand rather than as a shortfall: two episodes can each be ten units short and mean very different things. |
+| `ended_pairs` | list of compound | Every pair that has **ended**, in the order the ends were recorded, oldest first. **Always written**, including when empty. Absent before schema 24, where it means no pair was ever recorded as ended — and a schema 23 link whose endpoint is dead is turned into one of these records by the 23 → 24 migration, not by the decoder ([ADR-0054](adr/0054-relationship-lifecycle.md)). |
+| `ended_pairs[].first`, `ended_pairs[].second` | long | The pair's two endpoints in **canonical order** (first is the lower id). Both are always written; a symmetric copy is not, because two copies of one fact can disagree after a partial write. A file that lists them the other way round reads back as the same record, because the record's own constructor orients them. |
+| `ended_pairs[].ended_at` | long | The tick the model saw the pair end at. **Absent means the model does not know when** — permanently, and never filled in from the clock, the younger endpoint's adulthood, the first child or anything else. Absent is the meaning for every end a migration archived, because a `Person` carries no death tick; a present-but-zero tick is a different record, which is why the field is written through the `Optional`-returning overload rather than defaulted to `0`. |
 
 Field names are declared once in `com.citystates.simulation.data.PersistedFields` and used by the
 codec in the glue module, so renaming a field is a visible schema change rather than a quiet edit
 in a serialiser.
 
-**`settlements`, `people`, `buildings`, `households` and `history` are always written, including
-when empty.** A document this build writes has all five fields whether or not there is anything in
+**`settlements`, `people`, `buildings`, `households`, `history` and `ended_pairs` are always written,
+including when empty.** A document this build writes has all six fields whether or not there is
+anything in
 them, so a reader
 learns the schema's shape from the file rather than from the version number plus an assumption.
 Defaultable
 scalar fields are explicit too: every person has `life_state` and an explicit `parents` list, and
-every history fact has `type`. Four fields are deliberately written only when they have a value,
+every history fact has `type`. Five fields are deliberately written only when they have a value,
 because their **absence** is their meaning: `people[].spouse` is one canonical link per pair and
 absent on everybody else, and `people[].birth_tick` is absent for a person whose birth time is
 unknown; `people[].location_household` is absent for `at_settlement`, because that state carries
-no household reference; and `people[].sex` is absent for a person whose biology is unknown, which is a
-permanent truth about that person and not a gap in the file. Writing these absent references as
+no household reference; `people[].sex` is absent for a person whose biology is unknown, which is a
+permanent truth about that person and not a gap in the file; and `ended_pairs[].ended_at` is absent for
+a pair whose end tick nobody recorded, which is every end a migration archived. Writing these absent
+references as
 defaults would invent distinctions the model does not have.
 This costs a few bytes and it is not free to get right: DFU's `optionalFieldOf(name, default)` omits
 a field whenever the value equals the default, so the obvious spelling of "a list that might be
@@ -226,6 +232,7 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 21 | + an optional `sex` on each person | the reproductive-identity build |
 | 22 | person `name` becomes optional | the optional-human-name build |
 | 23 | settlement `name` becomes optional | the fresh-world-bootstrap build |
+| 24 | + `ended_pairs`, and the current `spouse` link is narrowed to a pair whose **two members are alive**; a 23 → 24 step archives every live-dead link, undated | the relationship-lifecycle build |
 
 ## When it is written
 
@@ -307,6 +314,24 @@ population correction, no new identity and no new fact**; a restart afterwards r
 upgrade and every value came back exactly, with the deliberately created known and unknown identities
 unchanged. The same rule `people[].birth_tick` has followed since schema 13: **absence is a fact, and
 a migration may only stamp the version** ([ADR-0040](adr/0040-reproductive-identity.md)).
+
+**The 23 → 24 step is not a stamp, and it is still not an invention.** Schema 24 narrows what
+`people[].spouse` means: before it, the field meant *the only pair this person will ever have*, and a
+survivor whose partner had died kept it; from 24 it means *a pair whose two members are both alive*, so
+a link with a dead endpoint is a shape the new schema refuses to hold. The step walks the people in
+creation order once and, for each canonical link, does exactly one of two things: **both endpoints
+alive → nothing at all**, and **one endpoint dead → the link is cleared and one `EndedPair` is appended**.
+A link that names a person the file does not hold is a referential defect and is refused rather than
+repaired. What the step will not do is date the end: a `Person` carries no death tick, the tick lives in
+the `PersonDied` fact and a migration never replays history, and every other candidate (the world's
+clock, the younger endpoint's adulthood, the first child's birth) is a value no operation ever produced.
+So every archived end is stored with **no `ended_at` field at all**, which is the model saying what it
+knows — this pair is over, and nobody recorded when. This is the first step in the chain that
+*transforms* a relationship rather than stamping a version, and the two rules it keeps are the two every
+step keeps: it manufactures no data, and it derives nothing from the clock or the file. It costs 4.1 /
+36.2 / 468.4 ms at 10k / 100k / 1M identities, and its table is in
+[PERFORMANCE.md](PERFORMANCE.md#measured-what-both-steps-that-end-a-pair-cost)
+([ADR-0054](adr/0054-relationship-lifecycle.md) §12).
 
 **The settlement food-stress view adds nothing at all**, and that is deliberate
 ([ADR-0028](adr/0028-settlement-food-stress.md)). It is a derivation over the household records
@@ -547,7 +572,13 @@ the first. The physical Minecraft entity has its own native persistence and is n
    settlement, an unknown member, an unknown home, a member or home from a different settlement, a
    person in two households, a building that is the home of two, or a parent or spouse that does not
    exist is a document we do not understand, not one to repair, and the kinship check is re-run
-   before the assembled document is handed to the writer.
+   before the assembled document is handed to the writer. The same check refuses the relationship
+   defects schema 24 can now express — a pair held **both current and ended**, an ended pair recorded
+   twice (either orientation), an ended pair naming a person the file does not hold, and an end dated
+   after the document's own clock — and refuses a current `spouse` link with a dead endpoint **at schema
+   24 and above**, reading it in the old vocabulary and then migrating when the file is older.
+   `EndedPairs.restore(...)` rebuilds the ended store beside the people, refusing a duplicate pair in
+   either orientation and keeping read order.
 5. `WorldHistory.restore(...)` rebuilds the closed fact union, rejecting unknown types, facts that
    are out of chronological order, death facts that do not carry a dead snapshot, and birth facts that
    cannot describe their world — a missing person, a birth time that disagrees with the person's
@@ -626,6 +657,8 @@ the first. The physical Minecraft entity has its own native persistence and is n
 | A parent or spouse id that names no person | Same as above. A reference to nobody is not a relationship with somebody unknown. |
 | A person holding two persisted spouse links, or two pairs claiming one person | Same as above. A spouse is one fact held one way; a file with two answers is not resolved by keeping either. |
 | A cycle in the persisted parent links | Same as above. Kinship is acyclic by construction, and a file that is not is corrupt rather than reordered or truncated. |
+| A current `spouse` link with a dead endpoint, **at schema 24 or above** | Same as above. From 24 the link means *a pair whose two members are both alive*, so a dead endpoint in it is a writer that forgot to archive an end, and accepting it would put the overload back. It is checked **only at 24+** on purpose: at 23 and below the same field meant the wider thing, so a legacy file is read in the old vocabulary and then migrated rather than refused. |
+| A pair held **both current and ended**, one pair ended twice (either orientation), an ended pair naming a person the file does not hold, or an end dated after the document's own clock | Same as above. A world that cannot answer "is A paired to B" without choosing a direction is exactly the overload schema 24 removes; one pair ends once; a reference to nobody is not a relationship with somebody unknown; and an end after the clock is a contradiction, the same one a birth after the clock is. |
 | A known birth later than the tick the document was written at | Same as above. A birth after the clock is a contradiction rather than a lifetime, and it is the one temporal inconsistency the document can see. A birth in the past relative to a settlement's founding is *not* invalid and is not checked — people can predate settlements. |
 | A birth fact naming a person the document does not hold, or whose `at` disagrees with that person's `birth_tick` | Same as above. The fact and the world must agree about when somebody was born; a file holding two answers is not resolved by keeping either. |
 | Two birth facts for one person | Same as above. A person is born once, and the only writer of a birth fact creates the identity it describes, so a second fact is a document the model cannot have produced. |
@@ -706,7 +739,10 @@ create, even if the old schema looks like it could not have contained it. See
 `PersistedFields` are contract, not implementation detail.
 
 **Changing what a value means.** Bump the version even if the layout is unchanged. A world saved
-under the old meaning is not the same world.
+under the old meaning is not the same world. The 23 → 24 step is the worked example: the `spouse`
+layout did not change, but a link with a dead endpoint means something different under the new
+vocabulary, so the version moved, the migration archives those links, and a schema-24 file refusing a
+dead endpoint is what tells the two meanings apart ([ADR-0054](adr/0054-relationship-lifecycle.md)).
 
 **Changing `SettlementId` allocation.** Read
 [adr/0004-settlements.md](adr/0004-settlements.md) first: ids are currently derived as
@@ -809,6 +845,19 @@ holding a household *already short* must keep its streak and its last day, and m
 cumulative severity. That is covered in the core and codec suites rather than by hand here, because
 hand-writing a v19 file whose household has a nonzero streak means editing NBT by hand for a case the
 two suites state more precisely.
+
+**The newest link, 23 → 24, is a transformation rather than a stamp, and it is covered by the two
+suites rather than by hand for the same reason.** Hand-writing the case that matters — a schema-23 file
+whose one `spouse` link points at a dead partner — means editing NBT, and the suites state it more
+precisely: `SimulationDataMigrationsTest` loads a schema-23 document holding a live-live pair, a
+live-dead pair, a dead-live pair, a dead-dead pair and an unpaired person, and asserts that the three
+dead-endpoint links became **undated** `EndedPair` records while the live-live link stayed exactly as it
+was and **no tick was taken from the history**; `SimulationDataCodecTest` round-trips a document
+holding a dated and an undated ended pair beside a current one and asserts the undated end is written as
+**no field at all** rather than as a zero, and that an older file with no `ended_pairs` list loads with
+no ended relationships. What a real server would add to that is only the whole chain in one load and the
+write-back, which is the same instrument every earlier link used and which the assembled core
+save/restart tests already exercise ([ADR-0054](adr/0054-relationship-lifecycle.md) §12).
 
 The newest link was checked the same way, against that same real world at schema 13 on 2026-09-25:
 the server logged `Upgraded simulation data from schema v13 to v14`, all 31 people came back with

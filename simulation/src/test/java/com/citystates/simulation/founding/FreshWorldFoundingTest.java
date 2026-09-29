@@ -247,7 +247,8 @@ class FreshWorldFoundingTest {
         FreshWorld.begin(world, POSITION);
         SimulationData asSaved = new SimulationData(SimulationData.CURRENT_VERSION, world.tickCount(),
                 SimulationData.DEFAULT_SEED, world.settlements().all(), world.persons().all(),
-                world.buildings().all(), world.households().all(), world.history().all());
+                world.buildings().all(), world.households().all(), world.history().all(),
+                world.endedPairs());
         assertFalse(FreshWorld.isGenuinelyNew(true, asSaved),
                 "a founded world with a document must never be founded a second time");
     }

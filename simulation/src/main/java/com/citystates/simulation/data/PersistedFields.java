@@ -321,6 +321,35 @@ public final class PersistedFields {
     /** The stored quantity, in integral logical units. */
     public static final String RESOURCE_QUANTITY = "quantity";
 
+    /**
+     * The pairs that have ended, in the order the ends were committed. Added in schema 24.
+     *
+     * <p>Absent before it, which can only ever have meant that no pair had ended <i>as far as the file
+     * could say</i> — and schema 23 could not say it at all, because a canonical spouse link then meant
+     * both "current pair" and "the only pair this person will ever have". A schema 23 link with a dead
+     * endpoint is a pair that is over, and the migration that introduces this field is where it becomes
+     * one of these records. See {@code docs/adr/0054-relationship-lifecycle.md}.
+     */
+    public static final String ENDED_PAIRS = "ended_pairs";
+
+    /** The lower id of an ended pair, nested inside each record. */
+    public static final String ENDED_PAIR_FIRST = "first";
+
+    /** The higher id of an ended pair, nested inside each record. */
+    public static final String ENDED_PAIR_SECOND = "second";
+
+    /**
+     * The tick an ended pair ended at, when the model witnessed it.
+     *
+     * <p>Absent means the model knows the pair is over and <b>does not know when it ended</b>, which is
+     * the shape every migrated record has: a person carries no death tick, and the tick the death
+     * happened at lives in the {@code PersonDied} fact rather than on the person. Writing a tick here
+     * that the file never recorded — the current clock, the save's own timestamp, the younger partner's
+     * adulthood — would be inventing the one fact this field exists to keep honest, so absent-or-present
+     * is the encoding rather than a defaultable number.
+     */
+    public static final String ENDED_PAIR_ENDED_AT = "ended_at";
+
     /** The ordered list of historical facts. Absent before schema 3. */
     public static final String HISTORY = "history";
 

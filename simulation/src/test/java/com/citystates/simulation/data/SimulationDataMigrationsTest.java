@@ -18,6 +18,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonLocation;
@@ -413,11 +414,12 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(23, migrated.dataVersion(),
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion(),
                 "migrating from 17 runs the empty-ledger step, the food-security step, the"
                         + " shortage-episode step, the biological-classification step, the"
-                        + " optional-human-name step and the optional-settlement-name step, so the"
-                        + " file lands on the current schema rather than on the one this test names");
+                        + " optional-human-name step, the optional-settlement-name step and the"
+                        + " pair-archiving step, so the file lands on the current schema rather than on"
+                        + " the one this test names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -460,7 +462,8 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(23, migrated.dataVersion(), "schema 23 is this one, named so the step is findable");
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion(),
+                "the chain runs to this build's schema, named so the step is findable");
         assertEquals(household, migrated.households().get(0),
                 "a schema 18 household is a schema 19 household that has never had a daily"
                         + " allocation, and nothing is written on its behalf");
@@ -884,6 +887,139 @@ class SimulationDataMigrationsTest {
                 "and nothing else about any of them changed");
         assertEquals(137L, migrated.settlements().get(0).population());
         assertEquals(1, migrated.history().size());
+    }
+
+    /**
+     * The 23-to-24 step: a pair whose members are both alive is still current, and a pair with a dead
+     * endpoint becomes one <b>undated</b> ended record with its link cleared.
+     *
+     * <p><b>Four shapes in one fixture, because the rule is one rule with four outcomes and only the
+     * live-live one is invisible.</b> A live-live pair is untouched; a live-dead pair is archived and
+     * the <i>survivor</i> is left unpaired; a dead-live pair is archived even though the endpoint that
+     * carries the link is the dead one — which endpoint holds the link is a storage detail and reading
+     * lifecycle from it would be reading storage as fact; and a dead-dead pair is archived because
+     * neither endpoint is alive. The unpaired person is in the fixture so that "every schema 23 link
+     * was rewritten" cannot pass by accident.
+     *
+     * <p><b>No end tick, on any record, and no history.</b> {@code Person} carries no death tick, so an
+     * undated archive is the truth rather than a gap; the migration writes no fact, allocates no
+     * identity and does not touch the settlement's projection, because changing the representation of
+     * truth that was already recorded is not the same as recording events nobody observed
+     * ({@code docs/adr/0054-relationship-lifecycle.md}).
+     */
+    @Test
+    void migratesVersionTwentyThreeKeepingLivePairsAndArchivingEveryPairWithADeadEndpoint() {
+        Person livePair = schemaTwentyThreePerson(1L, true, Optional.of(PersonId.of(2L)));
+        Person livePartner = schemaTwentyThreePerson(2L, true, Optional.empty());
+        Person survivor = schemaTwentyThreePerson(3L, true, Optional.of(PersonId.of(4L)));
+        Person deadPartner = schemaTwentyThreePerson(4L, false, Optional.empty());
+        Person deadCarrier = schemaTwentyThreePerson(5L, false, Optional.of(PersonId.of(6L)));
+        Person liveWidow = schemaTwentyThreePerson(6L, true, Optional.empty());
+        Person deadCarrierOfDead = schemaTwentyThreePerson(7L, false, Optional.of(PersonId.of(8L)));
+        Person deadPartnerOfDead = schemaTwentyThreePerson(8L, false, Optional.empty());
+        Person unpaired = schemaTwentyThreePerson(9L, true, Optional.empty());
+        List<Person> people = List.of(livePair, livePartner, survivor, deadPartner, deadCarrier,
+                liveWidow, deadCarrierOfDead, deadPartnerOfDead, unpaired);
+        Settlement town = settlementWithPopulation(1L, "Aquileia", 1200L, 4L);
+        SimulationData versionTwentyThree = new SimulationData(23, 48_000L, 4242L, List.of(town),
+                people, List.of(), List.of(), List.of());
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwentyThree);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(24, migrated.dataVersion());
+        assertEquals(List.of(
+                        new EndedPair(PersonId.of(3L), PersonId.of(4L), Optional.empty()),
+                        new EndedPair(PersonId.of(5L), PersonId.of(6L), Optional.empty()),
+                        new EndedPair(PersonId.of(7L), PersonId.of(8L), Optional.empty())),
+                migrated.endedPairs(),
+                "one record per pair a death has already ended, in creation order, canonically"
+                        + " oriented, and none of them dated");
+        assertEquals(Optional.of(PersonId.of(2L)), migrated.people().get(0).canonicalSpouse(),
+                "a pair whose two members are alive is not a pair that has ended, and the step leaves"
+                        + " it exactly as it was");
+        assertEquals(Optional.empty(), migrated.people().get(2).canonicalSpouse(),
+                "the survivor of a live-dead pair is structurally unpaired from the moment the world"
+                        + " loads, which is the behavioural consequence this slice states rather than"
+                        + " discovers later");
+        assertEquals(Optional.empty(), migrated.people().get(4).canonicalSpouse(),
+                "and so is the widow whose dead partner held the link: orientation decides nothing");
+        assertEquals(Optional.empty(), migrated.people().get(6).canonicalSpouse());
+        assertEquals(List.of(PersonId.of(1L), PersonId.of(2L), PersonId.of(3L), PersonId.of(4L),
+                        PersonId.of(5L), PersonId.of(6L), PersonId.of(7L), PersonId.of(8L),
+                        PersonId.of(9L)),
+                migrated.people().stream().map(Person::id).toList(),
+                "every identity is kept, in the creation order it was written in, and none is"
+                        + " allocated or destroyed by re-representing a relationship");
+        assertEquals(5L, migrated.people().stream().filter(Person::alive).count());
+        assertEquals(List.of(town), migrated.settlements(),
+                "the settlement list is carried through byte for byte, and the fixture's own count is"
+                        + " deliberately one short of the living identities so that the rule that a"
+                        + " migration re-represents truth and recomputes nothing is proven rather than"
+                        + " asserted: reconciling a projection belongs to the load path");
+        assertTrue(migrated.history().isEmpty());
+        assertTrue(migrated.people().get(8).canonicalSpouse().isEmpty());
+    }
+
+    /**
+     * The same step viewed from the other side: the death tick exists in this world and the archive
+     * still does not use it.
+     *
+     * <p>This is the migration's hardest honesty requirement. A schema 23 file whose paired person died
+     * at tick 4000 carries that tick in a {@code PersonDied} fact, and the tempting move is to walk the
+     * history and date the ended record with it. The model does not: the tick belongs to the history
+     * owner, canonical relationship state is not reconstructed by replaying a log, and the file comes
+     * out with an undated record and a history list that is exactly what it was. Unknown is the truth,
+     * and inventing a tick here would be the one thing a migration may never do.
+     */
+    @Test
+    void theArchiveNeverDatesAnEndFromTheHistoryAndNeverWritesOne() {
+        Person alive = schemaTwentyThreePerson(1L, true, Optional.of(PersonId.of(2L)));
+        Person dead = schemaTwentyThreePerson(2L, false, Optional.empty());
+        Settlement town = settlementWithPopulation(1L, "Aquileia", 1200L, 1L);
+        List<com.citystates.simulation.history.HistoricalFact> history = List.of(
+                new com.citystates.simulation.history.SettlementFounded(SimulationTime.of(1200L), town),
+                new com.citystates.simulation.history.PersonDied(SimulationTime.of(4_000L), dead));
+        SimulationData versionTwentyThree = new SimulationData(23, 48_000L, 4242L, List.of(town),
+                List.of(alive, dead), List.of(), List.of(), history);
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwentyThree);
+
+        assertEquals(List.of(new EndedPair(PersonId.of(1L), PersonId.of(2L), Optional.empty())),
+                migrated.endedPairs(),
+                "the death fact names the tick and the record does not borrow it: an end this world"
+                        + " never witnessed as an end is an end whose time nobody recorded");
+        assertEquals(history, migrated.history(),
+                "and the history is exactly the history: no formed fact, no ended fact, no stamp, and"
+                        + " nothing rewritten to describe the new representation");
+    }
+
+    /**
+     * A document already written in this schema is not migrated again into a different world.
+     *
+     * <p>The chain's last step is the only one that rewrites a record, so "running it twice" is a real
+     * question rather than a hypothetical one: a store that already holds an ended pair and a person
+     * whose link has already been cleared must come out of {@code migrate} untouched. This is what
+     * makes a save/load cycle stable rather than progressively destructive.
+     */
+    @Test
+    void aDocumentAlreadyInThisSchemaIsUnchangedByTheChain() {
+        SimulationData current = new SimulationData(SimulationData.CURRENT_VERSION, 48_000L, 4242L,
+                List.of(settlementWithPopulation(1L, "Aquileia", 1200L, 1L)),
+                List.of(schemaTwentyThreePerson(1L, true, Optional.empty()),
+                        schemaTwentyThreePerson(2L, false, Optional.empty())),
+                List.of(), List.of(), List.of(),
+                List.of(new EndedPair(PersonId.of(1L), PersonId.of(2L), Optional.of(SimulationTime.of(40L)))));
+
+        assertEquals(current, SimulationDataMigrations.migrate(current),
+                "the step at 23 is not applied to a document that is already at 24, so a restart"
+                        + " cannot archive a pair twice or invent an end for one that is still current");
+    }
+
+    /** A schema 23 person, in that schema's own vocabulary: no recorded biological classification. */
+    private static Person schemaTwentyThreePerson(long id, boolean alive, Optional<PersonId> spouse) {
+        return new Person(PersonId.of(id), "P" + id, SettlementId.of(1L), alive, 0L, false, List.of(),
+                spouse, Optional.empty(), PersonLocation.atSettlement(), Occupation.unassigned());
     }
 
     private static Settlement settlement(long id, String name, long foundedAt) {

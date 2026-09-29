@@ -532,9 +532,9 @@ class WorkRoutineTest {
     }
 
     private static SimulationData save(WorldSimulation simulation) {
-        return new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(), simulation.randomSeed(),
-                simulation.settlements().all(), simulation.persons().all(), simulation.buildings().all(),
-                simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one, so a collection added to
+        // the model reaches this mirror without an argument being remembered here.
+        return simulation.captureSnapshot().document();
     }
 
     private static WorldSimulation reload(SimulationData source) {
@@ -542,7 +542,8 @@ class WorkRoutineTest {
         return new WorldSimulation(new SimulationContext(SimulationTime.of(data.tick()), NO_WORLD,
                 Settlements.restore(data.settlements()), WorldHistory.restore(data.history()),
                 new SimulationRandom(data.seed()), Persons.restore(data.people()),
-                Buildings.restore(data.buildings()), Households.restore(data.households())),
+                Buildings.restore(data.buildings()), Households.restore(data.households()),
+                EndedPairs.restore(data.endedPairs())),
                 List.of(new WorkRoutineSubsystem()));
     }
 

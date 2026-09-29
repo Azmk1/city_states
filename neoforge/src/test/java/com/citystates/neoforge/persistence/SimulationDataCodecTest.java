@@ -43,6 +43,7 @@ import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.person.Occupation;
 import com.citystates.simulation.person.OccupationKind;
 import com.citystates.simulation.person.Person;
@@ -375,6 +376,78 @@ class SimulationDataCodecTest {
         assertEquals(List.of(2L, 1L), child.getList(PersistedFields.PERSON_PARENTS).orElseThrow().stream()
                 .map(tag -> ((net.minecraft.nbt.LongTag) tag).longValue()).toList());
         assertFalse(child.contains(PersistedFields.PERSON_SPOUSE));
+    }
+
+    // ----------------------------------------------------------------------------------------
+    // Pairs that have ended: schema 24
+    // ----------------------------------------------------------------------------------------
+
+    /**
+     * A current pair and two ended ones round-trip through NBT exactly, dated and undated alike.
+     *
+     * <p>The undated record is the one worth the test: writing a tick for it would make a pair whose
+     * end nobody recorded indistinguishable from one this simulation watched end at tick zero, and the
+     * whole point of {@code endedAt} being optional is that the two are different facts. The fixture
+     * also holds a relationship that ended beside one that is still current, because those are the two
+     * states of one concept and a codec that could hold only one of them would be a codec for a
+     * different model.
+     */
+    @Test
+    void roundTripsEndedPairsDatedAndUndatedBesideACurrentOne() {
+        SimulationData data = dataWithEndedPairs();
+
+        SimulationData decoded = decode(encode(data));
+
+        assertEquals(data, decoded,
+                "the document is the document again, record for record, ends included");
+        assertEquals(Optional.empty(), decoded.endedPairs().get(0).endedAt(),
+                "the undated record stays undated: unknown is a value here, not a missing one");
+        assertEquals(Optional.of(SimulationTime.of(4_000L)), decoded.endedPairs().get(1).endedAt());
+        assertEquals(Optional.of(PersonId.of(6L)), decoded.people().get(4).canonicalSpouse(),
+                "and the current pair is still the current pair, on the one endpoint that stores it");
+        assertEquals(Optional.empty(), decoded.people().get(0).canonicalSpouse(),
+                "while a person whose pair has ended carries no link at all");
+    }
+
+    /** The on-disk vocabulary of an ended pair, pinned to what the core declares. */
+    @Test
+    void writesTheEndedPairFieldsTheCoreDeclares() {
+        CompoundTag encoded = encode(dataWithEndedPairs());
+
+        ListTag ended = encoded.getList(PersistedFields.ENDED_PAIRS).orElseThrow();
+        assertEquals(2, ended.size());
+        CompoundTag undated = (CompoundTag) ended.get(0);
+        CompoundTag dated = (CompoundTag) ended.get(1);
+        assertEquals(1L, undated.getLong(PersistedFields.ENDED_PAIR_FIRST).orElseThrow());
+        assertEquals(2L, undated.getLong(PersistedFields.ENDED_PAIR_SECOND).orElseThrow());
+        assertFalse(undated.contains(PersistedFields.ENDED_PAIR_ENDED_AT),
+                "an absent end tick is written as an absent field rather than as a zero");
+        assertEquals(4_000L, dated.getLong(PersistedFields.ENDED_PAIR_ENDED_AT).orElseThrow());
+    }
+
+    /**
+     * A file written before a pair could end loads with no ended relationships at all.
+     *
+     * <p>Schemas 1 to 23 could not record an ended pair, so an absent list can only ever have meant
+     * that none had ended <i>as far as the file could say</i>. The decoder reads it as empty and
+     * manufactures nothing, and the settlement, people, buildings, households and history come through
+     * untouched — which is what makes loading an old world a change of representation and nothing
+     * else.
+     */
+    @Test
+    void anOlderFileWithoutTheEndedPairListLoadsWithNoEndedRelationships() {
+        CompoundTag writtenBeforePairsCouldEnd = encode(dataWithEndedPairs());
+        writtenBeforePairsCouldEnd.remove(PersistedFields.ENDED_PAIRS);
+
+        SimulationData decoded = decode(writtenBeforePairsCouldEnd);
+
+        assertTrue(decoded.endedPairs().isEmpty(),
+                "the model invents no relationship history for a file that could not record any");
+        assertEquals(dataWithEndedPairs().settlements(), decoded.settlements());
+        assertEquals(dataWithEndedPairs().people(), decoded.people());
+        assertEquals(dataWithEndedPairs().buildings(), decoded.buildings());
+        assertEquals(dataWithEndedPairs().households(), decoded.households());
+        assertEquals(dataWithEndedPairs().history(), decoded.history());
     }
 
     @Test
@@ -1133,6 +1206,38 @@ class SimulationDataCodecTest {
                 List.of(PersonId.of(3L)), Optional.empty());
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
                 List.of(lowerSpouse, higherSpouse, child, grandchild), List.of(), List.of(), List.of());
+    }
+
+    /**
+     * One settlement, six people and three relationships: two that ended, one of them dated and one
+     * whose end nobody recorded, and one that is still current.
+     *
+     * <p>Built as a document rather than simulated, because what is under test here is the vocabulary
+     * and not the transition that writes it: the death path is exercised in
+     * {@code RelationshipLifecycleTest}, and this fixture exists so the codec meets an undated record
+     * as well as a dated one.
+     */
+    private static SimulationData dataWithEndedPairs() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        Person widow = new Person(PersonId.of(1L), "Lucia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_400L)));
+        Person dead = new Person(PersonId.of(2L), "Marco", SettlementId.of(1L), false, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_500L)));
+        Person widower = new Person(PersonId.of(3L), "Tullia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_600L)));
+        Person alsoDead = new Person(PersonId.of(4L), "Publia", SettlementId.of(1L), false, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_700L)));
+        Person spouse = new Person(PersonId.of(5L), "Vero", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.of(PersonId.of(6L)), Optional.of(SimulationTime.of(2_800L)));
+        Person partner = new Person(PersonId.of(6L), "Claudia", SettlementId.of(1L), true, 0L, false,
+                List.of(), Optional.empty(), Optional.of(SimulationTime.of(2_900L)));
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4_800L, SEED, settlements.all(),
+                List.of(widow, dead, widower, alsoDead, spouse, partner), List.of(), List.of(),
+                List.of(),
+                List.of(new EndedPair(PersonId.of(1L), PersonId.of(2L), Optional.empty()),
+                        new EndedPair(PersonId.of(3L), PersonId.of(4L),
+                                Optional.of(SimulationTime.of(4_000L)))));
     }
 
     /** Two people: one with a known birth, one whose birth time is structurally unknown. */

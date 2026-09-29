@@ -1179,11 +1179,17 @@ public final class Persons {
     }
 
     /**
-     * The one current spouse, answered from the lower-id endpoint's canonical link.
+     * The one <b>current</b> spouse, answered from the lower-id endpoint's canonical link.
      *
      * <p>The spouse link is deliberately stored only once. On the owning endpoint this is O(1); on
      * the other endpoint it scans the creation-ordered list, so no reverse map duplicates persisted
      * state.
+     *
+     * <p><b>"Current" is the whole of the answer, and it is why this method did not change when the
+     * lifecycle arrived.</b> A pair that ended — under this version, one whose endpoint died — is not
+     * here: the death cleared the link and kept the relationship as one {@code EndedPair}, so an
+     * empty answer means "no pair now" rather than "never paired". Who this person has been paired
+     * with before is {@code EndedPairs.of}, and no rule reads it.
      */
     public Optional<PersonId> spouseOf(PersonId personId) {
         Objects.requireNonNull(personId, "personId");
@@ -1208,46 +1214,89 @@ public final class Persons {
     }
 
     /**
-     * Marks exactly the current projection dead once. A stale epoch, an inactive projection or an
-     * already-dead person is ignored and leaves the retained identity untouched.
+     * Marks exactly the current projection dead once, ending any current pair it is in. A stale
+     * epoch, an inactive projection or an already-dead person is ignored and leaves the retained
+     * identity untouched.
+     *
+     * <p>This is the physical authority: it refuses anything that cannot prove it is about the
+     * generation that is current. {@link #markDead(PersonId, SimulationTime)} reaches the same
+     * transition with no projection to prove anything against.
      */
-    public Optional<Person> markDead(PersonId id, long candidateEpoch) {
+    public Optional<DeathBatch> markDead(PersonId id, long candidateEpoch, SimulationTime at) {
+        Objects.requireNonNull(at, "at");
         Person person = require(id);
-        return person.acceptsProjection(candidateEpoch) ? die(person) : Optional.empty();
+        return person.acceptsProjection(candidateEpoch)
+                ? Optional.of(recordDeathsBatch(List.of(id), at)) : Optional.empty();
     }
 
     /**
      * Marks a person dead from a logical cause, with no projection to fence.
      *
-     * <p>This is the same terminal transition the projection-fenced {@link #markDead(PersonId, long)}
-     * commits — one {@link #replace} of the record {@link Person#die()} produces — reached through the
-     * other authority. The fenced variant exists because a physical notification has to prove it is
-     * about the generation that is current; this one needs no proof because nothing physical claims
-     * anything: the simulation itself decided the person died, whether or not an entity ever existed.
+     * <p>This is the same terminal transition the projection-fenced
+     * {@link #markDead(PersonId, long, SimulationTime)} commits — {@link Person#die()} and, for a
+     * person in a current pair, {@link Person#withoutCurrentPair()} — reached through the other
+     * authority. The fenced variant exists because a physical notification has to prove it is about
+     * the generation that is current; this one needs no proof because nothing physical claims
+     * anything: the simulation itself decided the person died, whether or not an entity ever
+     * existed.
      *
      * <p>An already-dead person is left exactly as they were, so a repeated request cannot append a
-     * second terminal state. An active projection is invalidated by the same commit, because a dead
-     * person cannot have an active projection; the adapter discards the stale entity through the
-     * existing lifecycle and any later notification from it fails the alive check rather than
-     * recording a second death.
+     * second terminal state and cannot end their pair twice. An active projection is invalidated by
+     * the same transition, because a dead person cannot have an active projection; the adapter
+     * discards the stale entity through the existing lifecycle and any later notification from it
+     * fails the alive check rather than recording a second death.
+     *
+     * <p>The time is not decoration. A pair whose endpoint dies here is over at that tick, and this
+     * is the only place that knows it.
      */
-    public Optional<Person> markDead(PersonId id) {
-        return die(require(id));
+    public Optional<DeathBatch> markDead(PersonId id, SimulationTime at) {
+        Objects.requireNonNull(at, "at");
+        Person person = require(id);
+        return person.alive() ? Optional.of(recordDeathsBatch(List.of(id), at)) : Optional.empty();
     }
 
     /**
-     * Kills <i>k</i> people in one commit, with one rebuild of this collection's snapshots.
+     * One death run: the records the window killed, and the pairs it ended.
+     *
+     * <p>Both halves are here because they are <b>one</b> publication: the pair ends exactly when an
+     * endpoint dies, so a caller that could see the corpses without the endings would be looking at a
+     * world holding a dead man as somebody's current partner. The caller stores the endings in the
+     * {@link EndedPairs} collection it owns — this class indexes the current relation, and an ended
+     * pair is not current state ({@code docs/adr/0054-relationship-lifecycle.md}).
+     *
+     * @param dead the killed records, in the order the ids were given, as published
+     * @param endedPairs one record per pair this window ended, in the order it met them, each dated
+     *     at the tick the death was committed
+     */
+    public record DeathBatch(List<Person> dead, List<EndedPair> endedPairs) {
+
+        public DeathBatch {
+            dead = List.copyOf(Objects.requireNonNull(dead, "dead"));
+            endedPairs = List.copyOf(Objects.requireNonNull(endedPairs, "endedPairs"));
+        }
+    }
+
+    /**
+     * Kills <i>k</i> people in one commit, with one rebuild of this collection's snapshots — and ends
+     * every current pair the window ends, in the same commit.
      *
      * <p><b>This is the death-shaped sibling of {@link #createBornBatch}, and it exists for one
-     * measured reason.</b> {@link #markDead} reaches {@link #replace}, which copies the person index
-     * and rebuilds the creation-ordered list in full, so a loop of <i>k</i> deaths is <i>k</i>
-     * rebuilds of an <i>n</i>-person structure. Measured at a flat ~190 ms per death in a
-     * million-identity world — so a window of a hundred deaths is a nineteen-second stall on the
-     * server thread, whatever a policy would have chosen. This method pays that rebuild <b>once</b>
-     * per call, and the domain semantics of a death are unchanged by doing so: every accepted id
-     * becomes the same dead record {@link #die} produces, with its id, name, settlement, kinship,
-     * birth time, projection history and last occupation retained
-     * ({@code docs/adr/0045-batched-canonical-death.md}).
+     * measured reason.</b> {@link #replace} copies the person index and rebuilds the creation-ordered
+     * list in full, so a loop of <i>k</i> deaths is <i>k</i> rebuilds of an <i>n</i>-person
+     * structure. Measured at a flat ~190 ms per death in a million-identity world — so a window of a
+     * hundred deaths is a nineteen-second stall on the server thread, whatever a policy would have
+     * chosen. This method pays that rebuild <b>once</b> per call, and the domain semantics of a death
+     * are unchanged by doing so: every accepted id becomes the same dead record {@link Person#die}
+     * produces, with its id, name, settlement, kinship, birth time, projection history and last
+     * occupation retained ({@code docs/adr/0045-batched-canonical-death.md}).
+     *
+     * <p><b>A death ends the pair its subject is in, and that is one more rewrite in the same
+     * publication rather than a second commit.</b> Two things follow that shape everything here.
+     * First, the link lives on the <i>lower</i> id, so the endpoint this method has to rewrite may be
+     * the <b>survivor</b> — a living person's record, a shape the death batch did not have before.
+     * Second, a pair is ended <b>once</b> however many of its endpoints this window kills: two people
+     * who die together end one relationship, and the staged carrier set below is what makes the
+     * ordered input {@code (A, B)} and {@code (B, A)} produce the same single record.
      *
      * <p><b>Every id must name a living person, and no id may appear twice.</b> The first rule is
      * {@link #require} plus a liveness check, so an unknown or already-dead person is refused here
@@ -1258,26 +1307,34 @@ public final class Persons {
      * ignoring the repeat because a silent ignore would be a caller bug wearing a no-op's clothes.
      *
      * <p><b>Whole-call atomic, and it cannot half-apply.</b> Every id is resolved, checked for
-     * existence, liveness and duplication, and every dead record is built <b>before</b> either
-     * snapshot is replaced, so a bad id anywhere in the list leaves every person alive rather than the
-     * earlier ones dead. What follows is snapshot replacement and nothing that can decline.
+     * existence, liveness and duplication, every dead record is built, and every ending is computed
+     * <b>before</b> any snapshot is replaced, so a bad id anywhere in the list leaves every person
+     * alive, every pair current and no ended record written. What follows is snapshot replacement and
+     * nothing that can decline.
      *
      * <p><b>No identity is allocated, because death allocates nothing.</b> This method never touches
      * {@code nextId}: a death creates no person, so a refused death consumes no id and leaves no
-     * gap, and there is no contiguity question to answer here the way there is for a birth.
+     * gap, and no relationship allocates an id either.
+     *
+     * <p><b>What it does not touch.</b> No occupation, no household, no parent link, no settlement
+     * and no history: a dead person keeps their last job, their household and their children, and an
+     * ended pair is canonical relationship state rather than a second historical fact about a death
+     * that already has one.
      *
      * @param ids the people to kill, each naming a distinct living person
-     * @return the dead records, in the order the ids were given
+     * @param at the tick the deaths happen at, which is also the tick every ended pair is dated at
+     * @return the dead records and the ended pairs this window produced
      * @throws IllegalArgumentException if an id names nobody, names somebody already dead, or is
      *     repeated
      */
-    public List<Person> recordDeathsBatch(List<PersonId> ids) {
+    public DeathBatch recordDeathsBatch(List<PersonId> ids, SimulationTime at) {
         Objects.requireNonNull(ids, "ids");
+        Objects.requireNonNull(at, "at");
         if (ids.isEmpty()) {
-            return List.of();
+            return new DeathBatch(List.of(), List.of());
         }
 
-        // Stage: resolve and check everything, build every record, touch nothing.
+        // Stage 1: resolve and check everything, build every dead record, touch nothing.
         List<Person> dead = new ArrayList<>(ids.size());
         Set<PersonId> seen = new HashSet<>();
         for (PersonId id : ids) {
@@ -1294,36 +1351,54 @@ public final class Persons {
             dead.add(person.die());
         }
 
-        // Publish: one copy of the index, one rebuild of the creation-ordered list. The dead
-        // records go into the new index FIRST, so the ordered rebuild reads the new version of a
-        // dying person out of the same map rather than out of the old one — the two snapshots must
-        // agree, and a world where `byId` holds a corpse while `ordered` holds a living person is
-        // exactly the split-brain this method exists to be impossible.
+        // Stage 2: every current pair this window ends, read against the state as it was before the
+        // batch — nothing is published yet, so `spouseOf` answers about links that are all still
+        // there. The carrier is always the lower id, which is what the record's own canonical order
+        // gives, so a pair both of whose endpoints die together is staged once and not twice.
+        List<EndedPair> ended = new ArrayList<>();
+        Set<PersonId> carriers = new HashSet<>();
+        for (PersonId id : ids) {
+            Optional<PersonId> partner = spouseOf(id);
+            if (partner.isEmpty()) {
+                continue;
+            }
+            EndedPair record = new EndedPair(id, partner.orElseThrow(), Optional.of(at));
+            if (carriers.add(record.first())) {
+                ended.add(record);
+            }
+        }
+
+        // Stage 3: publish. One copy of the index, one rebuild of the creation-ordered list and one
+        // rebuild of the derived spouse index. The dead records go into the new index FIRST, so a
+        // person who both dies here and carried the link is cleared once, off the record the death
+        // already produced. Nothing after this point can decline.
         Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
         for (Person person : dead) {
             updatedById.put(person.id(), person);
         }
-        Set<PersonId> dying = new HashSet<>(ids);
+        Map<PersonId, PersonId> updatedSpouseOwnerById = new LinkedHashMap<>(spouseOwnerById);
+        Set<PersonId> rewritten = new HashSet<>(ids);
+        for (EndedPair record : ended) {
+            updatedById.put(record.first(), updatedById.get(record.first()).withoutCurrentPair());
+            updatedSpouseOwnerById.remove(record.second());
+            rewritten.add(record.first());
+        }
         List<Person> updatedInOrder = new ArrayList<>(ordered.size());
         for (Person existing : ordered) {
-            updatedInOrder.add(dying.contains(existing.id())
+            updatedInOrder.add(rewritten.contains(existing.id())
                     ? updatedById.get(existing.id()) : existing);
         }
         this.byId = immutableSnapshot(updatedById);
         this.ordered = List.copyOf(updatedInOrder);
-        return List.copyOf(dead);
-    }
+        this.spouseOwnerById = immutableSnapshot(updatedSpouseOwnerById);
 
-    /**
-     * The one terminal transition both death authorities commit. Death is not deletion: the record
-     * keeps its id, name, settlement, kinship, birth time, projection history and last occupation,
-     * and only gains {@code alive = false}. Asking twice changes nothing. It deliberately does not
-     * clear the occupation: unemployment on death is a policy nobody has asked for, and clearing it
-     * here would silently destroy the one historical fact the record keeps about what the person
-     * was.
-     */
-    private Optional<Person> die(Person person) {
-        return person.alive() ? Optional.of(replace(person.die())) : Optional.empty();
+        // The records the caller is handed are the records that were published, so a death fact
+        // snapshots the person as the transition left them rather than as they were before it.
+        List<Person> published = new ArrayList<>(ids.size());
+        for (PersonId id : ids) {
+            published.add(updatedById.get(id));
+        }
+        return new DeathBatch(published, ended);
     }
 
     /**

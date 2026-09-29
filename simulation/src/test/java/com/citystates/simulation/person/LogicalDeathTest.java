@@ -117,7 +117,8 @@ class LogicalDeathTest {
         assertEquals(factsAfter, simulation.history().size());
 
         // The collection-level operation has the same rule, since it owns the terminal state.
-        assertTrue(simulation.persons().markDead(lucia.id()).isEmpty());
+        assertTrue(simulation.persons()
+                .markDead(lucia.id(), SimulationTime.of(simulation.tickCount())).isEmpty());
         assertEquals(dead, simulation.persons().find(lucia.id()).orElseThrow());
     }
 
@@ -178,9 +179,18 @@ class LogicalDeathTest {
     // Kinship and households
     // ------------------------------------------------------------------------------------------
 
-    /** Death keeps the retained identity's kinship, membership and home exactly as they were. */
+    /**
+     * Death ends the pair its subject is in and keeps everything else: the retained identity's
+     * parentage, children, membership and home are exactly as they were.
+     *
+     * <p>The pair is the one thing a death now changes twice over — the surviving partner loses the
+     * current link and the relationship becomes a record of one that has ended — and both halves are
+     * asserted here together, because "unpaired" and "the pair is still to be found" are one statement
+     * and a death that produced only the first would have destroyed a relationship nobody asked it to
+     * destroy ({@code docs/adr/0054-relationship-lifecycle.md}).
+     */
     @Test
-    void deathKeepsParentsSpouseChildrenMembershipAndHome() {
+    void deathEndsThePairAndKeepsParentsChildrenMembershipAndHome() {
         WorldSimulation simulation = world();
         Person lucia = simulation.createPerson("Lucia", AQUILEIA, Optional.empty());
         Person marco = simulation.createPerson("Marco", AQUILEIA, Optional.empty());
@@ -196,9 +206,18 @@ class LogicalDeathTest {
 
         assertTrue(simulation.recordLogicalDeath(lucia.id()));
 
-        assertEquals(Optional.of(marco.id()), simulation.spouseOf(lucia.id()),
-                "a death is not a divorce, and there is no widowhood transition yet");
-        assertEquals(Optional.of(lucia.id()), simulation.spouseOf(marco.id()));
+        assertEquals(Optional.empty(), simulation.spouseOf(lucia.id()),
+                "a current link on a dead person is the overload schema 24 removes");
+        assertEquals(Optional.empty(), simulation.spouseOf(marco.id()),
+                "and the survivor is structurally unpaired, which is what lets the pairing rule see"
+                        + " them again at a later boundary");
+        assertEquals(List.of(new EndedPair(lucia.id(), marco.id(), Optional.of(SimulationTime.of(1_000L)))),
+                simulation.endedPairs(),
+                "the relationship is not deleted: it is one record, dated at the tick the death was"
+                        + " witnessed at, which is the whole point of the change");
+        assertFalse(simulation.persons().all().stream()
+                        .anyMatch(person -> person.canonicalSpouse().isPresent()),
+                "and no current link anywhere in the world points at the dead");
         assertEquals(List.of(lucia.id(), marco.id()), simulation.parentsOf(giulia.id()).orElseThrow(),
                 "a dead person remains a parent");
         assertEquals(List.of(giulia.id()), simulation.childrenOf(lucia.id()).orElseThrow(),
@@ -392,9 +411,9 @@ class LogicalDeathTest {
 
     /** The save/load round trip, through the persisted shape and the real migration chain. */
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one, so a pair this world's
+        // deaths ended travels through the round trip with everything else.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         return new WorldSimulation(
                 new SimulationContext(SimulationTime.of(migrated.tick()), NO_WORLD,
@@ -403,7 +422,8 @@ class LogicalDeathTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings()),
-                        Households.restore(migrated.households())),
+                        Households.restore(migrated.households()),
+                        EndedPairs.restore(migrated.endedPairs())),
                 List.of());
     }
 }

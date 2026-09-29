@@ -21,6 +21,7 @@ import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.PairingSubsystem;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
@@ -113,6 +114,7 @@ public final class ServerSimulation {
         Buildings buildings = Buildings.empty();
         Households households = Households.empty();
         WorldHistory history = WorldHistory.empty();
+        EndedPairs endedPairs = EndedPairs.empty();
         boolean persistent = true;
         boolean migrated = false;
         boolean bootstrapped = false;
@@ -124,6 +126,11 @@ public final class ServerSimulation {
             buildings = Buildings.restore(restored.buildings());
             households = Households.restore(restored.households());
             history = WorldHistory.restore(restored.history());
+            // Pairs that ended before this session are canonical relationship state, so they come back
+            // exactly as they were written — including the ones a migration archived without a tick.
+            // A pair whose end this world never witnessed is a pair this world must not pretend to
+            // have dated (docs/adr/0054-relationship-lifecycle.md).
+            endedPairs = EndedPairs.restore(restored.endedPairs());
             if (onDisk.dataVersion() != restored.dataVersion()) {
                 CityStatesMod.LOGGER.info("Upgraded simulation data from schema v{} to v{}",
                         onDisk.dataVersion(), restored.dataVersion());
@@ -142,6 +149,7 @@ public final class ServerSimulation {
             buildings = Buildings.empty();
             households = Households.empty();
             history = WorldHistory.empty();
+            endedPairs = EndedPairs.empty();
             CityStatesMod.LOGGER.error("Could not read persisted simulation data: {}", e.getMessage());
             CityStatesMod.LOGGER.error(
                     "Simulation will start fresh for this session and nothing will be written back, "
@@ -154,7 +162,7 @@ public final class ServerSimulation {
         SimulationRandom random = new SimulationRandom(restored.seed());
         SimulationContext context = new SimulationContext(
                 SimulationTime.ZERO, new MinecraftWorldView(server.overworld()), settlements, history, random,
-                persons, buildings, households);
+                persons, buildings, households, endedPairs);
 
         // The world's autonomous systems, registered here and nowhere else. All of them run on a
         // coarse cadence: subsistence drift once every ten days, building construction once per

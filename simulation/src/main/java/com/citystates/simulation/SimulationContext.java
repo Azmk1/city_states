@@ -5,6 +5,7 @@ import com.citystates.simulation.demography.DemographicSeam;
 import com.citystates.simulation.demography.DemographicTransition;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.EndedPairs;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
@@ -41,13 +42,15 @@ public final class SimulationContext {
     private final Buildings buildings;
     private final Households households;
     private final WorldHistory history;
+    private final EndedPairs endedPairs;
     private final SimulationRandom random;
     private final List<DemographicTransition> demographicProposals = new ArrayList<>();
     private final DemographicSeam demography;
     private SimulationTime time;
 
     public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
-            SimulationRandom random, Persons persons, Buildings buildings, Households households) {
+            SimulationRandom random, Persons persons, Buildings buildings, Households households,
+            EndedPairs endedPairs) {
         this.time = Objects.requireNonNull(time, "time");
         this.world = Objects.requireNonNull(world, "world");
         this.settlements = Objects.requireNonNull(settlements, "settlements");
@@ -55,12 +58,27 @@ public final class SimulationContext {
         this.buildings = Objects.requireNonNull(buildings, "buildings");
         this.households = Objects.requireNonNull(households, "households");
         this.history = Objects.requireNonNull(history, "history");
+        this.endedPairs = Objects.requireNonNull(endedPairs, "endedPairs");
         this.random = Objects.requireNonNull(random, "random");
         // The seam reads this context and appends to its proposal buffer, and it reads time through the
         // context rather than caching it, so a commit after the clock moved is dated at the new tick.
         // Handing `this` to it during construction is safe precisely because this class is final,
         // single-threaded and server-thread-only, and the seam does nothing until it is called.
         this.demography = new DemographicSeam(this, demographicProposals::add);
+    }
+
+    /**
+     * Compatibility constructor for a context that holds no ended pairs.
+     *
+     * <p>That is every simulation that never witnessed an end — a fresh world, a fixture, and an
+     * upgraded one whose relationships were never archived — so the honest default is the empty store
+     * rather than a fabricated record. A world that <i>has</i> ended pairs is built by the load path,
+     * which holds the restored store ({@code ServerSimulation}).
+     */
+    public SimulationContext(SimulationTime time, WorldView world, Settlements settlements, WorldHistory history,
+            SimulationRandom random, Persons persons, Buildings buildings, Households households) {
+        this(time, world, settlements, history, random, persons, buildings, households,
+                EndedPairs.empty());
     }
 
     /** Compatibility constructor for simulations that do not own households. */
@@ -151,6 +169,20 @@ public final class SimulationContext {
      */
     public WorldHistory history() {
         return history;
+    }
+
+    /**
+     * The pairs that have ended.
+     *
+     * <p>State like the rest, and reachable by the same rule: it is appended to by the canonical death
+     * transition (which stages the record inside the death batch's one publication) and read by
+     * nothing on a hot path, so no subsystem is registered for it and none needs it while ticking.
+     * A current pair is still {@code Person.canonicalSpouse}; this is the other state of the same
+     * concept — a pair whose members are not both alive
+     * ({@code docs/adr/0054-relationship-lifecycle.md}).
+     */
+    public EndedPairs endedPairs() {
+        return endedPairs;
     }
 
     /**

@@ -1,7 +1,14 @@
 package com.citystates.simulation.data;
 
+import com.citystates.simulation.person.EndedPair;
+import com.citystates.simulation.person.Person;
+import com.citystates.simulation.person.PersonId;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Upgrades persisted simulation data from older schemas to {@link SimulationData#CURRENT_VERSION}.
@@ -66,6 +73,14 @@ import java.util.Objects;
  *   <li><b>Never discard data.</b> A step must not drop a field it did not create, even if it looks
  *       impossible for the old schema to have contained it.
  * </ol>
+ *
+ * <p><b>One step re-represents truth rather than stamping, and it is worth naming here.</b> Schema 24
+ * splits one field's overloaded meaning in two: a canonical spouse link becomes <i>a pair whose members
+ * are both alive</i>, and a link with a dead endpoint becomes an archived, <b>undated</b> ended pair with
+ * the link cleared ({@link #archiveEndedPairs}). That is not an exception to either rule above — it
+ * manufactures nothing and discards nothing, it says the same fact in two places instead of one — but it
+ * is the reason a step here can rewrite a record at all, and the reason the change it makes to behaviour
+ * (a survivor becomes available) is stated as part of the slice rather than discovered later.
  *
  * <p>The alternative — version-aware decoding with one codec per schema — would let a step do
  * transformative work, at the cost of moving schema knowledge into the codec and multiplying the
@@ -175,7 +190,13 @@ public final class SimulationDataMigrations {
             // invented. The absence the new schema can express is one only a caller can state. See
             // `docs/adr/0041-name-and-identity-label-semantics.md` and
             // `docs/adr/0048-fresh-world-bootstrap.md`.
-            Map.entry(22, data -> stampAs(23, data)));
+            Map.entry(22, data -> stampAs(23, data)),
+            // Schema 24 is the one step in this table that changes relationship state rather than
+            // stamping, and it is the only one that could not be done while the document was being
+            // decoded: the change needs a whole people list at once, because whether a link is a
+            // current pair or one that is over is a fact about *both* of its endpoints. It invents
+            // nothing (see archiveEndedPairs) and it writes no history.
+            Map.entry(23, SimulationDataMigrations::archiveEndedPairs));
 
     private SimulationDataMigrations() {
     }
@@ -185,11 +206,81 @@ public final class SimulationDataMigrations {
         return migrate(data, STEPS, SimulationData.CURRENT_VERSION);
     }
 
-    /** Records that the document is now written in {@code version}, changing nothing else. */
+    /**
+     * Records that the document is now written in {@code version}, changing nothing else.
+     *
+     * <p>Every field a document holds travels through here, including the ones this step did not
+     * create: a step that dropped a list it had no opinion about would be the "never discard data" rule
+     * broken by the one function the whole chain is written in terms of.
+     */
     private static SimulationData stampAs(int version, SimulationData data) {
-        return new SimulationData(
-                version, data.tick(), data.seed(), data.settlements(), data.people(), data.buildings(),
-                data.households(), data.history());
+        return new SimulationData(version, data.tick(), data.seed(), data.settlements(), data.people(),
+                data.buildings(), data.households(), data.history(), data.endedPairs());
+    }
+
+    /**
+     * The schema 23 → 24 step: a pair whose members are both alive is still current, and a pair with a
+     * dead endpoint has <b>ended</b>.
+     *
+     * <p><b>The rule, and it is one rule with two outcomes.</b> One pass over the people, in creation
+     * order, looking at the endpoint that carries the link. If both endpoints are alive the link is
+     * left <b>exactly as it is</b> — nothing about that pair has changed, and no record is written for
+     * it. If either endpoint is dead then the pair is over: one {@link EndedPair} is appended and the
+     * link is cleared. Which endpoint the link lives on decides nothing: the lower id carries it
+     * whether that person is the one who died or the one who survived, and reading lifecycle from
+     * storage orientation would be reading a storage detail as a fact.
+     *
+     * <p><b>No end tick, and that is an answer rather than an omission.</b> {@code Person} carries no
+     * death tick — death sets {@code alive} to false and writes a {@code PersonDied} fact at the tick it
+     * happened, and that tick belongs to the history owner. This model does not replay history to
+     * reconstruct canonical relationship state, so the alternatives were all fabrications: the current
+     * clock, the younger endpoint's adulthood, the first child's birth, the file's own metadata. Every
+     * record this step writes says <i>the pair is over and the model does not know when it ended</i>,
+     * and every end the simulation commits from here on is dated.
+     *
+     * <p><b>What it does not do.</b> It writes no fact, no household, no settlement, no identity, no
+     * name, no birth time and no death: history comes out unchanged, because a migration changes the
+     * representation of truth that was already recorded rather than recording events nobody observed.
+     * It consumes no {@code PersonId}.
+     *
+     * <p><b>And it has one deliberate second effect, which is the slice's whole point.</b> A cleared link
+     * is what makes a survivor available to the pairing rule: the moment such a world loads, its widows
+     * are candidates again at the next annual boundary, through the rule exactly as it is written. That
+     * cannot be separated from the representation — "ended" and "no current link" are the same
+     * statement — and
+     * {@code docs/adr/0054-relationship-lifecycle.md} §12 says so rather than presenting it later as a
+     * side effect.
+     *
+     * @throws IllegalArgumentException if a link names somebody the people list does not hold, which is
+     *     a document that already disagrees with itself rather than a state to repair
+     */
+    private static SimulationData archiveEndedPairs(SimulationData data) {
+        Map<PersonId, Person> byId = new LinkedHashMap<>();
+        for (Person person : data.people()) {
+            byId.put(person.id(), person);
+        }
+        List<Person> carried = new ArrayList<>(data.people().size());
+        List<EndedPair> archived = new ArrayList<>(data.endedPairs());
+        for (Person owner : data.people()) {
+            Optional<PersonId> partnerId = owner.canonicalSpouse();
+            if (partnerId.isEmpty()) {
+                carried.add(owner);
+                continue;
+            }
+            Person partner = byId.get(partnerId.orElseThrow());
+            if (partner == null) {
+                throw new IllegalArgumentException("person " + owner.id().value()
+                        + " names a spouse who is not in the people list");
+            }
+            if (owner.alive() && partner.alive()) {
+                carried.add(owner);
+                continue;
+            }
+            archived.add(new EndedPair(owner.id(), partner.id(), Optional.empty()));
+            carried.add(owner.withoutCurrentPair());
+        }
+        return new SimulationData(24, data.tick(), data.seed(), data.settlements(), carried,
+                data.buildings(), data.households(), data.history(), archived);
     }
 
     /**

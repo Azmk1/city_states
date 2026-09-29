@@ -16,8 +16,11 @@ import java.util.Optional;
  *
  * <p>Kinship is also logical state: a person carries up to two parent ids in assignment order, and
  * only the lower-id endpoint carries a spouse id. {@link Persons#spouseOf(PersonId)} derives the
- * same spouse from either endpoint. Neither relation depends on life state, household membership,
- * a physical entity or a location.
+ * same spouse from either endpoint. The two relations age differently, and that is deliberate: a
+ * parent id is a fact about the past and is never cleared, while the spouse id means a <b>current
+ * pair</b> — a pair whose two members are both alive — so a partner's death ends it and clears it,
+ * and the relationship that ended is kept as one {@link EndedPair} beside the people. Neither
+ * relation depends on household membership, a physical entity or a location.
  *
  * <p>Temporal identity is derived: a person may have a known {@code birthAt}, a point on the
  * simulation clock. Nothing stores an age and nothing ages a person —
@@ -74,7 +77,8 @@ import java.util.Optional;
  * @param projectionEpoch monotonically increasing projection generation; zero before first use
  * @param projectionActive whether the current projection generation may be materialized
  * @param parents parent ids, in the order assigned; at most two
- * @param canonicalSpouse the spouse id only when this person has the lower id in the pair
+ * @param canonicalSpouse the spouse id only when this person has the lower id in the pair, and only
+ *     while that pair is current — a pair whose members are both alive
  * @param birthAt the logical time this person was born, when it is known; never an age
  * @param location the logical settlement or household-home reference; never a position
  * @param occupation the role this person holds, and the building they hold it at when they have one
@@ -241,6 +245,29 @@ public record Person(
         Objects.requireNonNull(spouse, "spouse");
         return new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
                 parents, Optional.of(spouse), birthAt, location, occupation, biologicalSex);
+    }
+
+    /**
+     * Returns this same identity with <b>no current pair</b> — the record an ended pair leaves.
+     *
+     * <p><b>This is a lifecycle transition, not a way to unpair somebody.</b> There is no operation
+     * that ends a pair by hand: under this version the only cause is a partner's death, and the two
+     * callers are the canonical death transition (which stages it inside the death batch's one
+     * publication, whether the endpoint that carries the link is the person dying or the survivor)
+     * and the schema 23 → 24 migration (which archives every link a dead endpoint has already ended).
+     * It is public because those two live in different packages and the alternative — every caller
+     * rebuilding a twelve-component record by hand — is a field list that drifts the next time this
+     * record gains a component. It changes nothing else: same id, same name, same settlement, same
+     * liveness, same projection history, same parents, same birth time, same location, same
+     * occupation, same recorded biology.
+     *
+     * <p>Idempotent, and empty when there was nothing to remove, so a caller cannot tell a person who
+     * was never paired from one whose link this already cleared by looking at the result.
+     */
+    public Person withoutCurrentPair() {
+        return canonicalSpouse.isEmpty() ? this
+                : new Person(id, name, settlementId, alive, projectionEpoch, projectionActive,
+                        parents, Optional.empty(), birthAt, location, occupation, biologicalSex);
     }
 
     /** Returns this same identity at a validated semantic location. */

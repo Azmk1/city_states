@@ -8,6 +8,7 @@ import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.SettlementFounded;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
+import com.citystates.simulation.person.EndedPair;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
@@ -49,10 +50,11 @@ import java.util.Set;
  * @param buildings every logical building in the world, with any projection progress
  * @param households every logical household in the world, with its members and its home
  * @param history every recorded historical fact, oldest first
+ * @param endedPairs every pair the model has seen end, in the order the ends were committed
  */
 public record SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
         List<Person> people, List<Building> buildings, List<Household> households,
-        List<HistoricalFact> history) {
+        List<HistoricalFact> history, List<EndedPair> endedPairs) {
 
     /**
      * The seed given to a world that has never had one: a brand new world, and every world
@@ -119,9 +121,16 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       settlement identity — see {@code docs/adr/0004-settlements.md} — and a world that begins
      *       without a name for the place it begins in can now say so instead of manufacturing a
      *       label; see {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     *   <li><b>24</b> — adds the list of <b>pairs that have ended</b>. A canonical spouse link now
+     *       means a pair whose two members are both alive, so a link with a dead endpoint is not
+     *       current state: it is archived as one {@link EndedPair} and cleared, which is what makes a
+     *       survivor available to the pairing rule again. The end tick is <b>absent</b> for every
+     *       migrated pair, because a person's death tick lives in the {@code PersonDied} fact rather
+     *       than on the person, and this model does not replay history to reconstruct canonical
+     *       relationship state — see {@code docs/adr/0054-relationship-lifecycle.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 23;
+    public static final int CURRENT_VERSION = 24;
 
     public SimulationData {
         if (tick < 0L) {
@@ -132,6 +141,7 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         Objects.requireNonNull(buildings, "buildings");
         Objects.requireNonNull(households, "households");
         Objects.requireNonNull(history, "history");
+        Objects.requireNonNull(endedPairs, "endedPairs");
         // Defensive copies: reject null elements and make the data immune to later mutation of the
         // caller's lists, which matters because save data is handed to the game's own writer.
         settlements = List.copyOf(settlements);
@@ -139,6 +149,7 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         buildings = List.copyOf(buildings);
         households = List.copyOf(households);
         history = List.copyOf(history);
+        endedPairs = List.copyOf(endedPairs);
 
         Set<SettlementId> settlementIds = new HashSet<>();
         for (Settlement settlement : settlements) {
@@ -190,6 +201,78 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         checkPersonLocations(people, personOwners, householdsById, memberOf, buildingOwners);
         checkOccupations(people, personOwners, buildingOwners);
         checkHistory(history, peopleById);
+        checkRelationships(dataVersion, peopleById, endedPairs, tick);
+    }
+
+    /**
+     * Rejects relationship state that cannot describe one consistent world.
+     *
+     * <p><b>Three families of rule live here.</b> The first is the store's own identity rule: an
+     * ended pair names two people this document holds, and it names them <b>once</b>, because under
+     * this version the same two people cannot pair again — one of them is dead — so a second record
+     * for one pair is a document the model cannot have produced. The second is the boundary between
+     * the two states of one concept: <b>a pair is either current or ended and never both.</b> A file
+     * where the surviving link is still in place beside its own ended record would be a world that
+     * cannot answer "is A paired to B" — the exact overload schema 24 exists to remove — so it is
+     * refused rather than resolved in either direction.
+     *
+     * <p><b>The third is what "current" now means, and it is the rule that makes the split a fact
+     * rather than a convention.</b> A current link is a pair whose two members are <b>both alive</b>,
+     * so a schema-24 document holding a link to a dead person is refused. Without this the overload
+     * could grow back: a death path that forgot to end a pair, or a writer that put a link back,
+     * would still load, and the pairing rule would again refuse a survivor for a partner who is in
+     * the ground. It is checked only at schema 24 and above on purpose — at 23 and below the same
+     * field meant the wider thing this schema is replacing, so a legacy file is read with the old
+     * meaning and then migrated, and holding it to the new rule while it is still in the old
+     * vocabulary would refuse the very files the migration exists to carry forward.
+     *
+     * <p>An end that is dated is also checked against the one thing this document knows about time:
+     * the clock it was written at. An end after that tick is a contradiction and the file is refused;
+     * an <b>undated</b> end is not a defect, it is a migrated one, and the model says so by omitting
+     * the field rather than by inventing a tick.
+     */
+    private static void checkRelationships(int dataVersion, Map<PersonId, Person> peopleById,
+            List<EndedPair> endedPairs, long tick) {
+        if (dataVersion >= 24) {
+            for (Person person : peopleById.values()) {
+                person.canonicalSpouse().map(peopleById::get).ifPresent(partner -> {
+                    if (!person.alive() || !partner.alive()) {
+                        throw new IllegalArgumentException("person " + person.id().value()
+                                + " is written as currently paired to " + partner.id().value()
+                                + ", and a current pair is a pair whose members are both alive: this"
+                                + " document should have archived that pair as ended");
+                    }
+                });
+            }
+        }
+        Set<PairKey> seen = new HashSet<>();
+        for (EndedPair ended : endedPairs) {
+            Person first = peopleById.get(ended.first());
+            Person second = peopleById.get(ended.second());
+            if (first == null || second == null) {
+                throw new IllegalArgumentException("an ended pair names missing person "
+                        + (first == null ? ended.first().value() : ended.second().value()));
+            }
+            if (!seen.add(new PairKey(ended.first().value(), ended.second().value()))) {
+                throw new IllegalArgumentException("pair " + ended.first().value() + ":"
+                        + ended.second().value() + " is recorded as ended more than once");
+            }
+            if (first.canonicalSpouse().filter(ended.second()::equals).isPresent()
+                    || second.canonicalSpouse().filter(ended.first()::equals).isPresent()) {
+                throw new IllegalArgumentException("pair " + ended.first().value() + ":"
+                        + ended.second().value() + " is recorded as both current and ended");
+            }
+            ended.endedAt().ifPresent(at -> {
+                if (at.tick() > tick) {
+                    throw new IllegalArgumentException("an ended pair records an end at tick " + at.tick()
+                            + " which is after the document's tick " + tick);
+                }
+            });
+        }
+    }
+
+    /** The canonical endpoint pair, which is the whole of an ended record's identity. */
+    private record PairKey(long first, long second) {
     }
 
     /**
@@ -406,22 +489,35 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         return memberOf;
     }
 
+    /**
+     * Compatibility constructor for data written before a pair could end; it holds no ended pairs.
+     *
+     * <p>That is a real shape rather than a hypothetical one: every schema at or before 23 recorded
+     * no end, and a document decoded from one has nothing to put here. A world with no ended pair is a
+     * complete, normal world — a young one, or one whose pairs none of which have ended.
+     */
+    public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
+            List<Person> people, List<Building> buildings, List<Household> households,
+            List<HistoricalFact> history) {
+        this(dataVersion, tick, seed, settlements, people, buildings, households, history, List.of());
+    }
+
     /** Compatibility constructor for pre-household data; it creates no households. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<Person> people, List<Building> buildings, List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, people, buildings, List.of(), history);
+        this(dataVersion, tick, seed, settlements, people, buildings, List.of(), history, List.of());
     }
 
     /** Compatibility constructor for pre-building data; it creates no buildings or households. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<Person> people, List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, people, List.of(), List.of(), history);
+        this(dataVersion, tick, seed, settlements, people, List.of(), List.of(), history, List.of());
     }
 
     /** Compatibility constructor for pre-person simulation fixtures; it creates no people. */
     public SimulationData(int dataVersion, long tick, long seed, List<Settlement> settlements,
             List<HistoricalFact> history) {
-        this(dataVersion, tick, seed, settlements, List.of(), List.of(), List.of(), history);
+        this(dataVersion, tick, seed, settlements, List.of(), List.of(), List.of(), history, List.of());
     }
 
     /**
@@ -437,13 +533,13 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      */
     public static SimulationData fresh() {
         return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of(),
-                List.of(), List.of());
+                List.of(), List.of(), List.of());
     }
 
     /** The same data at a different tick, preserving the schema version, seed and everything else. */
     public SimulationData withTick(long newTick) {
         return new SimulationData(dataVersion, newTick, seed, settlements, people, buildings, households,
-                history);
+                history, endedPairs);
     }
 
     /** Whether this data is already written in the schema this build produces. */

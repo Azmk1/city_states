@@ -478,7 +478,8 @@ class PersonCohortTest {
     private static SimulationData document(WorldSimulation simulation, List<Person> people) {
         return new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
                 simulation.randomSeed(), simulation.settlements().all(), people,
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+                simulation.buildings().all(), simulation.households().all(), simulation.history().all(),
+                simulation.endedPairs());
     }
 
     /** A world rebuilt from a stored document, which is the load path itself. */
@@ -495,7 +496,8 @@ class PersonCohortTest {
                         new SimulationRandom(migrated.seed()),
                         Persons.restore(migrated.people()),
                         Buildings.restore(migrated.buildings()),
-                        Households.restore(migrated.households())),
+                        Households.restore(migrated.households()),
+                        EndedPairs.restore(migrated.endedPairs())),
                 List.of());
     }
 }

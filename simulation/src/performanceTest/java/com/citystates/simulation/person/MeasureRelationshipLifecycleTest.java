@@ -13,6 +13,8 @@ import com.citystates.simulation.WorldSimulation;
 import com.citystates.simulation.WorldView;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
+import com.citystates.simulation.data.SimulationData;
+import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.demography.MortalitySubsystem;
 import com.citystates.simulation.history.HistoricalFact;
@@ -20,96 +22,86 @@ import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
-import com.citystates.simulation.person.RelationshipLifecycleResearch.EndedPair;
-import com.citystates.simulation.person.RelationshipLifecycleResearch.EndedPairs;
-import com.citystates.simulation.person.RelationshipLifecycleResearch.Migration;
-import com.citystates.simulation.person.RelationshipLifecycleResearch.Projection;
 import com.citystates.simulation.settlement.FoodProductionSubsystem;
 import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
+import com.citystates.simulation.settlement.Settlement;
+import com.citystates.simulation.settlement.SettlementId;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 
 /**
- * What a relationship lifecycle would cost, measured rather than assumed, at the scales this model has
- * to answer for.
+ * What the relationship lifecycle this model <b>has</b> costs, and what a century of it does.
  *
- * <p><b>The question these numbers answer.</b> {@code Person.canonicalSpouse} carries two meanings
- * today: the <i>current</i> pair, which is what Fertility V1 and Pairing V1 read it as, and — because
- * nothing in the model removes a link — the <i>only</i> pair a person will ever have. A survivor whose
- * partner has died therefore keeps a link to a dead person and is permanently unavailable to the rule
- * B1.3 registered. B1.4's first job is to say what "this pair has ended" is, and this harness measures
- * the shape the R&amp;D proposes ({@link RelationshipLifecycleResearch}) beside the two shapes it
- * rejects, so the choice is made on evidence rather than on generality.
+ * <p><b>This harness used to measure a prototype, and it now measures production.</b> B1.4.1's
+ * research model lived in {@code RelationshipLifecycleResearch} and this file measured it beside the
+ * two shapes it rejected; B1.4.2 built it, so the prototype is gone and the numbers below come from
+ * {@link EndedPair}, {@link EndedPairs}, {@link Persons#recordDeathsBatch} and
+ * {@link SimulationDataMigrations} themselves. The rejected shapes are still measured, because
+ * {@code docs/adr/0054-relationship-lifecycle.md} §7's table is a decision this harness has to keep
+ * reproducible.
+ *
+ * <p><b>The question these numbers answer.</b> {@code Person.canonicalSpouse} used to carry two
+ * meanings: the <i>current</i> pair, which is what Fertility V1 and Pairing V1 read it as, and —
+ * because nothing removed a link — the <i>only</i> pair a person would ever have. A survivor whose
+ * partner died therefore kept a link to a dead person and was permanently unavailable to the pairing
+ * rule. The lifecycle splits that one field into two states, and the columns that carry the claim are:
  *
  * <ul>
- *   <li><b>What a store of ended pairs costs</b> — the chosen flat list against a symmetric copy of the
- *       same records and against one container per person, because "how do you keep a history on an
- *       immutable record" is the decision with the multiplicative answer.
- *   <li><b>What the current-pair read still costs</b> — the two rules that read it are unchanged by this
- *       design, and this measures that they stay that way: a million identities, the derived index
- *       rebuilt, a million lookups from each side of a pair.
- *   <li><b>What ending <i>k</i> pairs costs</b> — the number that made B1.2 necessary: a window of ends
- *       must ride inside the publication the death batch already pays for, not add <i>k</i> rebuilds of
- *       the world.
- *   <li><b>What a migration would cost</b> — one pass over the people of 10,000, 100,000 and 1,000,000
- *       identities, splitting the links that are still current from the ones a dead endpoint has ended.
- *   <li><b>What a century of a lifecycle-aware world would offer</b> — a production century on the
- *       production composition, with the stranded survivors counted at 25, 50, 75 and 100 years and the
- *       pairs an enlarged availability would have proposed. It is an <i>availability projection</i> and
- *       not a simulated world, and it says so.
+ *   <li><b>The migration costs one pass over the people</b> — at 10,000, 100,000 and 1,000,000
+ *       identities, with a link mixture a schema 23 world could plausibly hold, and with the count of
+ *       undated records asserted to be <i>every</i> record: a migrated end has no tick and must not
+ *       acquire one.
+ *   <li><b>Ending pairs inside a death window is O(k) and not O(n)</b> — the shape B1.2 exists for. The
+ *       window pays one rebuild of the people whatever it kills, including the awkward case where the
+ *       survivor, not the corpse, is the record that has to be rewritten.
+ *   <li><b>The store is one flat list</b>, measured against a symmetric copy and against a container on
+ *       every identity, because "how do you keep a history on an immutable record" is the decision with
+ *       the multiplicative answer.
+ *   <li><b>A century of the registered composition, with the lifecycle in it</b> — and the column that
+ *       matters is {@code stale}, living people whose current link names a dead partner. Under the old
+ *       ontology that number <i>was</i> the live-pairs column, because every live pair ends by stranding
+ *       its survivor; it must now be zero at every boundary.
  * </ul>
  *
  * <p><b>Nothing here is a gate except the counts that catch a wrong world.</b> Durations and sizes are
- * printed; the assertions check that the fixture really held what a timing claims to have walked.
+ * printed; the assertions check that the fixture really held what a timing claims to have walked, and
+ * that the invariants the slice is about hold in the century.
  */
 class MeasureRelationshipLifecycleTest {
 
-    /** The store's own footprint, which needs no people at all: a record holds two ids and a tick. */
+    /** The store's own footprint. Each size holds half that many ends, i.e. two endpoints apiece. */
     private static final int[] STORE_SIZES = {100_000, 500_000, 1_000_000};
 
-    /** Where the migration and the pairing reads are measured. */
+    /** Where the migration, the death windows and the restore are measured. */
     private static final int[] SCALES = {10_000, 100_000, 1_000_000};
 
     /**
      * Windows of ends, from one to a volume larger than any single mortality window at this scale.
      *
      * <p>The one-end row is a single allocation sample and is read as one; the columns that carry the
-     * claim are per-end cost and per-end allocation not rising with <i>k</i>, which is what "O(k) and not
+     * claim are per-end cost and per-end allocation <i>not rising with k</i>, which is what "O(k) and not
      * O(n)" means on this workload.
      */
     private static final int[] END_COUNTS = {1, 100, 1_000, 10_000};
 
+    /** How many links in a hundred a schema 23 fixture has already ended by a death. */
+    private static final int DEAD_LINK_PERCENT = 10;
+
     private static final long[] SEEDS = {1L, 7L, 20_260_929L};
-    private static final int[] REPORT_YEARS = {25, 50, 75, 100};
+    private static final int[] REPORT_YEARS = {0, 25, 50, 75, 100};
     private static final long WINDOW_TICKS = PairingV1Policy.WINDOW_TICKS;
     private static final long WINDOWS_PER_YEAR = PairingV1Policy.WINDOWS_PER_YEAR;
-    private static final long ANNUAL_TICKS = PairingV1Policy.EVALUATION_WINDOW_TICKS;
+    private static final int CENTURY = (int) (WINDOWS_PER_YEAR * 100L);
     private static final WorldPosition POSITION = WorldPosition.overworld(-64, 96);
-
-    /** A fixture link points at this offset instead of the id above it, which is dead at that offset. */
-    private static final long DEAD_PARTNER_OFFSET = 3L;
-
-    /**
-     * One link in ten names a dead partner, which is the legacy mixture a migration would meet.
-     *
-     * <p>The fixture links the ids that are two modulo five, so an owner travels this fast and only one
-     * of those ids in ten is two modulo fifty: the modulus is stated on the owner pattern the fixture
-     * already has rather than on a second pattern invented here.
-     */
-    private static final long DEAD_PARTNER_OWNER_MODULUS = 50L;
-
-    /** How many links the pattern above makes name a dead partner: one in ten of them. */
-    private static final long DEAD_PARTNER_LINK_DIVISOR = 10L;
+    private static final int ROUNDS = 5;
 
     private static final WorldView NO_WORLD = new WorldView() {
 
@@ -124,482 +116,477 @@ class MeasureRelationshipLifecycleTest {
         }
     };
 
+    // ------------------------------------------------------------------------------------------
+    // The store, against the two shapes it beat
+    // ------------------------------------------------------------------------------------------
+
     /**
-     * What keeping an ended pair costs, three ways, with no people in the measurement at all.
+     * What a store of ended pairs costs, in the three shapes production can actually be in and in the
+     * shape that was rejected.
      *
-     * <p><b>Only the store is measured, and the ids are built outside the measured region</b>, so the
-     * difference between the three columns is the shape and not the identities they name. The three are
-     * the proposal and the two rejected alternatives:
+     * <p><b>The three flat columns differ in what the record OWNS, which is the whole of the difference
+     * between this table and ADR-0054's.</b> The R&amp;D built its id objects <i>outside</i> the measured
+     * region and left every record undated, so its 29–32 B/record was the record and its slot and
+     * nothing else. Both production paths are at least as cheap as that for the ids — a death hands the
+     * archive the very {@code PersonId} objects the people already hold, and the migration hands it the
+     * ids out of the link it is clearing — but every end the simulation commits also carries a
+     * {@code SimulationTime}, and a fixture that allocates fresh ids inside the measured region pays for
+     * two more objects per record. All three are real and all three are recorded, because the first
+     * version of this table measured only the third and read the difference as a regression.
      *
-     * <ul>
-     *   <li><b>flat</b> — one ordered list, one record per ended pair, which is what {@link EndedPairs}
-     *       is: <i>m</i> records for <i>m</i> ends.
-     *   <li><b>symmetric</b> — the same records held at <i>both</i> endpoints, which is how a history is
-     *       naively written and is two copies of one fact free to disagree after a partial write.
-     *   <li><b>per-person</b> — one list on every identity, which is what a {@code pastSpouses}
-     *       component on {@code Person} would cost: a container on all <i>n</i> identities whether or
-     *       not they ever held a pair, plus the records.
-     * </ul>
-     *
-     * <p><b>Methodology and its limits.</b> Footprint is the process's used heap after settling it, read
-     * immediately before and after one structure and nothing else — the only retained-size measurement a
-     * test process can take without a size-instrumentation library, with the usual caveats: it includes
-     * whatever the allocator and the collector retained and it is specific to this JVM and heap. Each
-     * shape is built <b>twice</b>: a warm-up build that is dropped, so the previous shape's garbage is
-     * retired before the reading rather than collected during it, and then the measured build, which the
-     * caller keeps alive to the second reading. Without the warm-up a later shape reads low — the shape
-     * before it is collected inside the measurement window — and the first attempt at this table showed a
-     * per-person column of <i>minus</i> nine mebibytes at half a million ends, which is a number that
-     * cannot mean anything.
+     * <p><b>Every shape is built before anything is measured and held at the same time as the others</b>,
+     * so no earlier shape can be collected inside a later shape's window: the first version of this table
+     * reported a negative number for one column because it measured one shape at a time and the collector
+     * ran in between.
      */
     @Test
-    void measureWhatAnEndedPairStoreCosts() {
+    void aStoreOfEndedPairsCostsWhatTheChosenFlatListCosts() {
         System.out.printf(Locale.ROOT,
-                "%n=== B1.4.1: what a store of ended pairs costs, three ways ===%n"
-                        + "nothing but the store is measured: the ids it names are built outside the"
-                        + " measured region, so the columns differ by shape and not by identity.%n%n");
-        System.out.printf(Locale.ROOT, "%12s %10s %12s %10s %10s %10s%n",
-                "ends", "flat MiB", "flat B/rec", "symmetric", "per-person", "B/rec/side");
-        for (int ends : STORE_SIZES) {
-            // The ids are built here, outside every measured region, so each column is the shape and
-            // nothing else. Built inside a shape, the identity objects would be charged to the store.
-            List<PersonId> ids = ids(ends);
-            long perPerson = measured(() -> perPersonShape(ids, ends));
-            long symmetric = measured(() -> symmetricShape(ids, ends));
-            long flat = measured(() -> flatShape(ids, ends));
-            System.out.printf(Locale.ROOT, "%12d %10s %12.0f %10s %10s %10.0f%n",
-                    ends, mebibytes(flat), (double) flat / ends, mebibytes(symmetric),
-                    mebibytes(perPerson), (double) symmetric / ends);
-            // A store that cost more than a fixed number of bytes per record would be a different
-            // design wearing this one's name, which is what the assertion catches.
-            assertTrue(flat < (long) ends * 128L,
-                    "an ended pair cost more than 128 bytes to keep: " + flat + " for " + ends);
-            assertTrue(symmetric > flat, "the symmetric copy must cost more than the canonical one");
-            assertTrue(perPerson > flat,
-                    "one container per person must cost more than one record per ended pair");
-        }
-        System.out.printf(Locale.ROOT,
-                "  read honestly: `symmetric` is the same fact written twice, which is the failure"
-                        + " ADR-0015 exists to prevent, and `per-person` is a container on every"
-                        + " identity whether or not it ever held a pair — so the flat store is chosen"
-                        + " for more than its size.%n%n");
-    }
+                "%n=== B1.4.2: the ended-pair store, and the shape it beat ===%n"
+                        + "one record per ended pair in every flat column. \\\"shared ids/undated\\\" is the"
+                        + " migration's shape and ADR-0054's method (ids built outside the window, no end"
+                        + " tick); \\\"shared ids/dated\\\" is the runtime shape, where the ids are ones the"
+                        + " world already holds and every end is dated; \\\"owned ids/dated\\\" is the"
+                        + " counterfactual, and what this harness measured first. The container column also"
+                        + " holds one list per identity, which is what a pastSpouses component on Person"
+                        + " would cost.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %10s %14s %14s %14s %14s%n",
+                "identities", "ends", "shared/und", "shared/dated", "owned/dated", "container");
+        for (int identities : STORE_SIZES) {
+            int ends = identities / 2;
+            List<PersonId> ids = pairIds(ends);
+            List<Supplier<Object>> shapes = List.of(
+                    () -> sharedIdStore(ids, ends, false),
+                    () -> sharedIdStore(ids, ends, true),
+                    () -> ownedIdStore(ends),
+                    () -> perPersonContainer(identities, ends));
 
-    /**
-     * The current-pair read and the migration at the target scale, and what ending <i>k</i> pairs costs
-     * there.
-     *
-     * <p><b>The reads are unchanged by this design, and that is the claim being checked.</b> Pairing V1
-     * asks whether a person holds a link and Fertility V1 walks the links themselves, both on paths that
-     * run over every living person; the lifecycle adds no second lookup to either, because a current
-     * pair is still one field on one endpoint with a derived index beside it. So this measures the same
-     * read at a million identities, with that index rebuilt from the record on load.
-     *
-     * <p><b>The ends are staged, not committed.</b> No production operation ends a pair yet, so what is
-     * measured is the work an ending would add to a death commit: build the record that no longer holds
-     * the link, append one ended record. It must be <i>k</i> and not <i>n</i>, and the death batch it
-     * would ride inside is measured beside it because that publication already exists. The store's
-     * duplicate check is a whole-store {@code validate()}, not a scan before each append, because the
-     * first version of this measurement showed exactly what a scan costs: 5.6 µs per end at a hundred
-     * ends against 26.9 µs at a thousand, which is the quadratic commit shape three slices have now
-     * refused.
-     */
-    @Test
-    void measureCurrentPairReadsAndTheEndOfKPairsAtTheTargetScale() {
-        List<Person> people = linkedFixture(1_000_000);
-        long links = people.stream().filter(person -> person.canonicalSpouse().isPresent()).count();
-        System.out.printf(Locale.ROOT,
-                "%n=== B1.4.1: a million identities, %d current links, %d of them naming a dead"
-                        + " partner ===%n%n",
-                links, links / DEAD_PARTNER_LINK_DIVISOR);
-
-        long beforeRestore = System.nanoTime();
-        Persons persons = Persons.restore(people);
-        long restoreNanos = System.nanoTime() - beforeRestore;
-        System.out.printf(Locale.ROOT, "restore (record validation + derived index): %.1f ms%n",
-                restoreNanos / 1e6);
-
-        long ownerNanos = 0L;
-        long otherNanos = 0L;
-        int found = 0;
-        for (Person person : persons.all()) {
-            if (person.canonicalSpouse().isEmpty()) {
-                continue;
+            // Every shape is built once and every build stays reachable for the whole row, so a later
+            // measurement cannot be paid for by an earlier shape's collection.
+            List<Object> held = new ArrayList<>(shapes.size() + 1);
+            for (Supplier<Object> shape : shapes) {
+                held.add(warmAndHold(shape));
             }
-            long start = System.nanoTime();
-            Optional<PersonId> partner = persons.spouseOf(person.id());
-            ownerNanos += System.nanoTime() - start;
-            long other = System.nanoTime();
-            Optional<PersonId> back = persons.spouseOf(partner.orElseThrow());
-            otherNanos += System.nanoTime() - other;
-            if (back.isPresent() && back.orElseThrow().equals(person.id())) {
-                found++;
+            long[] bytes = new long[shapes.size()];
+            for (int index = 0; index < shapes.size(); index++) {
+                bytes[index] = retainedBytes(shapes.get(index));
             }
+
+            assertEquals(ends, ((EndedPairs) held.get(0)).size(), "the flat store holds half as many"
+                    + " records as there are identities");
+            assertEquals(identities, ((Map<?, ?>) held.get(3)).size(),
+                    "the container shape holds a list per identity, which is the whole of its cost");
+            System.out.printf(Locale.ROOT, "%10d %10d %11s %11s %11s %11s%n", identities, ends,
+                    mebibytes(bytes[0]), mebibytes(bytes[1]), mebibytes(bytes[2]), mebibytes(bytes[3]));
+            System.out.printf(Locale.ROOT, "%10s %10s %11.1f %11.1f %11.1f %11.1f%n", "", "bytes/record",
+                    (double) bytes[0] / ends, (double) bytes[1] / ends, (double) bytes[2] / ends,
+                    (double) bytes[3] / ends);
+            assertTrue((double) bytes[0] / ends < 64.0,
+                    "an undated record over ids the world already holds costs tens of bytes, which is"
+                            + " ADR-0054's shape: 29-32 B/record there, and this reproduces it rather than"
+                            + " contradicting it");
+            assertTrue(bytes[1] < bytes[2], "and a store that allocates its own ids pays for them: the"
+                    + " delta between the two dated columns is two PersonId objects per record and not"
+                    + " anything the store added");
+            assertTrue((double) bytes[1] / ends < 128.0,
+                    "the runtime record — the ids the world already holds, plus the end tick every"
+                            + " committed end carries — is still tens of bytes, not hundreds");
+            assertTrue(bytes[1] < bytes[3], "and the flat store is smaller than one list per identity,"
+                    + " which is the shape that was rejected");
         }
-        System.out.printf(Locale.ROOT,
-                "spouseOf from the owning endpoint: %.3f us/read over %d reads; from the derived"
-                        + " endpoint: %.3f us/read; %d pairs answered both ways round%n",
-                ownerNanos / 1e3 / links, links, otherNanos / 1e3 / links, found);
-        assertEquals(links, found, "every link must answer from both endpoints");
-
-        // One unmeasured rehearsal of the same work, so the smallest window is not charged for a cold
-        // JIT and a first allocation: without it the one-end row read 248 us/end against 1.4 us/end at
-        // a thousand, which is a number about the harness rather than about the design.
-        stageEnds(persons, firstLivingLinks(persons, 100).subList(0, 100));
-
-        for (int ends : END_COUNTS) {
-            List<PersonId> owners = firstLivingLinks(persons, ends);
-            List<PersonId> partners = new ArrayList<>(ends);
-            for (PersonId owner : owners) {
-                partners.add(persons.spouseOf(owner).orElseThrow());
-            }
-            long allocationBefore = allocatedBytes();
-            long start = System.nanoTime();
-            EndedPairs store = new EndedPairs();
-            List<Person> survivors = new ArrayList<>(ends);
-            for (int index = 0; index < ends; index++) {
-                Person owner = persons.find(owners.get(index)).orElseThrow();
-                survivors.add(RelationshipLifecycleResearch.withoutCurrentPair(owner));
-                store.record(owners.get(index), partners.get(index), Optional.empty());
-            }
-            store.validate();
-            long stageNanos = System.nanoTime() - start;
-            long staged = allocatedBytes() - allocationBefore;
-            assertEquals(ends, store.size(), "one record per end");
-            assertEquals(ends, survivors.size());
-            System.out.printf(Locale.ROOT,
-                    "end %5d pairs: staged in %.3f ms (%.1f us/end), %.0f B/end; the publication it"
-                            + " rides in is the death batch below%n",
-                    ends, stageNanos / 1e6, stageNanos / 1e3 / ends, (double) staged / ends);
-        }
-
-        List<PersonId> doomed = firstLivingLinks(persons, 100);
-        long start = System.nanoTime();
-        List<Person> dead = persons.recordDeathsBatch(doomed);
-        long nanos = System.nanoTime() - start;
-        assertEquals(100, dead.size());
-        System.out.printf(Locale.ROOT,
-                "recordDeathsBatch of 100 at a million identities: %.1f ms (%.2f ms/death), one"
-                        + " rebuild of the people%n%n",
-                nanos / 1e6, nanos / 1e6 / 100.0);
     }
 
-    /** What a migration of the current schema would do, at three scales. */
-    @Test
-    void measureTheMigrationProbe() {
-        System.out.printf(Locale.ROOT,
-                "%n=== B1.4.1: what a migration would find and write, one pass over the people ===%n"
-                        + "a link whose two endpoints are alive is left exactly as it is; a link with a"
-                        + " dead endpoint becomes one ended record with no tick, because a save holds"
-                        + " no relationship time and the model does not invent one.%n%n");
-        System.out.printf(Locale.ROOT, "%12s %10s %10s %10s %10s %12s %10s%n",
-                "identities", "links", "current", "archived", "undated", "probe ms", "B/identity");
-        for (int size : SCALES) {
-            List<Person> people = linkedFixture(size);
-            long links = people.stream().filter(person -> person.canonicalSpouse().isPresent()).count();
-            long allocationBefore = allocatedBytes();
-            long start = System.nanoTime();
-            Migration migration = RelationshipLifecycleResearch.migrate(people);
-            long nanos = System.nanoTime() - start;
-            long allocated = allocatedBytes() - allocationBefore;
-            System.out.printf(Locale.ROOT, "%12d %10d %10d %10d %10d %12.1f %10.1f%n",
-                    size, links, migration.current(), migration.cleared(), migration.undated(),
-                    nanos / 1e6, (double) allocated / size);
-            assertEquals(links, migration.current() + migration.cleared(),
-                    "every link is either still current or archived, and none is dropped");
-            assertEquals(migration.cleared(), migration.records().size(),
-                    "one ended record per archived link");
-            assertEquals(migration.cleared(), migration.undated(),
-                    "a migration witnesses no end, so it dates none");
-        }
-        System.out.printf(Locale.ROOT,
-                "  read honestly: the archived column is the whole of the behaviour change. An ended"
-                        + " link cleared here is a survivor the registered pairing rule can reach at"
-                        + " its next annual boundary, because that rule's availability test is \"no"
-                        + " current link\" and nothing else.%n%n");
-    }
-
-    /**
-     * A century of a founded world on the production composition, with the stranded survivors counted
-     * and the pairs an enlarged availability would have offered.
-     *
-     * <p><b>This is a projection and not a simulated world.</b> The world runs exactly as it does today
-     * — the founding policy, the three Campaign A rules and the registered pairing rule — and at every
-     * annual boundary, after the real rule has committed, one extra pass asks the counterfactual
-     * question: if this person's ended link were already cleared, would this pair be a candidate, and
-     * would the same addressed draw form it? Nothing is committed, so the next boundary is projected
-     * against the world as it is rather than against the world plus this pass's pairs. The result is a
-     * bound on the pair formation a lifecycle would unlock, and the honest reading of it is
-     * <i>availability</i>: how much of the population the current ontology holds out of the pool.
-     *
-     * <p><b>The predicate is production's, with one clause reinterpreted</b>
-     * ({@link RelationshipLifecycleResearch#eligibleUnderLifecycle}), which is what keeps this from
-     * being a second, weaker rule: everything but the pair clause is
-     * {@link PairingV1Policy#whyNotEligible}'s own answer.
-     */
-    @Test
-    void projectACenturyOntoALifecycleThatEndsPairs() {
-        System.out.printf(Locale.ROOT,
-                "%n=== B1.4.1: a century of the production composition, with the stranded counted ===%n"
-                        + "`widows` are living people whose canonical link names a dead partner — the"
-                        + " population the current ontology holds permanently out of the pairing pool;"
-                        + " `avail` are the ones that same person would be with the ended link cleared;"
-                        + " `cand` is every candidate the enlarged pool produced at that boundary; `draws`"
-                        + " is the addressed draws at it and `projected` is the running total of those"
-                        + " draws over the century; `same-hh` is how many of that boundary's draws would"
-                        + " share a household. Each row is the first annual boundary at or after its"
-                        + " year, because a founded world's epoch is not a multiple of the rule's"
-                        + " interval and its boundaries therefore fall at a fixed offset inside the year.%n%n");
-        for (long seed : SEEDS) {
-            runProjectedCentury(seed);
-        }
-        System.out.printf(Locale.ROOT,
-                "  read honestly: this is an availability projection, not a century a lifecycle-aware"
-                        + " rule would produce — a pair formed in it would change the next boundary's"
-                        + " pool, and it cannot, because no production operation ends a pair yet. The"
-                        + " widowed column is the artifact and it grows: this model can form a"
-                        + " second-generation pair and can never form a second pair in one life. A rate"
-                        + " selected against a world where nobody remarries is a rate selected against"
-                        + " the wrong world, which is why that calibration is B1.4's own work and not"
-                        + " this slice's to inherit.%n%n");
-    }
-
-    /** One century of one founded world, reporting each checkpoint and the projected additions. */
-    private static void runProjectedCentury(long seed) {
-        WorldSimulation world = freshWorld(seed);
-        Set<Long> foundingLinks = canonicalLowerIds(world);
-        long projectedDraws = 0L;
-        long projectedCandidates = 0L;
-        System.out.printf(Locale.ROOT, "--- seed %d ---%n", seed);
-        System.out.printf(Locale.ROOT,
-                "%5s %8s %9s %7s %7s %6s %7s %7s %6s %6s %5s %6s %9s %9s%n",
-                "year", "living", "identities", "births", "deaths", "live", "widows", "avail",
-                "cand", "draws", "same", "proj-n", "proj-cand", "proj-draw");
-        int window = 0;
-        int nextReport = 0;
-        // One year past the last checkpoint, because the last annual boundary at or after year 100
-        // falls inside the year after it rather than at the century's own window.
-        while (window <= (REPORT_YEARS[REPORT_YEARS.length - 1] + 1L) * WINDOWS_PER_YEAR) {
-            if (window > 0) {
-                stepWindow(world);
-            }
-            long tick = world.tickCount();
-            // The annual boundary is the clock's business, not this harness's: the rule runs when the
-            // tick is a multiple of its declared interval, and the founded world's epoch is not a
-            // multiple of it, so the boundaries fall at a fixed offset inside each year rather than on
-            // the year's own window. That offset is why the checkpoint is "the first annual boundary at
-            // or after this year" and not "the window this year divides into".
-            if (tick % ANNUAL_TICKS == 0L) {
-                Projection projection = RelationshipLifecycleResearch.project(world.persons(),
-                        world.households(), new SimulationRandom(seed), tick,
-                        PairingV1Policy.PAIRING_HAZARD_NUMERATOR);
-                projectedDraws += projection.draws();
-                projectedCandidates += projection.candidates();
-                if (nextReport < REPORT_YEARS.length
-                        && window / WINDOWS_PER_YEAR >= REPORT_YEARS[nextReport]) {
-                    report(world, window, tick, projection, projectedDraws, projectedCandidates);
-                    nextReport++;
-                }
-            }
-            window++;
-        }
-        System.out.printf(Locale.ROOT,
-                "  the century holds %d pairs formed by the registered rule, and the widowed are still"
-                        + " carrying their links%n%n",
-                canonicalLowerIds(world).size() - foundingLinks.size());
-    }
-
-    private static void report(WorldSimulation world, int window, long tick, Projection projection,
-            long projectedDraws, long projectedCandidates) {
-        int year = (int) (window / WINDOWS_PER_YEAR);
-        long living = 0L;
-        long livePairs = 0L;
-        long widows = 0L;
-        long available = 0L;
-        for (Person person : world.persons().all()) {
-            if (!person.alive()) {
-                continue;
-            }
-            living++;
-            boolean ended = RelationshipLifecycleResearch.pairHasEnded(person, world.persons());
-            if (ended) {
-                widows++;
-                if (RelationshipLifecycleResearch.availableUnderLifecycle(person, world.persons(),
-                        tick)) {
-                    available++;
-                }
-                continue;
-            }
-            Optional<PersonId> partner = world.spouseOf(person.id());
-            if (partner.isPresent() && partner.orElseThrow().value() > person.id().value()
-                    && world.persons().find(partner.orElseThrow())
-                            .filter(stored -> stored.alive()).isPresent()) {
-                livePairs++;
-            }
-        }
-        System.out.printf(Locale.ROOT,
-                "%5d %8d %9d %7d %7d %6d %7d %7d %6d %6d %5d %6d %9d %9d%n",
-                year, living, world.persons().size(), facts(world, PersonBorn.class),
-                facts(world, PersonDied.class), livePairs, widows, available, projection.candidates(),
-                projection.draws(), projection.coResident(), projection.drawnEndpoints() / 2,
-                projectedCandidates, projectedDraws);
-    }
-
-    /** The lower id of every canonical link the world holds, which is one per pair. */
-    private static Set<Long> canonicalLowerIds(WorldSimulation world) {
-        Set<Long> lowerIds = new LinkedHashSet<>();
-        for (Person person : world.persons().all()) {
-            if (person.canonicalSpouse().isPresent()) {
-                lowerIds.add(person.id().value());
-            }
-        }
-        return lowerIds;
-    }
-
-    /**
-     * Records one end for each of these owners, which is the work an ending adds to a death commit:
-     * the survivor's record with no link, and one appended record. It writes to a store and a local
-     * list and commits nothing, because no production operation ends a pair yet.
-     */
-    private static long stageEnds(Persons persons, List<PersonId> owners) {
-        long allocationBefore = allocatedBytes();
-        long start = System.nanoTime();
-        EndedPairs store = new EndedPairs();
-        List<Person> survivors = new ArrayList<>(owners.size());
-        for (PersonId owner : owners) {
-            Person stored = persons.find(owner).orElseThrow();
-            survivors.add(RelationshipLifecycleResearch.withoutCurrentPair(stored));
-            store.record(owner, persons.spouseOf(owner).orElseThrow(), Optional.empty());
-        }
-        store.validate();
-        assertEquals(owners.size(), store.size());
-        assertEquals(owners.size(), survivors.size());
-        return allocatedBytes() - allocationBefore == 0L ? 0L : System.nanoTime() - start;
-    }
-
-    /** The fixture's own links, re-pointed so one in ten names a partner the fixture made dead. */
-    private static List<Person> linkedFixture(int size) {
-        List<Person> people = IdentityScaleFixture.detailed(size, 0L).people();
-        List<Person> linked = new ArrayList<>(people.size());
-        for (Person person : people) {
-            long id = person.id().value();
-            if (id % 5L != 2L) {
-                linked.add(person);
-                continue;
-            }
-            long partner = id % DEAD_PARTNER_OWNER_MODULUS == 2L ? id + DEAD_PARTNER_OFFSET : id + 1L;
-            linked.add(partner <= size ? person.withCanonicalSpouse(PersonId.of(partner)) : person);
-        }
-        return linked;
-    }
-
-    /** The first {@code count} living people who own a link, in creation order. */
-    private static List<PersonId> firstLivingLinks(Persons persons, int count) {
-        List<PersonId> owners = new ArrayList<>(count);
-        for (Person person : persons.all()) {
-            if (owners.size() == count) {
-                break;
-            }
-            if (person.alive() && person.canonicalSpouse().isPresent()) {
-                owners.add(person.id());
-            }
-        }
-        assertEquals(count, owners.size(), "the fixture did not hold enough links to sample");
-        return owners;
-    }
-
-    private static long facts(WorldSimulation world, Class<? extends HistoricalFact> type) {
-        long count = 0L;
-        for (HistoricalFact fact : world.history().all()) {
-            if (type.isInstance(fact)) {
-                count++;
-            }
-        }
-        return count;
-    }
-
-/**
-     * One shape's retained size, measured after a warm-up build of the same shape.
-     *
-     * <p>The warm-up exists so the previous shape cannot be collected inside this window, and the
-     * built value is held across the second reading so the allocator cannot retire it early.
-     */
-    private static long measured(Supplier<Object> shape) {
-        Object warmUp = shape.get();
-        assertTrue(warmUp != null, "a shape must be built to be measured");
-        long before = usedHeapAfterGc();
-        Object held = shape.get();
-        long used = usedHeapAfterGc() - before;
-        assertTrue(held != null, "a shape must be held across the reading");
-        return Math.max(0L, used);
-    }
-
-    private static Object flatShape(List<PersonId> ids, int ends) {
-        EndedPairs store = new EndedPairs();
-        for (int index = 0; index < ends; index++) {
-            store.record(ids.get(index), ids.get(index + ends), Optional.empty());
-        }
-        store.validate();
-        assertEquals(ends, store.size());
-        return store;
-    }
-
-    private static Object symmetricShape(List<PersonId> ids, int ends) {
-        Map<PersonId, List<EndedPair>> atBothEndpoints = new LinkedHashMap<>();
-        for (int index = 0; index < ends; index++) {
-            EndedPair record = new EndedPair(ids.get(index), ids.get(index + ends), Optional.empty());
-            atBothEndpoints.computeIfAbsent(record.first(), id -> new ArrayList<>()).add(record);
-            atBothEndpoints.computeIfAbsent(record.second(), id -> new ArrayList<>()).add(record);
-        }
-        assertEquals(2L * ends, totalRecords(atBothEndpoints));
-        return atBothEndpoints;
-    }
-
-    /**
-     * One container per identity holding the same number of records as the other two shapes.
-     *
-     * <p>That is what a {@code pastSpouses} component on {@code Person} would cost every world: the
-     * container exists on all <i>n</i> identities, whether or not the identity ever held a pair, and the
-     * records are on top of it. Holding the record count equal across the three columns is what makes
-     * them comparable — a first attempt gave this shape a fixed 200,000 records whatever the row, which
-     * compared two different worlds and read lower than the flat store at half a million ends.
-     */
-    private static Object perPersonShape(List<PersonId> ids, int ends) {
-        int people = 1_000_000;
-        List<List<EndedPair>> perPerson = new ArrayList<>(people);
-        for (int index = 0; index < people; index++) {
-            perPerson.add(index < ends
-                    ? List.of(new EndedPair(ids.get(index), ids.get(index + ends), Optional.empty()))
-                    : List.<EndedPair>of());
-        }
-        assertEquals(people, perPerson.size());
-        return perPerson;
-    }
-
-    private static long totalRecords(Map<PersonId, List<EndedPair>> map) {
-        long total = 0L;
-        for (List<EndedPair> records : map.values()) {
-            total += records.size();
-        }
-        return total;
-    }
-
-    /** Distinct ids for one measurement, built outside the measured region. */
-    private static List<PersonId> ids(int ends) {
-        List<PersonId> ids = new ArrayList<>(2 * ends);
-        for (long id = 1L; id <= 2L * ends; id++) {
+    /** Ids for {@code ends} pairs, built outside the measured region so a column differs by shape. */
+    private static List<PersonId> pairIds(int ends) {
+        List<PersonId> ids = new ArrayList<>(ends * 2);
+        for (long id = 1L; id <= ends * 2L; id++) {
             ids.add(PersonId.of(id));
         }
         return ids;
     }
 
-    /** A genuinely new world's beginning, on the composition a server runs. */
+    /**
+     * One record per pair over ids the world already holds, which is what both production paths write.
+     *
+     * @param dated whether each record carries the tick its end was witnessed at, which every committed
+     *     end does and no migrated one can
+     */
+    private static EndedPairs sharedIdStore(List<PersonId> ids, int ends, boolean dated) {
+        List<EndedPair> records = new ArrayList<>(ends);
+        for (int index = 0; index < ends; index++) {
+            records.add(new EndedPair(ids.get(index * 2), ids.get(index * 2 + 1),
+                    dated ? Optional.of(SimulationTime.of(index)) : Optional.empty()));
+        }
+        return EndedPairs.restore(records);
+    }
+
+    /** The same, with the store owning its ids too: the counterfactual column. */
+    private static EndedPairs ownedIdStore(int ends) {
+        return EndedPairs.restore(endedRecords(ends, 1L));
+    }
+
+    /** One container per identity, the shape a {@code pastSpouses} list on {@code Person} would be. */
+    private static Map<PersonId, List<EndedPair>> perPersonContainer(int identities, int ends) {
+        Map<PersonId, List<EndedPair>> byPerson = new LinkedHashMap<>(identities * 2);
+        long next = 1L;
+        while (byPerson.size() < identities) {
+            byPerson.put(PersonId.of(next++), new ArrayList<>(1));
+        }
+        for (EndedPair record : endedRecords(ends, 1L)) {
+            byPerson.get(record.first()).add(record);
+            byPerson.get(record.second()).add(record);
+        }
+        return byPerson;
+    }
+
+    /** One record per ended pair over a fresh id range, which is what a fixture can honestly own. */
+    private static List<EndedPair> endedRecords(int ends, long firstId) {
+        List<EndedPair> records = new ArrayList<>(ends);
+        for (int index = 0; index < ends; index++) {
+            records.add(new EndedPair(PersonId.of(firstId + index * 2L),
+                    PersonId.of(firstId + index * 2L + 1L), Optional.of(SimulationTime.of(index))));
+        }
+        return records;
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // The migration
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * The schema 23 → 24 step at three scales: one pass, no invented tick, and the survivor freed.
+     *
+     * <p>The fixture is the mixture a real schema 23 world has: links that are still current and links
+     * whose endpoint has died. What the assertions pin is what the ADR decided — everything still
+     * current is untouched, everything else becomes exactly one <b>undated</b> record, no person is
+     * added or lost, and history comes out byte-identical.
+     */
+    @Test
+    void theSchemaTwentyThreeMigrationArchivesEveryPairWithADeadEndpoint() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.4.2: the schema 23 to 24 migration at scale ===%n"
+                        + "one pass over the people and one archived record per link with a dead"
+                        + " endpoint. \\\"cleared\\\" is the survivor count: every one of them is"
+                        + " available to the pairing rule the moment the world loads.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %8s %9s %9s %9s %8s %10s%n",
+                "identities", "links", "current", "cleared", "undated", "ms", "ms/identity");
+        for (int size : SCALES) {
+            SimulationData schemaTwentyThree = schemaTwentyThree(size, DEAD_LINK_PERCENT);
+            long links = links(schemaTwentyThree.people());
+            long dead = deadLinks(schemaTwentyThree.people());
+
+            long nanos = Long.MAX_VALUE;
+            SimulationData migrated = null;
+            for (int round = 0; round < ROUNDS; round++) {
+                long start = System.nanoTime();
+                migrated = SimulationDataMigrations.migrate(schemaTwentyThree);
+                long elapsed = System.nanoTime() - start;
+                if (elapsed < nanos) {
+                    nanos = elapsed;
+                }
+            }
+
+            assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion(),
+                    "the migration must land on this build's schema");
+            assertEquals(size, migrated.people().size(), "no person is added or lost");
+            assertEquals(links - dead, links(migrated.people()),
+                    "every link whose endpoints are both alive is left exactly as it was");
+            assertEquals(dead, migrated.endedPairs().size(),
+                    "every link with a dead endpoint becomes exactly one ended record");
+            assertEquals(dead, migrated.endedPairs().stream()
+                            .filter(record -> record.endedAt().isEmpty()).count(),
+                    "and none of them is dated: a migrated end has no tick to carry forward");
+            assertTrue(migrated.history().isEmpty(), "migrating writes no fact of any kind");
+            assertEquals(schemaTwentyThree.endedPairs(), List.of(),
+                    "a schema 23 document could not hold an ended pair in the first place");
+
+            long undated = migrated.endedPairs().stream()
+                    .filter(record -> record.endedAt().isEmpty()).count();
+            System.out.printf(Locale.ROOT, "%10d %8d %9d %9d %9d %8.1f %10.3f%n", size, links,
+                    links - dead, dead, undated, nanos / 1_000_000.0, nanos / 1_000_000.0 / size);
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // A death window that ends pairs
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * What ending pairs inside a death window costs, which is the number that made B1.2 necessary.
+     *
+     * <p>Both orientations are measured, because they are different work: when the <b>dying</b> person
+     * carries the link their own record is rewritten anyway, and when the <b>survivor</b> carries it a
+     * living person's record is rewritten by a death window — a shape the death batch did not have
+     * before this slice. Either way it is one publication, and the assertion is that the store ends up
+     * with exactly one record per pair.
+     */
+    @Test
+    void endingPairsInsideOneDeathWindowCostsOnePublication() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.4.2: a death window that ends pairs ===%n"
+                        + "\"owner\" is the endpoint the window has to rewrite because it carries the"
+                        + " link: \\\"corpse\\\" means the dead person carried it and \\\"survivor\\\" means a"
+                        + " LIVING person's record is rewritten by a death window, which is the shape"
+                        + " this slice added to A5.2. Per-end cost must not rise with k: there is no scan"
+                        + " on the append path.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %7s %7s %10s %10s %12s %10s%n",
+                "identities", "kills", "ends", "link owner", "ms", "ms/end", "B/end");
+        for (int size : SCALES) {
+            // The control A5.2 already measured: the window kills people in no pair, so it ends none.
+            measureDeathWindow(size, 100, 0, LinkOwner.NONE);
+            for (int ends : END_COUNTS) {
+                if (ends * 2 >= size) {
+                    continue;
+                }
+                measureDeathWindow(size, ends, ends, LinkOwner.SURVIVOR);
+                if (ends <= 1_000) {
+                    measureDeathWindow(size, ends, ends, LinkOwner.CORPSE);
+                }
+            }
+        }
+    }
+
+    /** Which endpoint of an ended pair this window rewrote, which is the shape being measured. */
+    private enum LinkOwner {
+
+        /** No pair ends: the deaths name people who hold no link. */
+        NONE,
+
+        /** The lower id holds the link, so the dead person's own record is rewritten anyway. */
+        CORPSE,
+
+        /** The higher id dies, so the LIVING lower endpoint has to be rewritten. */
+        SURVIVOR
+    }
+
+    /**
+     * One measured death window: kill {@code kills} people in one commit and see what it cost.
+     *
+     * @param size identities in the fixture, with pairs on adjacent ids from 1 so pair p is
+     *     {@code (2p - 1, 2p)} and the link is on the odd id
+     * @param kills how many people the window kills
+     * @param ends how many pairs those deaths end, which is zero only for {@link LinkOwner#NONE}
+     * @param owner which endpoint the window has to rewrite
+     */
+    private static void measureDeathWindow(int size, int kills, int ends, LinkOwner owner) {
+        List<Person> people = fixture(size, size / 2);
+        List<PersonId> doomed = new ArrayList<>(kills);
+        for (int index = 0; index < kills; index++) {
+            doomed.add(switch (owner) {
+                case NONE -> PersonId.of(size - index);
+                case CORPSE -> PersonId.of(index * 2L + 1L);
+                case SURVIVOR -> PersonId.of(index * 2L + 2L);
+            });
+        }
+
+        long nanos = Long.MAX_VALUE;
+        long bytes = -1L;
+        for (int round = 0; round < ROUNDS; round++) {
+            Persons persons = Persons.restore(people);
+            long before = allocatedBytes();
+            long start = System.nanoTime();
+            Persons.DeathBatch batch = persons.recordDeathsBatch(doomed, SimulationTime.of(7L));
+            long elapsed = System.nanoTime() - start;
+            long allocated = allocatedSince(before);
+
+            assertEquals(ends, batch.endedPairs().size(),
+                    "one record per ended pair, whatever order the window met them in");
+            if (ends > 0) {
+                assertEquals(7L, batch.endedPairs().get(0).endedAt().orElseThrow().tick(),
+                        "every end this simulation commits is dated at the death it came from");
+                // The invariant the batch exists to keep: whoever died, nobody is left holding a
+                // current link to a dead person — and the record that carried it is the only one
+                // rewritten beyond the corpses.
+                for (EndedPair record : batch.endedPairs()) {
+                    assertTrue(persons.spouseOf(record.first()).isEmpty()
+                                    && persons.spouseOf(record.second()).isEmpty(),
+                            "nobody is left paired to a dead person");
+                }
+            }
+            if (elapsed < nanos) {
+                nanos = elapsed;
+                bytes = allocated;
+            }
+        }
+        System.out.printf(Locale.ROOT, "%10d %7d %7d %10s %10.2f %12s %10s%n", size, kills, ends,
+                owner == LinkOwner.NONE ? "none" : owner.name().toLowerCase(Locale.ROOT),
+                nanos / 1_000_000.0, ends == 0 ? "-" :
+                        String.format(Locale.ROOT, "%.3f", nanos / 1_000_000.0 / ends),
+                bytes < 0L ? "n/a" : String.format(Locale.ROOT, "%.0f", (double) bytes / Math.max(1, ends)));
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Restore
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * What a load costs: the identity index, the ended-pair store, and the whole-document validation.
+     *
+     * <p>Three separate numbers on purpose. {@code Persons.restore} rebuilds the current-pair index and
+     * the ancestry check, {@code EndedPairs.restore} checks the store's own identity rule, and
+     * {@code document()} is the expensive whole-document validation a save is built through — the same
+     * split {@code SimulationSnapshot} documents, and the reason a load cannot be quoted as one number.
+     */
+    @Test
+    void aLoadPaysForTheIdentityIndexTheEndedStoreAndTheDocument() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.4.2: what a load costs with relationships in it ===%n"
+                        + "1,000,000 identities with 300,000 current links and 100,000 ended pairs,"
+                        + " on disjoint id ranges; the store is measured on its own at three sizes.%n%n");
+        int size = 1_000_000;
+        List<Person> people = fixture(size, 600_000);
+        // The ends name people above the paired range: a pair that is both current and ended is a
+        // document the model refuses, which is how this range was corrected.
+        List<EndedPair> ended = endedRecords(100_000, 600_001L);
+
+        System.out.printf(Locale.ROOT, "%34s %10s%n", "step", "ms");
+        System.out.printf(Locale.ROOT, "%34s %10.1f%n", "Persons.restore (index + ancestry)",
+                millis(() -> Persons.restore(people)));
+        System.out.printf(Locale.ROOT, "%34s %10.2f%n", "EndedPairs.restore (100,000)",
+                millis(() -> EndedPairs.restore(ended)));
+        System.out.printf(Locale.ROOT, "%34s %10.1f%n", "document() (whole-document validation)",
+                millis(() -> new SimulationData(SimulationData.CURRENT_VERSION, 100_000L, 1L,
+                        List.of(settlement()), people, List.of(), List.of(), List.of(), ended)));
+        for (int records : new int[] {100_000, 500_000, 1_000_000}) {
+            List<EndedPair> store = endedRecords(records, 1L);
+            System.out.printf(Locale.ROOT, "%34s %10.2f%n",
+                    "EndedPairs.restore (" + records + ")", millis(() -> EndedPairs.restore(store)));
+        }
+
+        Persons persons = Persons.restore(people);
+        EndedPairs store = EndedPairs.restore(ended);
+        assertEquals(600_000 / 2, countLinks(persons.all()), "the fixture really does hold the links"
+                + " this measurement claims to have indexed");
+        for (EndedPair record : ended) {
+            assertTrue(record.first().value() > 600_000L,
+                    "and no ended pair shares a person with a current one");
+        }
+        assertEquals(100_000, store.size());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // The century
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * A century of the registered composition with the lifecycle in it, at three deterministic seeds.
+     *
+     * <p><b>This is the behaviour half of the slice.</b> B1.3's own measurement of this century reported
+     * the same number twice — every live pair is a pair that will strand its survivor, because nothing
+     * removed a link. The column to read here is {@code stale}: a living person whose current link names
+     * a dead partner. It must be <b>zero</b> at every boundary now, and the survivors must be visible in
+     * {@code widows} (ended, unpaired, available) and {@code again} (paired a second time, by the same
+     * unchanged rule).
+     *
+     * <p><b>No equilibrium is claimed, and the pairing rate is not re-selected here.</b> B1.3 chose
+     * {@code 50/1000} against a world in which nobody remarried, and freeing the widowed changes the
+     * population that selection was made on — which is exactly what B1.4.3 exists to re-run. These
+     * numbers are labelled <i>pre-B1.4.3</i> for that reason, and nothing about them is a criterion.
+     */
+    @Test
+    void aCenturyWithTheLifecycleStrandsNobody() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.4.2: a century of the registered composition, with the lifecycle ===%n"
+                        + "the founding policy, the three Campaign A rules and the registered pairing"
+                        + " rule. \\\"stale\\\" is a living person whose current link names a dead"
+                        + " partner and it must be zero; \\\"widows\\\" are living people whose pair has"
+                        + " ended and who hold no current link; \\\"again\\\" are people who paired a"
+                        + " second time; \\\"2+\\\" are people whose two pairs have both ended; and"
+                        + " \\\"rel-facts\\\" is checked to be zero everywhere. PRE-B1.4.3: the 50/1000"
+                        + " hazard was selected against a world where nobody remarried.%n%n");
+        for (long seed : SEEDS) {
+            System.out.printf(Locale.ROOT, "--- seed %d ---%n", seed);
+            System.out.printf(Locale.ROOT,
+                    "%5s %8s %10s %7s %7s %7s %8s %7s %8s %7s %7s %7s %6s %8s %10s%n",
+                    "year", "living", "identities", "births", "deaths", "pairs", "live", "ends",
+                    "widows", "avail", "again", "2+", "stale", "desc", "rel-facts");
+            long started = System.nanoTime();
+            runCentury(seed);
+            System.out.printf(Locale.ROOT, "  the century took %.1f s of wall time%n%n",
+                    (System.nanoTime() - started) / 1_000_000_000.0);
+        }
+    }
+
+    private static void runCentury(long seed) {
+        WorldSimulation world = freshWorld(seed);
+        long epoch = world.tickCount();
+        int nextReport = 0;
+        for (int window = 0; window <= CENTURY; window++) {
+            if (window > 0) {
+                stepWindow(world);
+            }
+            int year = (int) (window / WINDOWS_PER_YEAR);
+            if (nextReport < REPORT_YEARS.length && window == REPORT_YEARS[nextReport] * WINDOWS_PER_YEAR) {
+                report(world, epoch, year);
+                nextReport++;
+            }
+        }
+    }
+
+    private static void report(WorldSimulation world, long epoch, int year) {
+        // A year is 365 modelled days, never a calendar claim; the founding epoch is derived, and the
+        // column is the annual pairing boundary at or after the year the row names.
+
+        long living = 0L;
+        long livePairs = 0L;
+        long widows = 0L;
+        long available = 0L;
+        long again = 0L;
+        long twice = 0L;
+        long stale = 0L;
+        long descendantPairs = 0L;
+        for (Person person : world.persons().all()) {
+            if (!person.alive()) {
+                continue;
+            }
+            living++;
+            List<EndedPair> past = world.endedPairsOf(person.id());
+            Optional<PersonId> current = world.spouseOf(person.id());
+            if (current.isPresent()) {
+                Person partner = world.persons().find(current.orElseThrow()).orElseThrow();
+                if (!partner.alive()) {
+                    stale++;
+                }
+                if (!past.isEmpty()) {
+                    again++;
+                }
+                if (past.size() >= 2) {
+                    twice++;
+                }
+                if (person.id().value() < current.orElseThrow().value()) {
+                    if (partner.alive()) {
+                        livePairs++;
+                        if (bornAfter(person, epoch) && bornAfter(partner, epoch)) {
+                            descendantPairs++;
+                        }
+                    }
+                }
+                continue;
+            }
+            if (!past.isEmpty()) {
+                widows++;
+                if (PairingV1Policy.available(person, world.persons(), world.tickCount())) {
+                    available++;
+                }
+            }
+        }
+        System.out.printf(Locale.ROOT,
+                "%5d %8d %10d %7d %7d %7d %8d %7d %8d %7d %7d %7d %6d %8d %10d%n",
+                year, living, world.persons().size(), facts(world, PersonBorn.class),
+                facts(world, PersonDied.class), countLinks(world.persons().all()), livePairs,
+                world.endedPairs().size(), widows, available, again, twice, stale, descendantPairs,
+                relationshipFacts(world));
+        assertEquals(0L, stale, "a dead person is nobody's current partner at any boundary");
+        assertEquals(0L, relationshipFacts(world), "pair formation and pair ending write no fact");
+    }
+
+    /** A genuinely new world's beginning, exactly as a server's startup path produces one. */
     private static WorldSimulation freshWorld(long seed) {
         SimulationContext context = new SimulationContext(SimulationTime.ZERO, NO_WORLD,
                 Settlements.empty(), WorldHistory.empty(), new SimulationRandom(seed), Persons.empty(),
-                Buildings.empty(), Households.empty());
-        List<Subsystem> composition = List.of(new SubsistenceDriftSubsystem(),
-                new ConstructionSubsystem(), new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
+                Buildings.empty(), Households.empty(), EndedPairs.empty());
+        List<Subsystem> composition = List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
+                new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
                 new HouseholdConsumptionSubsystem(), new PairingSubsystem(), new FertilitySubsystem(),
                 new MortalitySubsystem());
         WorldSimulation world = new WorldSimulation(context, composition);
@@ -613,12 +600,170 @@ class MeasureRelationshipLifecycleTest {
         world.tick();
     }
 
-    private static String mebibytes(long bytes) {
-        return String.format(Locale.ROOT, "%.2f", bytes / (1024.0 * 1024.0));
+    // ------------------------------------------------------------------------------------------
+    // Fixtures and helpers
+    // ------------------------------------------------------------------------------------------
+
+    /**
+     * A world of identities with pairs in it: two people per pair, adjacent ids, the link on the lower
+     * one, exactly as a commit would leave it. No birth time and no household, so nothing about the
+     * fixture is doing work a measured operation could be credited for.
+     *
+     * @param size identities
+     * @param paired how many identities are in a pair; the rest are single, and the pairs are the
+     *     lowest ids so a window can choose to kill paired or unpaired people
+     */
+    private static List<Person> fixture(int size, int paired) {
+        List<Person> people = new ArrayList<>(size);
+        for (long id = 1L; id <= size; id++) {
+            boolean lowerOfPair = id % 2L == 1L && id + 1L <= paired;
+            Person person = new Person(PersonId.of(id), Optional.empty(), SettlementId.of(1L), true, 0L,
+                    false, List.of(), Optional.empty(), Optional.empty(),
+                    PersonLocation.atSettlement(), Occupation.UNASSIGNED, Optional.empty());
+            people.add(lowerOfPair ? person.withCanonicalSpouse(PersonId.of(id + 1L)) : person);
+        }
+        return people;
     }
 
-    private static long usedHeapAfterGc() {
-        return IdentityScaleFixture.usedHeapAfterGc();
+    /** One settlement, so a document built out of the fixture validates against something. */
+    private static Settlement settlement() {
+        return new Settlement(SettlementId.of(1L), Optional.empty(), SimulationTime.of(0L),
+                WorldPosition.overworld(0, 0));
+    }
+
+    /**
+     * A schema 23 document with the link mixture a real world has: every pair a canonical link on the
+     * lower id, and one link in {@code deadPercent} hundred whose higher endpoint has already died.
+     */
+    private static SimulationData schemaTwentyThree(int size, int deadPercent) {
+        // The clock has to be at or after every recorded birth, and the births below are one tick apart
+        // per identity: a fixture that dated them past the document's own tick is a document the model
+        // refuses, which is how this line was found.
+        long tick = (long) size * 10L + 1L;
+        List<Person> people = new ArrayList<>(size);
+        int pairs = size / 2;
+        int deadPairs = pairs * deadPercent / 100;
+        for (long id = 1L; id <= size; id++) {
+            boolean lowerOfPair = id % 2L == 1L && id < size;
+            boolean dead = id % 2L == 0L && id / 2L <= deadPairs;
+            Person person = new Person(PersonId.of(id), Optional.empty(), SettlementId.of(1L), !dead, 0L,
+                    false, List.of(), Optional.empty(),
+                    Optional.of(SimulationTime.of(id * 10L)), PersonLocation.atSettlement(),
+                    Occupation.UNASSIGNED, Optional.empty());
+            people.add(lowerOfPair ? person.withCanonicalSpouse(PersonId.of(id + 1L)) : person);
+        }
+        return new SimulationData(23, tick, 1L, List.of(settlement()), people, List.of(), List.of(),
+                List.of(), List.of());
+    }
+
+    private static long links(List<Person> people) {
+        long links = 0L;
+        for (Person person : people) {
+            if (person.canonicalSpouse().isPresent()) {
+                links++;
+            }
+        }
+        return links;
+    }
+
+    private static long countLinks(List<Person> people) {
+        return links(people);
+    }
+
+    /** How many canonical links in this fixture name a dead partner, read as the migration does. */
+    private static long deadLinks(List<Person> people) {
+        Map<PersonId, Person> byId = new LinkedHashMap<>();
+        for (Person person : people) {
+            byId.put(person.id(), person);
+        }
+        long dead = 0L;
+        for (Person owner : people) {
+            Optional<PersonId> partner = owner.canonicalSpouse();
+            if (partner.isPresent() && (!owner.alive()
+                    || !byId.get(partner.orElseThrow()).alive())) {
+                dead++;
+            }
+        }
+        return dead;
+    }
+
+    private static boolean bornAfter(Person person, long epoch) {
+        return person.birthAt().map(birth -> birth.tick() > epoch).orElse(false);
+    }
+
+    private static long facts(WorldSimulation world, Class<? extends HistoricalFact> type) {
+        long count = 0L;
+        for (HistoricalFact fact : world.history().all()) {
+            if (type.isInstance(fact)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Every historical fact that is about a relationship. There is no such type, so this is zero. */
+    private static long relationshipFacts(WorldSimulation world) {
+        long count = 0L;
+        for (HistoricalFact fact : world.history().all()) {
+            if (!(fact instanceof PersonBorn) && !(fact instanceof PersonDied)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static double millis(Runnable work) {
+        work.run();
+        long nanos = Long.MAX_VALUE;
+        for (int round = 0; round < ROUNDS; round++) {
+            long start = System.nanoTime();
+            work.run();
+            nanos = Math.min(nanos, System.nanoTime() - start);
+        }
+        return nanos / 1_000_000.0;
+    }
+
+    /** Runs a builder three times, holds the third result, and returns it. */
+    private static Object warmAndHold(Supplier<Object> builder) {
+        builder.get();
+        builder.get();
+        return builder.get();
+    }
+
+    /** The retained size of one freshly built shape, with the collector asked twice first. */
+    private static long retainedBytes(Supplier<Object> builder) {
+        long before = settledUsedBytes();
+        Object held = builder.get();
+        if (held == null) {
+            throw new IllegalStateException("the shape measured nothing");
+        }
+        long after = settledUsedBytes();
+        return Math.max(0L, after - before);
+    }
+
+    private static long usedBytes() {
+        Runtime runtime = Runtime.getRuntime();
+        return runtime.totalMemory() - runtime.freeMemory();
+    }
+
+    /**
+     * The JVM's own per-thread allocation counter, when it has one.
+     *
+     * <p>Used instead of a heap delta for the write path, because a delta measures what the collector
+     * has not yet reclaimed rather than what the operation allocated — the whole reason A5.2's own
+     * harness (
+     * {@code MeasureDeathVolumeCostTest}) queries this counter, and a negative "allocation" is what a
+     * delta reports when a collection lands in the middle of it.
+     */
+    private static long allocatedBytes() {
+        return ALLOCATION_BEAN == null
+                ? -1L
+                : ALLOCATION_BEAN.getThreadAllocatedBytes(Thread.currentThread().threadId());
+    }
+
+    private static long allocatedSince(long before) {
+        long after = allocatedBytes();
+        return before < 0L || after < 0L ? -1L : after - before;
     }
 
     private static final com.sun.management.ThreadMXBean ALLOCATION_BEAN = allocationBean();
@@ -632,15 +777,26 @@ class MeasureRelationshipLifecycleTest {
                 sun.setThreadAllocatedMemoryEnabled(true);
                 return sun;
             }
-        } catch (RuntimeException | LinkageError ignored) {
-            // A JVM without the counter is a missing instrument, not a wrong mechanism.
+        } catch (RuntimeException unavailable) {
+            return null;
         }
         return null;
     }
 
-    private static long allocatedBytes() {
-        return ALLOCATION_BEAN == null
-                ? 0L
-                : ALLOCATION_BEAN.getThreadAllocatedBytes(Thread.currentThread().threadId());
+    private static long settledUsedBytes() {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            System.gc();
+            try {
+                Thread.sleep(40L);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(interrupted);
+            }
+        }
+        return usedBytes();
+    }
+
+    private static String mebibytes(long bytes) {
+        return String.format(Locale.ROOT, "%.2f MiB", bytes / (1024.0 * 1024.0));
     }
 }

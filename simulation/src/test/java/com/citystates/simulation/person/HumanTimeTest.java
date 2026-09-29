@@ -271,14 +271,15 @@ class HumanTimeTest {
     }
 
     private static WorldSimulation reload(WorldSimulation simulation) {
-        SimulationData saved = new SimulationData(SimulationData.CURRENT_VERSION, simulation.tickCount(),
-                simulation.randomSeed(), simulation.settlements().all(), simulation.persons().all(),
-                simulation.buildings().all(), simulation.households().all(), simulation.history().all());
+        // The production source of a document rather than a hand-built one, so a collection added to
+        // the model reaches this mirror without an argument being remembered here.
+        SimulationData saved = simulation.captureSnapshot().document();
         SimulationData migrated = SimulationDataMigrations.migrate(saved);
         return new WorldSimulation(new SimulationContext(SimulationTime.of(migrated.tick()), NO_WORLD,
                 Settlements.restore(migrated.settlements()), WorldHistory.restore(migrated.history()),
                 new SimulationRandom(migrated.seed()), Persons.restore(migrated.people()),
-                Buildings.restore(migrated.buildings()), Households.restore(migrated.households())),
+                Buildings.restore(migrated.buildings()), Households.restore(migrated.households()),
+                EndedPairs.restore(migrated.endedPairs())),
                 List.of());
     }
 
