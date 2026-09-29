@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.citystates.simulation.FreshWorld;
 import com.citystates.simulation.SimulationContext;
 import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
@@ -24,8 +25,12 @@ import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.CellObservation;
 import com.citystates.simulation.building.Construction;
 import com.citystates.simulation.data.PersistedFields;
+import com.citystates.simulation.founding.FoundingPolicy;
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
+import com.citystates.simulation.demography.FertilitySubsystem;
+import com.citystates.simulation.demography.MortalitySubsystem;
+import com.citystates.simulation.demography.MortalityV1Policy;
 import com.citystates.simulation.history.HistoricalFact;
 import com.citystates.simulation.history.PersonBorn;
 import com.citystates.simulation.history.PersonDied;
@@ -2384,6 +2389,124 @@ class SimulationDataCodecTest {
 
     private static CompoundTag settlement(CompoundTag document, int index) {
         return (CompoundTag) document.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(index);
+    }
+
+    // A founded world: what the bytes actually have to carry
+    // ----------------------------------------------------------------------------------------
+
+    /**
+     * A genuinely new world, begun by the production path and then read back through real NBT.
+     *
+     * <p>Every other fixture in this file is hand-built, which is right for testing a field. This one
+     * is not: it is the world the server actually starts, so what the round trip has to carry is the
+     * whole beginning — the epoch, a settlement the model has no name for, and a population whose every
+     * member has a recorded birth time, a recorded biology, no name and no parents, grouped into
+     * households and wired into pairs. The property that matters most is asserted last: what comes back
+     * is a world that <i>has begun</i>, so no later boot may bootstrap or found it again
+     * ({@code docs/adr/0048-fresh-world-bootstrap.md}, {@code docs/adr/0049-founding-population-policy.md}).
+     */
+    @Test
+    void aFoundedWorldRoundTripsThroughNbtAndIsNeverFoundedAgain() {
+        WorldSimulation world = foundedWorld();
+        SimulationData saved = snapshotOf(world);
+
+        SimulationData decoded = decode(encode(saved));
+
+        assertEquals(saved, decoded);
+        assertEquals(SEED, decoded.seed(), "the seed is what makes two runs agree or disagree");
+        assertFalse(FreshWorld.isGenuinelyNew(true, decoded),
+                "a decoded founded world has a document, so a restart neither bootstraps nor founds it");
+        assertEquals(FreshWorld.EPOCH_TICKS, decoded.tick(),
+                "the world's whole age begins at the epoch, and the file carries it");
+        assertEquals(1, decoded.settlements().size());
+        assertTrue(decoded.settlements().get(0).name().isEmpty(),
+                "the settlement a world begins in has no name, and the file must not invent one");
+        assertEquals(FoundingPolicy.FOUNDER_COUNT, decoded.people().size());
+        assertTrue(decoded.history().isEmpty(), "a founded world records no history at all");
+        for (Person founder : decoded.people()) {
+            assertTrue(founder.birthAt().isPresent(),
+                    "every founder's birth time survived, or the demographic rules cannot date them");
+            assertTrue(founder.name().isEmpty(), "no founder is named, in memory or in the bytes");
+            assertTrue(founder.parents().isEmpty(), "a founder's parentage is unknown, not absent");
+            assertEquals(Occupation.UNASSIGNED, founder.occupation());
+        }
+        assertEquals(world.households().all().size(), decoded.households().size());
+        assertEquals(spouseLinks(world), decoded.people().stream()
+                .filter(person -> person.canonicalSpouse().isPresent()).count(),
+                "the canonical spouse links are stored and survive the codec");
+    }
+
+    /**
+     * A reloaded founded world continues rather than beginning again, byte for byte.
+     *
+     * <p>The world is advanced, saved, decoded and advanced again beside the world that was never
+     * interrupted. The two must end identical, which is the strongest statement available at this layer:
+     * the codec did not lose, reorder, drop or normalise anything the demographic rules read.
+     */
+    @Test
+    void aReloadedFoundedWorldContinuesRatherThanBeginningAgain() {
+        WorldSimulation world = foundedWorld();
+        advance(world, 60);
+
+        SimulationData saved = SimulationDataMigrations.migrate(snapshotOf(world));
+        WorldSimulation reloaded = reload(saved);
+
+        assertEquals(world.tickCount(), reloaded.tickCount());
+        assertEquals(world.persons().all(), reloaded.persons().all());
+        assertEquals(world.households().all(), reloaded.households().all());
+        assertEquals(world.history().all(), reloaded.history().all());
+
+        advance(world, 60);
+        advance(reloaded, 60);
+
+        assertEquals(world.persons().all(), reloaded.persons().all(),
+                "a reloaded world must diverge nowhere from the one that was never interrupted");
+        assertEquals(world.households().all(), reloaded.households().all());
+        assertEquals(world.history().all(), reloaded.history().all());
+        assertEquals(world.settlements().all(), reloaded.settlements().all());
+    }
+
+    /**
+     * A world begun by the production path, with the two rules that can change who exists.
+     *
+     * <p>It runs on this file's own seed rather than the default one, because {@link #snapshotOf}
+     * records that seed in the document: two worlds whose seeds disagree diverge at the first window,
+     * which is precisely what a restart test is for and exactly what it would report as a mysterious
+     * difference rather than as a mismatched seed.
+     */
+    private static WorldSimulation foundedWorld() {
+        WorldSimulation world = new WorldSimulation(new SimulationContext(SimulationTime.ZERO, NO_WORLD,
+                Settlements.empty(), WorldHistory.empty(), new SimulationRandom(SEED), Persons.empty(),
+                Buildings.empty(), Households.empty()),
+                List.of(new FertilitySubsystem(), new MortalitySubsystem()));
+        FreshWorld.begin(world, WorldPosition.overworld(64, -32));
+        return world;
+    }
+
+    private static WorldSimulation reload(SimulationData data) {
+        return new WorldSimulation(new SimulationContext(SimulationTime.of(data.tick()), NO_WORLD,
+                Settlements.restore(data.settlements()), WorldHistory.restore(data.history()),
+                new SimulationRandom(data.seed()), Persons.restore(data.people()),
+                Buildings.restore(data.buildings()), Households.restore(data.households())),
+                List.of(new FertilitySubsystem(), new MortalitySubsystem()));
+    }
+
+    private static void advance(WorldSimulation world, int windows) {
+        for (int window = 0; window < windows; window++) {
+            world.restoreTick(world.tickCount() + MortalityV1Policy.EVALUATION_WINDOW_TICKS - 1L);
+            world.tick();
+        }
+    }
+
+    private static SimulationData snapshotOf(WorldSimulation world) {
+        return new SimulationData(SimulationData.CURRENT_VERSION, world.tickCount(), SEED,
+                world.settlements().all(), world.persons().all(), world.buildings().all(),
+                world.households().all(), world.history().all());
+    }
+
+    private static long spouseLinks(WorldSimulation world) {
+        return world.persons().all().stream()
+                .filter(person -> person.canonicalSpouse().isPresent()).count();
     }
 
     private static CompoundTag encode(SimulationData data) {

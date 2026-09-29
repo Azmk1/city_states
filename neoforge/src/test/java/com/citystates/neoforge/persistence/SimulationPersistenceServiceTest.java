@@ -347,6 +347,43 @@ class SimulationPersistenceServiceTest {
                 "nothing may be prepared for a request that arrived after the world was made durable");
     }
 
+    /**
+     * A world whose data directory does not exist yet must still be able to record itself.
+     *
+     * <p>The invariant is the one the whole durability story rests on and the one a brand-new world
+     * depends on: the first flush writes the document that says this simulation has begun, into a
+     * directory nothing else has created. The game creates a namespace's directory only when <i>its
+     * own</i> saved-data storage writes there, and this design keeps that record clean and owns the
+     * file itself — so on a freshly generated world the directory can be absent, and
+     * {@code Files.createTempFile} refuses a parent that is not there before a byte is written.
+     *
+     * <p>It was found by the in-game test server rather than here, which is why this test now exists:
+     * that is the only place a genuinely new world is booted for real, and every fresh world's first
+     * flush was failing with {@code NoSuchFileException} while the world silently never recorded
+     * itself. The test states the invariant directly rather than reproducing a server.
+     */
+    @Test
+    void aWorldWhoseDataDirectoryDoesNotExistYetCanStillRecordItself() {
+        Path nested = directory.resolve("world/data/citystates/simulation.dat");
+        MarkerPreparer preparer = new MarkerPreparer(0);
+        List<String> failures = new CopyOnWriteArrayList<>();
+
+        assertFalse(Files.exists(nested.getParent()),
+                "the directory must be absent beforehand, or this proves nothing");
+
+        try (Harness harness = harness(preparer, nested, failures)) {
+            harness.service().request(snapshot(900L));
+            await("the first generation of a new world must be prepared",
+                    () -> harness.service().state().prepared() >= 1L);
+            assertEquals(Commit.PROMOTED, harness.service().commitForFlush());
+
+            assertTrue(Files.exists(nested),
+                    "a world that has begun must be able to record that it has begun");
+            assertEquals(List.of(), failures,
+                    "creating the directory it writes into is not a failure to report");
+        }
+    }
+
     // ------------------------------------------------------------------------------------------
     // The fixture: a directory, one file, and a preparer the test drives
     // ------------------------------------------------------------------------------------------
@@ -435,7 +472,15 @@ class SimulationPersistenceServiceTest {
         } catch (IOException failed) {
             throw new UncheckedIOException(failed);
         }
-        return new Harness(new SimulationPersistenceService(file(), preparer,
+        return harness(preparer, file(), reported);
+    }
+
+    /**
+     * The same, against a stated file, and deliberately creating nothing: a test that wants to know
+     * what happens before the world's own data directory exists must not create it for the service.
+     */
+    private Harness harness(MarkerPreparer preparer, Path file, List<String> reported) {
+        return new Harness(new SimulationPersistenceService(file, preparer,
                 (message, cause) -> reported.add(message + ": " + cause)), preparer, reported);
     }
 

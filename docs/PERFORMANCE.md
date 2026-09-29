@@ -1308,6 +1308,78 @@ Nothing here is a budget and nothing is tuned. Founding is a one-time event on a
 `Settlement.MAX_CAPACITY` caps at 500; these numbers are recorded to make the shape legible and to
 keep the quadratic path from returning unnoticed.
 
+## Measured: what a fresh world costs to begin
+
+2026-09-28, A6.4: `MeasureFoundingPopulationPolicyTest`. It answers the question the slice had to
+settle — *which founding population* — on the **production** policy and the **production** rules
+rather than on a second model in a harness: `FoundingPolicy.plan` builds each candidate, the real
+founding transaction commits it into a world bootstrapped by the real `FreshWorld.bootstrap`, and the
+real `FertilitySubsystem` and `MortalitySubsystem` run it through the real seam and the real commits.
+Sixteen deterministic seeds per row. Every proportion below is a City States baseline model parameter
+and none is an observed human age distribution.
+
+**What each candidate contains at year 0** (the selected size is 100):
+
+| size | children | 16–44 | 45–59 | 60–74 | 75+ | pairs | **fertile pairs** | households |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 16 | 22 | 6 | 4 | 2 | 8 | **8** | 13 |
+| **100** | **32** | **44** | **12** | **8** | **4** | **17** | **17** | **25** |
+| 200 | 64 | 88 | 24 | 16 | 8 | 35 | **35** | 50 |
+
+"Fertile" is asked of `FertilityV1Policy` itself — `whyNotEligible`, with the pair's shared household
+included — rather than restated, because **the number that must not be zero is that one**: a founded
+world with no eligible pair is a world the demographic loop cannot start in. Each pair is one male and
+one female sharing a household, and the oldest band is bounded by the epoch rather than by taste.
+
+**What the frozen loop does to each candidate** (means over the same sixteen seeds; births and deaths
+are canonical history facts, children are living people under sixteen, peak is the largest living
+population any seed reached up to that year):
+
+| size | year | living | births | deaths | children | fertile pairs | peak | empty |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 0 | 50.0 | 0.0 | 0.0 | 16.0 | 8.0 | 50 | 0 |
+| 50 | 10 | 62.9 | 21.6 | 8.6 | 29.1 | 6.3 | 67 | 0 |
+| 50 | 25 | 67.7 | 37.9 | 20.2 | 17.8 | **0.9** | 79 | 0 |
+| 50 | 50 | 46.1 | 38.4 | 42.4 | 0.0 | 0.0 | 79 | 0 |
+| **100** | **0** | **100.0** | 0.0 | 0.0 | 32.0 | **17.0** | **100** | 0 |
+| **100** | **10** | **128.0** | 45.1 | 17.1 | 60.0 | **12.8** | **139** | 0 |
+| **100** | **25** | **136.0** | 76.6 | 40.6 | 34.7 | **2.5** | **148** | 0 |
+| **100** | **50** | **92.4** | 77.9 | 85.5 | 0.0 | 0.0 | **148** | 0 |
+| 200 | 0 | 200.0 | 0.0 | 0.0 | 64.0 | 35.0 | 200 | 0 |
+| 200 | 10 | 257.8 | 93.9 | 36.2 | 123.8 | 26.8 | 271 | 0 |
+| 200 | 25 | 279.2 | 159.0 | 79.8 | 71.3 | 5.1 | 305 | 0 |
+| 200 | 50 | 190.1 | 161.4 | 171.3 | 0.0 | 0.0 | 305 | 0 |
+
+**The read grid differs from A6.1's, so the small differences from the section above are sampling and
+not a changed model** — a different seed set (sixteen from `DEFAULT_SEED` rather than thirty-two) and
+different years. The shape is identical, including the finding that decides the selection: **eligible
+pairs reach zero at about year forty-five at every size**, because the fertility window binds and
+density does not, and the population therefore grows for about twenty-five years and then becomes
+demographically inert. No run is reported as self-sustaining.
+
+**Capacity headroom and the cost of beginning a world** (the whole fresh-world operation — context,
+world, `FreshWorld.bootstrap` with its settlement, and the founding commit — best of five):
+
+| size | largest living over 50 years | settlement's own capacity | seeds over it | ceiling | fresh-world initialization |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 50 | 79 | 200 | 0 / 16 | 500 | 0.17 ms |
+| **100** | **148** | **200** | **0 / 16** | **500** | **0.20 ms** |
+| 200 | 305 | 200 | **16 / 16** | 500 | 0.14 ms |
+
+**Capacity is not enforced on a birth.** `Settlement.MAX_CAPACITY` is the ceiling the subsistence drift
+clamps to and the term food production reads; nothing refuses a person for it. So the property a size
+must satisfy is not "it fails to crash" but "the population it grows stays under the capacity the
+settlement actually has", because a world founded already past its own capacity is a world whose food
+term was never about it — and that, not taste, is what excludes two hundred. **The three costs are
+indistinguishable at this resolution** (they are sub-millisecond, and the ordering is not monotone in
+the size), because founding a hundred people is one commit and one settlement: the initialization is
+not what this slice's cost is about, and the structural proof that *k* founders are one rebuild rather
+than *k* is measured in the section above.
+
+**Century extinction, reported for the record only, and deliberately not an input to the selection**:
+6 / 16 runs empty at year 100 at fifty founders, 4 / 16 at one hundred, 1 / 16 at two hundred. A larger
+founding population buys more people, not more generations.
+
 ## Measured: one persistent reproductive attribute on `Person`
 
 2026-09-28, same environment and the same committed-harness rule as the figures above:

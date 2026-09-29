@@ -75,10 +75,14 @@ settlement** through the ordinary allocator — with no name, no history and no 
 level's own spawn position, and the first flush writes the document that makes the question answer no
 forever after.
 
-**What a fresh world is *not*: founded.** A6.3 gives a world an epoch and a place to live and creates
-no person. Whether and with whom a world begins is the founding policy, and
-[ADR-0046](adr/0046-founding-population-research.md) is its research and
-[ADR-0047](adr/0047-batched-founding-commit.md) the transaction it will call.
+**A fresh world begins with its people, in the same operation, and nothing between them is written.**
+`FreshWorld.begin` is that whole unit: the epoch, one unnamed settlement created by the ordinary
+allocator, and one hundred dated founders committed through the ordinary founding transaction — with
+**no save requested between the settlement and the people**. The reason is the discriminator above: a
+world recorded holding an epoch and a settlement and nobody would be a world that has *begun*, and no
+later boot would ever populate it, so the two halves are not separable on a path that can be
+interrupted. Nothing about the beginning is an event — it writes **no history**, the settlement stays
+unnamed, and a founder is not a birth ([ADR-0049](adr/0049-founding-population-policy.md)).
 
 **The person an operator command creates has an unknown birth time, deliberately.** `PersonDraft` carries
 a name, a settlement and a biological classification, and `Persons.createCohort` hard-codes
@@ -1095,7 +1099,8 @@ hundred-thousand identities, a thousand-birth window was **44.4 seconds**; commi
 ## Founding
 
 A **founder** is a person who existed before the world's recorded history began. There is a way to
-create a whole population of them, as one transaction. Nothing calls it.
+create a whole population of them, as one transaction, and a genuinely new world is now begun through
+it — see [what a world begins with](#what-a-world-begins-with) for the population itself.
 
 - **`Founding` is a request, not a rule.** It carries three things and decides none: the founders
   themselves, the households they begin in, and the spouse pairs they begin with. There is no
@@ -1140,13 +1145,56 @@ create a whole population of them, as one transaction. Nothing calls it.
   marker, and no schema change. A committed founder is an ordinary person, subject to the same
   ageing, fertility, mortality, household, kinship and persistence contracts as everybody else.
 - **The transaction refuses a world that already has people**, so it can never inject strangers into
-  a living civilization. That is a safety invariant of the commit, not the activation rule.
-  **Whether and when a world is founded** — the epoch, the settlement to host the founders and the
-  create/load discriminator — is now built ([ADR-0048](adr/0048-fresh-world-bootstrap.md)), and
-  nothing still invokes this automatically: the founding policy that would is A6.4's.
+  a living civilization. That is a safety invariant of the commit, not the activation rule — the
+  activation rule is *whether this world has ever been recorded*, which is the discriminator's question
+  and not this transaction's ([ADR-0048](adr/0048-fresh-world-bootstrap.md)).
+- **It has exactly one automatic caller, and the world's beginning is where it runs.**
+  `FreshWorld.begin` — the epoch, the settlement and the population, in one operation — is invoked from
+  the startup path for a genuinely new world and from nowhere else, so a founder cannot appear in a
+  loaded, migrated, extinct or operated-on world ([ADR-0049](adr/0049-founding-population-policy.md)).
 
 See [ADR-0047](adr/0047-batched-founding-commit.md) and
-[PERFORMANCE.md](PERFORMANCE.md#measured-founding-a-population-is-one-commit-not-one-per-founder).
+[PERFORMANCE.md](PERFORMANCE.md#measured-what-a-fresh-world-costs-to-begin).
+
+## What a world begins with
+
+The population a new world starts with is **policy over that mechanism**, and it lives in one class
+that owns nothing else: `FoundingPolicy` decides how many, how old, what biology, who is paired and who
+shares a home, and hands `Founding` a request it neither reimplements nor mutates
+([ADR-0049](adr/0049-founding-population-policy.md)).
+
+- **One hundred founders.** The count is a selection from ADR-0046's retained candidates, built by the
+  production policy and run through the production rules: two hundred reach ~305 living and pass the
+  settlement's own founding capacity of 200 in every seed, and fifty leave 0.9 eligible pairs at year
+  twenty-five against this size's 2.5. One hundred peaks at 148 — inside the capacity, with room for the
+  growth the frozen loop then produces — and it is the size the research measured, so the generational
+  table a later slice reads is about this world rather than an interpolation of it. Century extinction
+  was deliberately **not** an input: a bigger founding population buys more people, not more generations,
+  because no second-generation pairing exists before Campaign B.
+- **Six age bands, apportioned by largest remainder**, so the counts sum to the population exactly at
+  every size: 8 / 22 / 46 / 12 / 8 / 4 per hundred. The largest band is the fertility window, because
+  the first demographic boundary must find candidates.
+- **Ages are spread in ticks across each band's whole width**, one distinct position per member, so **no
+  two founders share a `birthAt`** and none of them crosses an age boundary in the same window. In years
+  it would still be forty founders on forty New Years; the model has no calendar below a day.
+- **Every founder has a recorded coarse biology**, alternating by ordinal, so a balanced population
+  needs no invented frequency. `INTERSEX` stays representable and ungenerated: how often it occurs has
+  never been decided, and a founding policy is not where that decision may be smuggled in.
+- **Eighty per cent of reproductive-age founders begin in a spouse pair**, built by corresponding
+  positions in two age-ordered lists — a 238-day age gap in every pair at this size. Pairing input order
+  is how a founding world systematically marries sixteen to forty-four, which is why the ordering is
+  stated rather than incidental. There is no search, no preference, no age-gap rule and no courtship,
+  and a pair that dies is not replaced.
+- **Households hold four where four fit and three where a pair would otherwise be split**, because a
+  pair always wins over the size target: `FertilityV1Policy` refuses a pair that shares no household, so
+  a tidier accommodation would be a world that cannot reproduce for a reason no rule states. Membership
+  is co-residence — no parent, sibling, partner or dependence link is written or implied.
+- **Every part of it is a pure function of the founder's ordinal.** No stream, no cursor, no address and
+  no `Map` order: two fresh worlds of the same size are byte-identical, which is strictly stronger than
+  seeding and is why the size study compares *models* rather than seeds.
+- **Producing the founders ticks nothing.** The clock sits at the epoch when `begin` returns, the
+  population is committed, and history is still empty; the first boundary arrives a full 30-day window
+  later, so a founder gets one whole window before its first fertility or mortality opportunity.
 
 ## Name and identity labels
 

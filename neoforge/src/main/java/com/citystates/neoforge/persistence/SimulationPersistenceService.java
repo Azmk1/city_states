@@ -158,6 +158,7 @@ public final class SimulationPersistenceService implements AutoCloseable {
         this.preparer = Objects.requireNonNull(preparer, "preparer");
         this.reporter = Objects.requireNonNull(reporter, "reporter");
         this.artifactPrefix = this.file.getFileName() + ".";
+        ensureDirectory();
         reclaimAbandonedCandidates();
         this.worker = new Thread(this::run, "citystates-persistence");
         this.worker.setDaemon(false);
@@ -255,6 +256,7 @@ public final class SimulationPersistenceService implements AutoCloseable {
         // No candidate fresh enough. Do the whole thing here, into this generation's own fallback path,
         // so a worker preparing a newer generation cannot be writing the file we are about to promote.
         try {
+            ensureDirectory();
             preparer.prepare(snapshot, candidatePath(required, "fallback"));
             promote(candidatePath(required, "fallback"));
         } catch (IOException | RuntimeException failure) {
@@ -334,6 +336,7 @@ public final class SimulationPersistenceService implements AutoCloseable {
             }
             boolean preparedOk = false;
             try {
+                ensureDirectory();
                 preparer.prepare(snapshot, candidatePath(generation, "prepared"));
                 preparedOk = true;
             } catch (IOException | RuntimeException failure) {
@@ -390,6 +393,40 @@ public final class SimulationPersistenceService implements AutoCloseable {
     /** Where the candidate for one generation lives, stamped so no path is ever written twice. */
     private Path candidatePath(long generation, String kind) {
         return file.resolveSibling(artifactPrefix + generation + "." + kind);
+    }
+
+    /**
+     * Makes sure the directory the simulation file lives in exists, before anything writes into it.
+     *
+     * <p><b>A brand-new world needs this and nothing else provides it.</b> The file lives under the
+     * world's own {@code data} directory, and the game creates a namespace's directory only when
+     * <i>its own</i> saved-data storage writes there — which this design deliberately prevents, since
+     * the saved-data record is kept clean and this service owns the file instead. On a world that has
+     * never been simulated the directory may therefore not exist at all, and the atomic write fails
+     * before it begins: {@code Files.createTempFile} refuses a parent that is not there, which is
+     * exactly the write that matters most, because it is the one that records that a world has begun.
+     *
+     * <p>This was found by the in-game test server rather than by a unit test, because that is the only
+     * place a genuinely new world is booted for real: the first flush of every fresh gametest world was
+     * failing with {@code NoSuchFileException} and the world was silently never recorded. The previous
+     * design had hidden it, because the game's own storage wrote the record and created the directory
+     * on the way.
+     *
+     * <p>It is called before every write rather than once at construction, because a directory can
+     * disappear underneath a running server (a gametest universe is torn down around its run) and
+     * re-creating it costs one syscall. A world that cannot record itself because its own directory
+     * went missing is a worse failure than a redundant {@code mkdir}.
+     */
+    private void ensureDirectory() {
+        Path directory = file.getParent();
+        if (directory == null) {
+            return;
+        }
+        try {
+            Files.createDirectories(directory);
+        } catch (IOException failure) {
+            report("could not create the simulation data directory " + directory, failure);
+        }
     }
 
     /**

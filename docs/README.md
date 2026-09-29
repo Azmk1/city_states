@@ -58,7 +58,9 @@ not unique, nothing looks a person up by one, and the model has no source of nam
 [§The seam, and what is registered on it](SIMULATION.md#the-seam-and-what-is-registered-on-it) (where a
 rule decides without owning mutation, and what is on the seam today) · [§Founding](SIMULATION.md#founding)
 (people who predate the record: a per-person `birthAt`, no parents, **no history at all**, and a
-transaction that is all-or-nothing) · contracts in
+transaction that is all-or-nothing) · [§What a world begins with](SIMULATION.md#what-a-world-begins-with)
+(the population a genuinely new world starts with, why the beginning is one write with no flush inside
+it, and why producing the founders ticks nothing) · contracts in
 [OWNERSHIP.md](OWNERSHIP.md#people--settlements-and-demographics) and
 [demographic policy ↔ canonical transactions](OWNERSHIP.md#demographic-policy--canonical-person-transactions) ·
 [§Founding ↔ the rest of the world](OWNERSHIP.md#founding--the-rest-of-the-world) (who may found,
@@ -96,24 +98,33 @@ fallback, and the snapshot-debt decision**) ·
 a run is refused exactly as a repeat across calls is, and why a batch writes no household, spouse,
 parent or identity — **implemented**) ·
 [0046](adr/0046-founding-population-research.md) (**why a founder is an identity that predates the
-record** and gets no `PersonBorn` fact, why the age model needs no randomness at all, and why
-**the clock cannot represent a founder yet** — a fresh world starts at tick 0 and
-`SimulationTime` refuses a negative tick, so every founding age is currently unrepresentable and the
-epoch, a settlement host and a create/load discriminator are named as prerequisites — **research
-only; no founder is created by any code**) ·
+record** and gets no `PersonBorn` fact, why the age model needs no randomness at all, and the three
+prerequisites its research named — an epoch a birth time can live inside, a settlement to host the
+population and a create/load discriminator, **all three now built**; its §3 stamp-only discriminator
+was falsified by [0048](adr/0048-fresh-world-bootstrap.md), whose no-new-persisted-field conclusion is
+the half that survived — **research; the model it decided is implemented by [0049](adr/0049-founding-population-policy.md)**) ·
 [0047](adr/0047-batched-founding-commit.md) (**a founding population is one transaction**: a third
 creation shape with a per-person `birthAt` and no parents, plan-local ordinal references so
 relationships can be stated before anyone has an id, ids allocated in founder order with **none
 consumed on refusal**, the canonical spouse link staged on the lower id, **no fertility check**,
 co-residence-only households, **all-or-nothing publication** with the per-step proof that it cannot
 fail, a world that already has people refused, and **no founder flag, no plan and no schema change**
-— **implemented, measured and called by nothing**) ·
+— **implemented, measured, and called by exactly one thing: a genuinely new world's beginning**) ·
 [0048](adr/0048-fresh-world-bootstrap.md) (**a fresh world is a world with no record**: the durable
 create/load discriminator is the simulation document's existence rather than a schema stamp, because
 a migrated empty world carries the current version exactly as a bootstrapped one does; a new world
 begins at a derived positive epoch of 974 whole 30-day windows and its first tick is not a demographic
-boundary; and it begins with one settlement from the ordinary allocator, **unnamed, unrecorded and
-empty** — `Settlement.name` optional at schema 23, **implemented**, still creating no person) · the
+boundary; and it begins with one settlement from the ordinary allocator, **unnamed and unrecorded** —
+`Settlement.name` optional at schema 23, **implemented**) ·
+[0049](adr/0049-founding-population-policy.md) (**a world begins with one hundred dated people, and the
+beginning is one indivisible write**: the count selected from a measured candidate set rather than
+preferred, six age bands apportioned by largest remainder and spread **in ticks** so no two founders
+share a birthday, recorded biology for everyone with no invented `INTERSEX` frequency, 80% of
+reproductive-age founders paired by corresponding positions in two age-ordered lists, four per
+household with **a pair never split to fit**, no name, no parent, no occupation and **no history at
+all**, no randomness anywhere — and **no save request between the settlement and the people**, so a
+world cannot be recorded as begun and empty. **Implemented and called only by the startup path; the
+Campaign A gate it evaluates leaves its target-scale clause `NOT MET`**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -121,10 +132,13 @@ clock's own day length is
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
 `FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`,
-`MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`, `FreshWorldTest`;
+`MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`, `FreshWorldTest`,
+`FoundingPolicyTest`, `FreshWorldFoundingTest`, `CampaignATurnoverTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
 `MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
-window's is `MeasureDeathVolumeCostTest`, a founding commit's is `MeasureFoundingCommitCostTest`,
+window's is `MeasureDeathVolumeCostTest`, a founding commit's is `MeasureFoundingCommitCostTest`, the
+founding **policy** and the candidate sizes it selected from are
+`MeasureFoundingPopulationPolicyTest`,
 and the two
 per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 `MeasureOptionalPersonNameCostTest`

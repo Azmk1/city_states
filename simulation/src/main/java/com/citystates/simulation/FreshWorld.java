@@ -2,8 +2,12 @@ package com.citystates.simulation;
 
 import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.demography.FertilityV1Policy;
+import com.citystates.simulation.founding.Founding;
+import com.citystates.simulation.founding.FoundingPolicy;
 import com.citystates.simulation.person.HumanTime;
+import com.citystates.simulation.person.Person;
 import com.citystates.simulation.settlement.Settlement;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -55,12 +59,22 @@ import java.util.Optional;
  * re-runs and produces the identical world — which is a retry, not a second beginning.
  * See {@code docs/adr/0048-fresh-world-bootstrap.md}.
  *
- * <p><b>What it does not do.</b> It creates no people, calls no founding commit, records no history,
- * registers no subsystem, reads no player, chunk or entity, and invents no name or position: the
- * settlement it creates is host to whoever A6.4 decides the world should begin with, and carries
- * whatever location and name its caller truthfully has. See
- * {@code docs/adr/0047-batched-founding-commit.md} for the population mechanism this deliberately
- * leaves untouched.
+ * <h2>What a world begins with, in one call</h2>
+ *
+ * <p>{@link #bootstrap} is the epoch and the settlement; {@link #begin} is that plus the founding
+ * population, and it is the operation a startup path should use. The two are separate because they
+ * are different claims — a world can have an origin and a settlement without anybody in it — but they
+ * are committed as one unit, on one call, deliberately: once a founding population exists, the
+ * population policy is {@link FoundingPolicy}'s, and a caller that could write the settlement without
+ * the people would be able to leave a durable world holding an empty settlement that no later boot
+ * would ever fill.
+ *
+ * <p><b>It records no history, registers no subsystem, reads no player, chunk or entity, and invents
+ * no name or position.</b> The settlement carries whatever location and name its caller truthfully
+ * has, and the founders carry the ages and biology the policy states and nothing else: no name, no
+ * parent, no occupation and no fact. See {@code docs/adr/0047-batched-founding-commit.md} for the
+ * population mechanism, which this calls rather than reimplements, and
+ * {@code docs/adr/0049-founding-population-policy.md} for what the population contains.
  */
 public final class FreshWorld {
 
@@ -68,11 +82,12 @@ public final class FreshWorld {
      * The oldest founding age A6.1 authorised, in logical years.
      *
      * <p>A6.1's founding distribution is stratified into bands whose oldest is {@code 75+}, and the
-     * research fixed eighty years as the bound the epoch must cover. It is restated here rather than
-     * read from a policy because no founding policy exists yet — A6.4 owns it — and this constant is
-     * the epoch's own requirement, not a claim about who a world begins with.
+     * research fixed eighty years as the bound the epoch must cover. A founding policy now exists, so
+     * the bound is <b>read from it</b> rather than restated: the epoch is derived from the oldest age
+     * {@link FoundingPolicy} will ever state, which is what makes "this policy fits inside this clock"
+     * a property of one number instead of an agreement between two.
      */
-    public static final long MAX_FOUNDING_AGE_YEARS = 80L;
+    public static final long MAX_FOUNDING_AGE_YEARS = FoundingPolicy.OLDEST_FOUNDER_AGE_YEARS;
 
     /**
      * The demographic window the epoch must be a whole multiple of.
@@ -210,5 +225,61 @@ public final class FreshWorld {
         }
         simulation.restoreTick(EPOCH_TICKS);
         return simulation.settlements().create(Optional.empty(), epoch(), location);
+    }
+
+    /**
+     * What a world begins with, as {@link #begin} returns it: the settlement that hosts the
+     * population, and the people it hosts.
+     *
+     * <p>It exists so a caller can report what happened without reaching back into the world for it,
+     * and so {@code FreshWorldTest} can assert the two halves belong to each other. It is not persisted
+     * and not a model type: a founder afterwards is an ordinary person with no record of having been
+     * one.
+     *
+     * @param settlement the world's initial settlement, already the world's
+     * @param founders the founding population, in identity order, already the world's
+     */
+    public record Beginning(Settlement settlement, List<Person> founders) {
+
+        public Beginning {
+            Objects.requireNonNull(settlement, "settlement");
+            founders = List.copyOf(founders);
+        }
+    }
+
+    /**
+     * Begins a genuinely new world: the epoch, the settlement, and the population it begins with.
+     *
+     * <p><b>One call, because the two halves must not be separable on a path that can be interrupted.</b>
+     * A world holding an epoch and a settlement but nobody is <i>durably</i> different from a world
+     * that has begun and lost everybody: nothing in a document distinguishes them, and the discriminator
+     * is the document's existence — so a startup that recorded the first half and then failed would
+     * leave a world that no later boot would ever populate. Committing them together is what removes
+     * that state from the set of things that can happen, without a transaction manager and without a
+     * second operation any caller could compose wrongly.
+     *
+     * <p><b>A failure publishes nothing.</b> Each half is all-or-nothing on its own
+     * ({@link #bootstrap}, {@code WorldSimulation.commitFounding}), and a refusal from either throws
+     * out of here with the earlier half's writes visible only in memory: the caller's next action is to
+     * fail the session, and the retry re-runs the whole thing and produces the identical world. It is a
+     * retry rather than a second beginning because nothing was recorded in between.
+     *
+     * <p>The population is {@link FoundingPolicy}'s {@link #FOUNDER_COUNT} founders, built by
+     * {@link FoundingPolicy#plan} against the epoch this call establishes. It creates no history: the
+     * initial settlement is initial state and a founder is not a birth
+     * ({@code docs/adr/0046-founding-population-research.md},
+     * {@code docs/adr/0047-batched-founding-commit.md}).
+     *
+     * @param simulation the world to initialize; it must be empty, with a clock at the origin
+     * @param location where the initial settlement is; never invented by this method
+     * @return the settlement and the founders that were committed into it
+     * @throws IllegalStateException if the world already holds a settlement or a person, or its clock
+     *     has already moved
+     */
+    public static Beginning begin(WorldSimulation simulation, WorldPosition location) {
+        Objects.requireNonNull(simulation, "simulation");
+        Settlement settlement = bootstrap(simulation, location);
+        Founding plan = FoundingPolicy.plan(settlement.id(), epoch());
+        return new Beginning(settlement, simulation.commitFounding(plan));
     }
 }

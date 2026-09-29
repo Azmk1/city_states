@@ -4,6 +4,13 @@ Status: accepted (A6.3 — implemented, tested, and the only path that can start
 people, calls no founding commit, and decides no population: the founding policy is A6.4's
 ([ROADMAP-II.md §6](../ROADMAP-II.md#6-the-campaigns)) and this record leaves it entirely alone.
 
+**Overtaken in two respects by [ADR-0049](0049-founding-population-policy.md), and in no other.** The
+beginning this record defines now also commits the founding population, in the same call; and the
+operation a startup path uses is `FreshWorld.begin`, with `FreshWorld.bootstrap` remaining the epoch
+and the settlement on their own. What did not move is the whole of this record's subject: the epoch and
+its derivation, the file-existence discriminator, the first-tick cadence, the unnamed settlement from
+the ordinary allocator, `Settlement.name` at schema 23, and `SimulationData.fresh()` at tick 0.
+
 ## Context
 
 [ADR-0046](0046-founding-population-research.md) decided what a founder is and named three
@@ -222,8 +229,9 @@ thing this repository's ADRs refuse most consistently.
 - **Not superseded:** everything else in ADR-0046 — what a founder is, the no-`PersonBorn` rule, the
   stratified age model and its ordinal determinism, and the finding that the clock could not represent
   a founder. A6.1's research is intact and remains the governing record for the founding model.
-- **Not changed:** ADR-0047's mechanism. `commitFounding` is untouched, still refuses a world with
-  people, and is still called by nothing.
+- **Not changed:** ADR-0047's mechanism. `commitFounding` is untouched and still refuses a world with
+  people; *overtaken by [ADR-0049](0049-founding-population-policy.md)* on the one point of who calls
+  it, since a new world's beginning now does.
 - **Not re-opened:** `SettlementId`, settlement identity, ADR-0004's numbering law, the demographic
   hazards, the two windows, the snapshot-debt decision, and the 957 ms preparation stall A6.2 recorded
   as open. None of it is in scope and none of it moved.
@@ -243,7 +251,9 @@ addressable by its canonical id, and the first tick the world runs is not a demo
 creates its founding population inside that settlement through `commitFounding`; whether it does so on
 the same startup path as the bootstrap, and whether the two must become one atomic startup
 transaction, is A6.4's decision — but the shapes it needs are now all in place, and if it does join
-them, the joining is a second call from the same place rather than a redesign.
+them, the joining is a second call from the same place rather than a redesign. **[ADR-0049](0049-founding-population-policy.md)
+made that decision and joined them**: the population is committed on the same startup path, and the two
+halves became one call (`FreshWorld.begin`) precisely because the discriminator is file existence.
 
 ## Consequences
 

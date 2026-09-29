@@ -415,6 +415,18 @@ and the decision is [ADR-0033](adr/0033-prepared-monolithic-persistence.md).
 | between the rename and the next flush | the new file | nothing |
 | at any point in another saved-data file's write | each file is internally consistent; two files may be a generation apart | as above for this file |
 
+**A brand-new world had nowhere to write, and a real server is what found it** *(tested guarantee)*.
+The file lives under the world's own `data` directory, and the game creates a namespace's directory
+only when *its own* saved-data storage writes there — which this design deliberately prevents, because
+the service owns the file and the game's record is kept clean. On a world that had never been simulated
+the directory therefore did not exist, `Files.createTempFile` refused a parent that was not there, and
+the first flush failed with `NoSuchFileException` on **every** generation: the world ran perfectly and
+was never recorded. `SimulationPersistenceService` now ensures its own directory exists before every
+write — before each write rather than once at construction, because a directory can disappear
+underneath a running server — and a test points the service at a path whose directory is absent and
+asserts that the world records itself anyway. See
+[ADR-0049 §9](adr/0049-founding-population-policy.md#9-what-the-real-server-found-two-boots-one-document-and-a-defect).
+
 **No half-a-world, ever** *(tested guarantee, by construction)*: the whole simulation is one NBT
 compound in one file, so there is no state in which some records were replaced and others were not. A
 logical operation that changes a person, a household and history together is one document, and the
@@ -561,20 +573,29 @@ the first. The physical Minecraft entity has its own native persistence and is n
    simply holds differently next time, not a migration and not a schema change.
 9. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
    `restored + 1`: no tick is re-run and none is skipped by a restart.
-10. **A genuinely new world is bootstrapped, and only a genuinely new world is.**
+10. **A genuinely new world is begun, and only a genuinely new world is.**
     `ServerSimulation` asks the world's own save directory whether a simulation document exists
     *before* the storage is consulted, and `FreshWorld.isGenuinelyNew` answers yes only when there is
     no document **and** the loaded state is the current schema, at tick zero, and empty in every list.
-    When it answers yes, `FreshWorld.bootstrap` moves the clock to the epoch — 701,280,000 ticks, a
-    derived whole number of 30-day windows — and creates one settlement through the ordinary
-    allocator, with no name, no history and no people, anchored at the level's own spawn position.
-    The document the first flush writes **is** the record that the world has begun, which is why a
-    migrated legacy world, an extinct world and a restart all answer no forever afterwards. See
-    [ADR-0048](adr/0048-fresh-world-bootstrap.md).
-11. A migrated or bootstrapped world is requested for the next flush immediately, so the state the
+    When it answers yes, `FreshWorld.begin` moves the clock to the epoch — 701,280,000 ticks, a
+    derived whole number of 30-day windows — creates one settlement through the ordinary allocator,
+    with no name, no history and no people, anchored at the level's own spawn position, and commits
+    the founding population into it. The document the first flush writes **is** the record that the
+    world has begun, which is why a migrated legacy world, an extinct world and a restart all answer
+    no forever afterwards. See [ADR-0048](adr/0048-fresh-world-bootstrap.md) and
+    [ADR-0049](adr/0049-founding-population-policy.md).
+11. **The epoch, the settlement and the people are one unit, and no flush happens inside it.**
+    `FreshWorld.begin` is one call, and the startup path requests nothing between its halves, because
+    the discriminator is *whether a document exists*: a world recorded holding an epoch and a
+    settlement and nobody would be a world that has begun and can never be populated, and a refusal
+    from the founding commit aborts startup with nothing written so the next boot re-runs the
+    identical operation. Only when the beginning has returned does the startup path request the flush
+    that records the world as existing.
+12. A migrated or newly begun world is requested for the next flush immediately, so the state the
     world is in now becomes the generation the next flush commits. If the process dies first, the
-    next startup repeats the same migration or the same bootstrap safely: nothing partial was ever
-    written, and a bootstrap that re-runs produces the identical world.
+    next startup repeats the same migration or the same beginning safely: nothing partial was ever
+    written, and a beginning that re-runs produces the identical world — no duplicate people, because
+    none of the previous in-memory state survived.
 
 ## Failure policy
 

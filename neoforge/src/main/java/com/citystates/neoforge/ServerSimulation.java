@@ -172,15 +172,18 @@ public final class ServerSimulation {
         // own files. First, neither can manufacture or erase a human on its own: each proposes
         // through the demographic seam and a canonical transaction commits it, so a settlement's
         // population still moves only when an identity operation moves it
-        // (docs/adr/0035-demographic-authority.md). Second, **a world loaded from an older save will
-        // usually have no fertility candidates at all** — every identity an operator command creates
-        // has no stored birth time, so it has no age and can never be a fertility candidate, and A4
-        // deliberately does not backfill one. That is the documented consequence of how a world
-        // begins being a separate slice's subject, not a defect; see docs/adr/0043-fertility-v1-policy.md.
-        // Third, **the same gap gives mortality its whole population**: every such identity is
-        // undated, so it faces the fallback hazard rather than the age curve, which is why an older
-        // save starts losing people shortly after this subsystem is registered. The fallback's rate
-        // was measured for exactly that population (docs/adr/0044-mortality-v1-research.md §11).
+        // (docs/adr/0035-demographic-authority.md). Second, **a world founded by this build begins
+        // with dated people and immediate candidates** — the fresh-world beginning commits a founding
+        // population whose every member has a recorded birth time, so the loop below has something to
+        // act on from its first window (docs/adr/0049-founding-population-policy.md). A world loaded
+        // from an older save is the other case: every identity an operator command created has no
+        // stored birth time, so it has no age and can never be a fertility candidate, and A4
+        // deliberately does not backfill one (docs/adr/0043-fertility-v1-policy.md). Third, **the same
+        // gap gives mortality a legacy save's whole population**: such identities are undated, so they
+        // face the fallback hazard rather than the age curve, which is why an older save starts losing
+        // people shortly after this subsystem is registered. The fallback's rate was measured for
+        // exactly that population (docs/adr/0044-mortality-v1-research.md §11), and a founded world
+        // uses it for nobody.
         // See docs/adr/0007-population.md, docs/adr/0010-deterministic-randomness.md,
         // docs/adr/0012-logical-construction.md, docs/adr/0021-work-routine.md,
         // docs/adr/0023-food-production.md and docs/adr/0039-fertility-v1.md.
@@ -202,10 +205,18 @@ public final class ServerSimulation {
         }
         simulation.restoreTick(restored.tick());
 
-        // A genuinely new world begins here, and only here: the epoch, and the settlement that will
-        // host whoever A6.4 decides the world starts with. It runs after the clock is restored
-        // because it is the thing that moves the clock to the epoch, and it creates no people —
-        // whether and with whom a world is founded remains A6.4's, and nothing calls commitFounding.
+        // A genuinely new world begins here, and only here: the epoch, the settlement, and the
+        // population it starts with, in one operation that has no separable half.
+        //
+        // **The order of this method is the durable guarantee, and it is the reason there is no flush
+        // between the two halves of a beginning.** The provenance question is asked before anything is
+        // read; the beginning is one call; and the first persistence request happens further down, after
+        // it, and nowhere before it. Once a founding population exists, a document recording a world
+        // with an epoch and a settlement and nobody in it is not a state this code can be interrupted
+        // into, because it is not a state this code ever holds: a refusal out of the founding
+        // transaction aborts startup with nothing written, so the next boot re-runs the identical
+        // operation rather than inheriting a world that has been recorded as begun and can never be
+        // populated (docs/adr/0049-founding-population-policy.md).
         //
         // The anchor is the world's own spawn point, read from the level data. That is the only
         // location a new world truthfully offers: inventing coordinates would be a fabricated
@@ -214,15 +225,17 @@ public final class ServerSimulation {
         // entity is touched by reading it.
         if (persistent && FreshWorld.isGenuinelyNew(simulationDocumentOnDisk, restored)) {
             BlockPos spawn = server.overworld().getRespawnData().pos();
-            Settlement initial = FreshWorld.bootstrap(simulation,
+            FreshWorld.Beginning beginning = FreshWorld.begin(simulation,
                     WorldPosition.overworld(spawn.getX(), spawn.getZ()));
             bootstrapped = true;
             CityStatesMod.LOGGER.info(
-                    "This world has never been simulated, so it begins at the epoch: settlement {} "
-                            + "at {} ({}, {}) at tick {}, with no name and no people, and it will be "
-                            + "recorded by the first flush so that it is never bootstrapped again.",
-                    initial.id().value(), initial.location().dimension(), initial.location().x(),
-                    initial.location().z(), initial.foundedAt().tick());
+                    "This world has never been simulated, so it begins at epoch tick {}: settlement"
+                            + " {} at {} ({}, {}), unnamed, hosting {} founder(s) with recorded birth"
+                            + " times and no names, no parents and no history. The whole of it is written"
+                            + " by the first flush, so that it is never begun again.",
+                    FreshWorld.EPOCH_TICKS, beginning.settlement().id().value(),
+                    beginning.settlement().location().dimension(), beginning.settlement().location().x(),
+                    beginning.settlement().location().z(), beginning.founders().size());
         }
 
         int invalidatedProjections = simulation.recoverPersonProjections();
@@ -247,10 +260,11 @@ public final class ServerSimulation {
             // Persist the conservative restart decision immediately, and normalise a migrated file to the
             // schema this build writes. Both are the same request: make the state the world is in now the
             // generation the next flush commits. If the process dies before that flush, the next startup
-            // repeats the same invalidation (or migration) safely. A bootstrapped world is requested for
-            // the same reason and one more: writing its document is what records that it has begun, so the
-            // sooner it is on disk the narrower the window in which a crash would re-run a bootstrap that
-            // produces the identical world.
+            // repeats the same invalidation (or migration) safely. A newly begun world is requested for the
+            // same reason and one more: writing its document is what records that it has begun, and the
+            // state this request commits **already contains the founding population**, because the
+            // beginning above runs to completion before this line is reached. That is the whole of the
+            // first-save boundary — there is one request, it is here, and it is after the founders exist.
             active.requestSave();
         }
         CityStatesMod.LOGGER.info(

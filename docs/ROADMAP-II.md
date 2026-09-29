@@ -281,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3, A6.1, A6.2 and A6.3 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`**; **A6.4 is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: A6 owes one implementation slice.** *Thesis:* a civilization that
+**Status: ACTIVE; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3, A6.1, A6.2, A6.3 and A6.4 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`** and **A6 is `COMPLETE / FROZEN`**; **A6.5 — Campaign A Exit Gate Closure is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: its exit gate was evaluated by A6.4 and one clause — a decade of unattended running **at the target scale** — is `NOT MET`, so B does not start yet ([A6.4 as built](#a64-as-built)):** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -302,7 +302,7 @@ need, and the substrate they all read.
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed three times by its own research** — see below; **A4 is `COMPLETE / FROZEN`** (A4.1 through A4.6), and the campaign is **not** frozen with it |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **`COMPLETE / FROZEN`** — decomposed by its own research into A5.1, A5.2 and A5.3, all three now frozen: the research, the batch, and the policy that reproduces the researched curve exactly and reads three fields of a person |
-| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `R&D FIRST`; **A6.1, A6.2 and A6.3 are `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched), [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built) and [ADR-0048](adr/0048-fresh-world-bootstrap.md) [as built](#a63-as-built): the model is decided, the mechanism that commits it exists, and a genuinely new world now begins at its epoch with a settlement to host it — so **A6.4 is `CURRENT NEXT`** |
+| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `COMPLETE / FROZEN`; **A6.1, A6.2, A6.3 and A6.4 are all `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched), [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built), [ADR-0048](adr/0048-fresh-world-bootstrap.md) [as built](#a63-as-built) and [ADR-0049](adr/0049-founding-population-policy.md) [as built](#a64-as-built): a world cannot now begin any other way. The campaign that contains them is **not** frozen — the gate evaluation in [A6.4 as built](#a64-as-built) leaves one clause `NOT MET` and names **A6.5** as the closure slice |
 
 ### A1 as built
 
@@ -1186,6 +1186,85 @@ become one atomic startup transaction. The glue's half of the discriminator — 
 the world's own file in `ServerSimulation` — is exercised by the core suite's law tests but **not by a
 real-server run in this slice**, which is the first thing A6.4 should close.
 
+### A6.4 as built
+
+`COMPLETE / FROZEN`. **What it delivered is the population itself, one caller for it, and the
+end-to-end evidence A6.3 could not produce** — and one defect found by that evidence, in persistence
+rather than in founding. A genuinely new City States world now begins with no operator: one unnamed
+settlement and one hundred people who each carry a birth time, a recorded biology and nothing else,
+committed inside the same operation that establishes the epoch, and recorded by a first save that
+happens after all of it exists. The decision is [ADR-0049](adr/0049-founding-population-policy.md).
+
+**One hundred, and the count is evidence rather than preference.** The three candidates ADR-0046
+retained were built by the production policy and run through the production rules, sixteen seeds each:
+200 founders reach ~305 living and cross the settlement's own founding capacity in **every** seed, and
+50 leaves 0.9 eligible pairs at year 25 against this size's 2.5. One hundred peaks at 148 — inside a
+capacity of 200 — and it is the size ADR-0046 measured, so the research's generational table is about
+this world rather than an interpolation of it. Century extinction was deliberately **not** an input: a
+bigger founding population buys more people, not more generations.
+
+| | |
+| --- | --- |
+| **The population at year 0** | 100 people — 32 children, 44 inside the fertility window, 12 aged 45–59, 8 aged 60–74 and 4 aged 75–80 — in 25 households, with **17 eligible pairs**, every one of them one male and one female sharing a household |
+| **Every founder is dated** | the oldest is 78.75 years of the epoch's 80, so no birth time is negative and none is clamped, and a plan that would need one is refused instead. **No founded world uses mortality's unknown-age fallback** — that stays the legacy compromise for an identity an operator created or an import carried in |
+| **The ages** | six bands with A6.1's weights, apportioned by largest remainder so the counts sum exactly at every size, and spread **in ticks** across each band's whole width: no two founders share a `birthAt`, so nothing ages, reproduces or dies in lockstep |
+| **The epoch contract** | `FreshWorld` now reads its oldest authorised founding age **from the policy** instead of restating it, and the epoch is derived from the same number — so "this policy fits inside this clock" is one constant rather than an agreement between two, and the two diverging is a test failure rather than a quiet little world |
+| **The pairs** | 80% of reproductive-age founders, built by **corresponding positions in two age-ordered lists** — a 238-day age gap in every pair, because pairing input order is how a founding world marries sixteen to forty-four. Initial state, never a search: no partner selection, no preference, no kinship, no age-gap rule, and a pair that dies is not replaced |
+| **Households** | four where four fit, three where a pair would otherwise be split, because **a pair always wins over the size target** — `FertilityV1Policy` refuses a pair that shares no household, so a tidier accommodation would be a world that cannot reproduce for a reason no rule states. Membership is co-residence and nothing else |
+| **Nothing invented** | no name, no parent, no occupation and **no history at all**: a founder is not a birth and a world's initial settlement is not an event. Immediately after a world begins, history is empty and the first fact is the first thing the simulation actually observed |
+| **The beginning is one write** | `FreshWorld.begin` does the epoch, the settlement and the people, and there is no `requestSave()` between them. The discriminator is *whether a document exists*, so a world recorded with its epoch and its settlement but not its people would be one no later boot could ever populate; a refusal from the founding commit aborts startup with nothing written, and the next boot re-runs the identical operation |
+| **The defect the server found** | the first flush of every genuinely new world was failing `NoSuchFileException` — nothing creates the namespace directory when the design deliberately keeps the game's own record clean — so a fresh world was silently never recorded. `SimulationPersistenceService` now ensures its own directory before every write, with the invariant pinned by a test |
+
+**The real dedicated server, and it is now two boots rather than one — which is the half A6.3 said it
+could not produce.** A disposable dedicated-server universe of its own (not the development world) was
+booted four times, and the in-game test server three times. The first dedicated boot had no simulation
+document at all and logged the beginning — epoch tick 701,280,000, one unnamed settlement at the
+level's own spawn point, 100 founders — with `data schema v23, 1 settlement(s), 100 person(s),
+0 building(s), 25 household(s), 0 historical fact(s), 7 subsystem(s), population correction(s)=0, fresh
+bootstrap=true`, and committed **generation 1 after the founding population existed**. Every later boot
+read the document that one left behind: **`fresh bootstrap=false`** at the saved tick, the same 100
+persons, the same 25 households, zero historical facts, zero population corrections, no second
+settlement and no second founding — and `/citystates status` over RCON on one of them read
+`settlements: 1`, `people: 100`, `households: 25 (0 with a home, 25 without, 100 member(s))`,
+`historical facts: 0` at tick 701,280,030. That closes the `Files.exists(...)` provenance half
+end-to-end, on the same document, which the in-game harness structurally cannot do because it generates
+a fresh universe on every run.
+
+**One defect, found by the server rather than by a test.** The first flush of every genuinely new world
+was failing `NoSuchFileException` — nothing creates the namespace directory when the design deliberately
+keeps the game's own record clean — so a fresh world was silently never recorded. `SimulationPersistenceService`
+now ensures its own directory before every write, with the invariant pinned by a test. Two of the
+dedicated boots stopped cleanly and two were terminated after the harness's own timeout (leaving one
+abandoned prepared candidate beside the document in a universe that is outside the repository); one of
+the three in-game runs had the unrelated physical-projection test `person_home_anchor_materialization`
+fail on a surface resolution while the other two passed all ten.
+
+**The Campaign A exit gate, evaluated rather than assumed.** Every clause below is quoted from
+[§6](#6-the-campaigns)' own gate text:
+
+| Campaign A's clause | evidence | |
+| --- | --- | --- |
+| population changes over simulated years, with no operator, no player and nothing loaded | `CampaignATurnoverTest`: a world begun by `FreshWorld.begin` and driven only by the production subsystems records an autonomous birth **and** an autonomous death while its `WorldView` throws on any physical read | **MET** |
+| every change reaches the model as a `Person` transition through the existing transactions | the same test asserts identities: persons = founders + births, dead identities = death facts, and no fact type other than `PersonBorn`/`PersonDied` exists | **MET** |
+| the compatibility count stays a projection of the identities | `livingPopulationOf` equals the stored count and `populationCorrections()` is empty on the founded path — and the real server reported `population correction(s)=0` on the fresh boot and on every reload | **MET** |
+| the same seed and the same world produce the same lives in the same order | `FoundingPolicyTest` (a plan is a pure function of size and epoch), `twoIdenticalSimulationRunsEncodeToIdenticalBytes`, and a reloaded world that ends byte-identical to an uninterrupted one | **MET** |
+| a decade of unattended running **at the target scale** stays inside the recorded budgets | never run: the characterization reaches year 100 at 200 identities, not a decade at 10⁶, and the recorded 10⁶ demographic boundary is **434.5 ms for mortality alone** (about 957 ms combined, A5.3's named and deliberately unfixed debt) against which no budget exists — [ROADMAP.md §9a](ROADMAP.md#9a-the-target-scale-contract)'s budgets are persistence budgets | **NOT MET** |
+
+So **A6 closes and Campaign A does not.** Four of five clauses are met on evidence and the unmet one is
+scale and cost rather than behaviour: a world can begin, live and turn over with no operator, which is
+what this campaign exists to establish, and what is missing is a *measurement of a decade at the target
+scale*. Naming it is the point — the gate is a claim about observation, not a formality to waive
+because the slice that came last works. The next slice is therefore **A6.5 — Campaign A Exit Gate
+Closure**: run a decade of unattended simulated time at the target scale, report what it costs against
+the recorded budgets, and either close the campaign or name the performance slice that measurement
+earns. Campaign B does not start while an explicit Campaign A gate remains unmet.
+
+**What A6.4 deliberately does not do.** No second-generation pairing, household formation or kinship
+(that is Campaign B's B1). No change to either hazard, either window, or settlement capacity. No new
+subsystem, no new cadence, **no schema change** — the schema stays 23 and a founded person is an
+ordinary person with no founder flag, ordinal or marker. No generic initialization framework. And no
+attempt at the 957 ms snapshot debt, which remains owned by its own trigger.
+
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
 **Status: `NOT BEGUN`.** *Thesis:* the unit that continues across a generation is not the settlement and
@@ -1741,7 +1820,10 @@ where the argument is. **Roadmap I is not restated here; it is cited.**
 
 Roadmap I's appendix is a commit ledger because that era's work was recorded as commits before it was
 recorded as campaigns. This era starts with a campaign design, so its checkpoint ledger begins here and
-stays short: one row per verified checkpoint, in the order they land.
+stays short: one row per verified checkpoint, in the order they land. **A slice cannot stamp its own
+hash into the tree it is committing**, so each row is written by the checkpoint that follows it — the
+ledger is therefore one row behind the working tree by construction, and the newest checkpoint appears
+here when the next one lands.
 
 | # | Commit | Delivered | Slice |
 | ---: | --- | --- | --- |
@@ -1764,6 +1846,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 17 | `4d67768` | Founding population research: **a founder is an identity that predates the record** and gets no `PersonBorn` fact; the age model needs no randomness because every field is a function of an ordinal; a 32-seed characterization finds the loop grows for ~25 years, goes demographically inert at ~45, and empties at year 100 in 84/53/22/3% of runs at 20/50/100/200 — and it finds that **the clock cannot represent a founder at all**, so the epoch, a settlement host and a create/load discriminator are named as prerequisites. Research only: no founder is created by any code | A6.1 |
 
 | 18 | `b925ba8` | Found a world's initial population in one transaction, not one founder at a time: a third creation shape with per-person `birthAt` and no parents at all, plan-local ordinal references, ids in founder order with none consumed on refusal, the canonical spouse link staged on the lower id, **no fertility check**, and all-or-nothing publication with the per-step proof it cannot fail — 1,000 founders in 2.72 ms against 74.26 ms for the loop, allocating 53.9× less. **Called by nothing** | A6.2 |
+| 19 | `164777c` | Begin a genuinely new world at its epoch, with one settlement, exactly once: the durable create/load discriminator is the simulation document's existence rather than a schema stamp — because a migrated empty world carries the current version exactly as a bootstrapped one does, which falsified A6.1's proposal — and the epoch (974 whole 30-day windows = 701,280,000 ticks) is derived from the oldest authorised founder age. One settlement from the ordinary allocator, unnamed and unrecorded; `Settlement.name` optional at schema 23; no person and no founding commit. **The seam A6.4 works behind** | A6.3 |
+| 20 | *(stamped when the next checkpoint lands)* | A world begins with **one hundred dated people**, and the beginning is **one indivisible write**: the production founding policy (six bands apportioned by largest remainder, ages spread **in ticks** so no two founders share a birthday, recorded biology alternating with no invented `INTERSEX` frequency, 80% of reproductive-age founders paired by corresponding positions in two age-ordered lists, four per household with a pair never split to fit), one automatic caller for the founding transaction with **no save requested between the settlement and the people**, every founder dated so the unknown-age fallback carries none of them, and the schema unchanged at 23. A disposable dedicated server booted four times closed the discriminator's file-existence half end-to-end — fresh once, `fresh bootstrap=false` three times on the same document — and exposed that a brand-new world's first flush was failing `NoSuchFileException` because nothing created its own data directory, now fixed and pinned. **Campaign A's gate is evaluated rather than assumed: four clauses `MET`, the target-scale clause `NOT MET`** | A6.4 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

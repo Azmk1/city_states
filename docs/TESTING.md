@@ -103,6 +103,7 @@ was nonzero.
 | `MeasureFertilityWindowCostTest` | the no-pairs world holds no pairs and proposes nothing; the intersex world holds pairs and **none** of them is eligible, so the biology condition is exercised rather than skipped; the realistic world holds eligible pairs and the frozen hazard conceives at all three scales; **every proposal commits** — a rule proposing something the canonical transaction refuses fails here; and the count moves by exactly the number of committed children and then equals the living identities | the rule's own behaviour is `FertilityV1Test`'s and the commit's is `BirthTest`'s and `BatchedBirthCommitTest`'s. This harness exists because **a number assembled from two earlier measurements is not a measurement**: it prices one whole window, and the count-equals-the-identities assertion is what makes that number mean anything |
 | `MeasureFoundingPopulationTest` | the three age shapes are compared on modelling properties rather than on taste; the size study reports band composition and the **fertile** pair count, counted by asking `FertilityV1Policy.whyNotEligible` rather than restating it; the generational table runs the **production** rules over 32 seeds and reads out to year 100, past the point at which the last fertile pair is gone; and a separate test asks the mortality rule what it actually reads about the founders, so "they are all dated" is measured rather than assumed. Its cost tables time one commit against the existing single-creation loop, and households and spouse links separately, so the batched decision is made on numbers | characterization only, and it is the evidence that decided A6.1. It creates **no founder in production** and changes no production code. Two of its own bugs are recorded here because they are the kind this harness exists for: a founding population whose spouse links were never wired measured a world with **zero** fertile pairs and reported it as pure ageing, and a fertility counter that read the canonical link off the *higher* endpoint found none at all, because the model stores it on the lower one ([ADR-0046](adr/0046-founding-population-research.md)) |
 | `MeasureFoundingCommitCostTest` | `commitFounding` end to end against the per-founder loop it replaces, at A6.1's five sizes, with **allocations** for both; each owning domain priced on its own so the total is attributable; and the cost of assembling a plan measured beside the cost of committing it. **The structural claim is asserted, not printed**: a per-founder loop must allocate more than four times what one commit does, which is the clock-independent form of "k founders rebuild the people collection once, not k times" — measured at **53.9×** | the mechanism's cost, and the evidence that the identity commit was the only batching A6.2 earned. Its household column is the point of the whole section: `Households.createBatch` was added for **atomicity**, not latency, and at 0.23 ms for a thousand households the measurement is what shows it was not smuggled in as an optimization ([ADR-0047](adr/0047-batched-founding-commit.md)) |
+| `MeasureFoundingPopulationPolicyTest` | the candidates ADR-0046 retained are built by the **production** `FoundingPolicy.plan` and committed through the **production** founding transaction, then run through the **production** fertility and mortality rules: what each size contains at year 0 (children, the fertility window, three older bands, pairs, **fertile pairs asked of `FertilityV1Policy` itself with the shared household included**, households), what the frozen loop does to it at years 0 / 10 / 25 / 50 over 16 seeds on every registered demographic row — birth and death **facts**, children, fertile pairs, peak — capacity headroom and whether any seed passes the settlement's own capacity, the cost of the whole fresh-world operation including the settlement and the founding commit, and century extinction reported for the record only | the evidence that selected 100 founders, and it decides nothing itself. Two hundred crosses the settlement's own capacity in **16/16** seeds at ~305 living, and fifty falls to **0.9** eligible pairs by year 25 against this size's 2.5, so the smallest size that leaves the frozen loop comfortable is the one already measured by the research. Its read grid and seed set differ from A6.1's, which is why its figures differ slightly from that harness's — sampling, not a changed model ([ADR-0049](adr/0049-founding-population-policy.md)) |
 | `MeasureMortalitySurvivalTest` | every candidate curve **produces** deaths, and two runs of the same curve at the same seed die in the same windows, so the harness is a measurement rather than a sample. Since A5.3 it also runs the **production** `MortalityV1Policy` table — read out of the policy through package-private accessors, never transcribed — and asserts the shipped policy selects **exactly the same people in the same windows** as the researched candidate C, with no tolerance anywhere in the comparison, plus the frozen survival fractions, mean 58.4, median 62.0 and 244 deaths under one | characterization only, but the A5.3 half of it is a **calibration gate rather than a measurement**: a harness holding its own copy of six numbers would look identical and prove nothing, keeping a beautiful curve for a policy the world no longer has. The rule's own behaviour is `MortalityV1Test`'s ([ADR-0044](adr/0044-mortality-v1-research.md)) |
 | `MeasureMortalityWindowCostTest` | the phases are measured over the same people, and the world is built **outside** every measured region, so a figure cannot include fixture construction. It reports the traversal, the classification, the addressed draws, the production evaluate, the A5.2 commit and the whole tick separately at 10k / 100k / 1M, allocations per phase, a zero-death window against a nonempty one, and a **combined fertility + mortality boundary** through the real dispatcher. Two of its own bugs are the reason it says what it says: it counted the fixture's pre-existing dead people and its pre-existing birth facts as the window's work, and it measured a world whose people had no biological classification, where fertility cannot conceive — so a combined boundary reported a scan and no births, and the reader would have concluded the birth batch was free | characterization only. It changes no production code and adds no counter to the rule, because the simulation carries no bookkeeping for its own diagnosis; the phase columns are attributed by subtraction from re-runs of the same public policy functions, and that is stated in the harness rather than left to look like a decomposition ([ADR-0044](adr/0044-mortality-v1-research.md), [PERFORMANCE.md](PERFORMANCE.md#measured-a-mortality-window-and-what-it-costs)) |
 | `MeasureDeathVolumeCostTest` | every death requested was recorded — the fixture holds that many living people — and the window is timed as one operation rather than per call, so the reported per-death figure carries the per-window constant instead of hiding it; the one-at-a-time 1,000-death row at a million identities is **derived** from the measured per-death cost and labelled as derived rather than quietly run or quietly dropped, while the **batched** rows at every size are measured — the k = 1,000 batch is no longer derived, because the batch is what made it affordable to run. Since A5.2 the harness measures the **same window twice on the same fixture** and asserts both leave the same world, so the before/after comparison is semantics-checked rather than two different things being timed | characterization only, and it is the evidence that decided A5.2 and then measured what A5.2 built. It calls the production `recordLogicalDeath` and `commitDeathBatch` on real collections and registers no subsystem, so it measures the mechanism a rule would have to call rather than any policy | [ADR-0044](adr/0044-mortality-v1-research.md), [ADR-0045](adr/0045-batched-canonical-death.md) |
@@ -373,6 +374,19 @@ Each of these has at least one test that fails if the property is broken.
 | **A fresh world's first tick is not a demographic boundary**, and neither is any tick inside its first window: the epoch is a multiple of the window and the clock is read after it advances, so no rule fires on the tick a world begins | `FreshWorldTest` |
 | A bootstrap creates **one** settlement through the ordinary `max(existing) + 1` allocator, with no name, no history and no people, and refuses a world that already holds a settlement or whose clock has moved | `FreshWorldTest` |
 | A world's initial settlement records **no founding fact**: `foundSettlement` is the observed transaction and still records one, and the bootstrap does not call it — so a bootstrapped world's history is empty and a later operator founding is its first fact | `FreshWorldTest`, `SettlementFoundedTest` |
+| **A world begins with its settlement *and* its people in one operation, and there is no save request between them** — `FreshWorld.begin` is the epoch, the settlement and the founding population, so a world recorded as begun with nobody in it is not a state this code can be interrupted into | `FreshWorldFoundingTest` |
+| **Every founder is dated, so mortality's unknown-age fallback carries none of them** — and every founder's age is derived from the stored birth time afterwards rather than stored | `FreshWorldFoundingTest` |
+| **A new world begins with candidates the frozen rules can actually use**: living founders, known ages, `FertilityV1Policy`-eligible pairs, every pair sharing one household, and an empty history | `FreshWorldFoundingTest`, `CampaignATurnoverTest` |
+| **Producing the founders runs no demographic window and writes no fact**: the clock is at the epoch when the beginning returns, `epoch + 1` after one tick changes nothing and records nothing, and the first boundary is exactly one window later | `CampaignATurnoverTest`, `FreshWorldFoundingTest` |
+| **A founded world turns its population over by itself** — without an operator, a player or anything loaded, the production subsystems produce an autonomous birth *and* an autonomous death, and every population change is a real `Person` transition: persons = founders + births, dead identities = death facts, and no fact type other than `PersonBorn`/`PersonDied` exists | `CampaignATurnoverTest` |
+| A restarted founded world continues rather than beginning again — no second bootstrap, no second settlement, no second founding — and ends byte-identical to the world that was never interrupted | `CampaignATurnoverTest` |
+| **A founding plan is a pure function of its size and the epoch**, so two fresh worlds of the same size are byte-identical and the candidate comparison is a comparison of models rather than of seeds; **no two founders share a `birthAt`** and none of them crosses an age boundary in the same window | `FoundingPolicyTest` |
+| **The age bands are apportioned exactly at every size**: the counts sum to the population, no founder is lost or invented in the rounding, and a small population still gets somebody old enough for mortality to act on | `FoundingPolicyTest` |
+| **Every founder has known biology, and paired founders are one of each** — `INTERSEX` is representable and never generated, because no frequency was ever decided | `FoundingPolicyTest`, `FreshWorldFoundingTest` |
+| **Pairs are eligible by the rule that will read them and always begin in one household**: the pairing satisfies `FertilityV1Policy`, every pair shares a household, no founder is in two, and households are four where four fit and never split a pair | `FoundingPolicyTest` |
+| **The pairing produces no extreme age gaps** and leaves the older tail of the eligible population unpaired, so a founding world is not systematically marrying sixteen to forty-four because its input order happened to | `FoundingPolicyTest` |
+| **The epoch's oldest authorised founding age is the policy's own constant**, so the clock a world begins at is always large enough to hold the oldest life the policy states, and a plan needing an earlier birth is refused rather than clamped | `FoundingPolicyTest` |
+| The method that ensures the simulation file's **own directory exists** before writing is pinned, because a world that cannot record itself is the one failure a fresh world cannot recover from | `SimulationPersistenceServiceTest` |
 | A projected entity's label is derived from `PersonId` at materialisation time, is not the person's name, and does not appear in the record it renders | `PersonProjectorLabelTest` |
 | `person info` prints `name: unknown` in the name field, never an id-derived reference and never `Optional[`, and an id-derived reference elsewhere is derived at render time and stored nowhere | `SimulationCommandsTest` |
 | **No rename exists**: `Person` has no `withName`, `rename` or `assignName`, and no transition revises a known name or fills in an absent one | `OptionalPersonNameTest` |
@@ -405,7 +419,7 @@ Each of these has at least one test that fails if the property is broken.
 | An explicit pair is stored once on the **lower id**, and **`pair(2, 5)` and `pair(5, 2)` produce byte-identical people** — the orientation a plan was typed in cannot change what is persisted. Self-spouse, a second spouse and a reference naming nobody are all refused | `FoundingCommitTest` |
 | **The commit applies no fertility biology**: two men of fertile age, and two people whose sex is unknown, are both recorded as married without complaint | `FoundingCommitTest` |
 | **Nine malformed plans** — a refused name, a future birth, an unknown settlement, a household naming nobody, a pair naming nobody, a founder in two households, a second spouse, a self-spouse, a cross-settlement member — each leave people, households, settlements, history **and the next identity** exactly as they were | `FoundingCommitTest` |
-| The transaction **refuses a world that already has people**, so it cannot inject strangers into a living civilization — and nothing calls it automatically, so a world with a settlement and nobody in it is still not founded | `FoundingCommitTest` |
+| The transaction **refuses a world that already has people**, so it cannot inject strangers into a living civilization. That is a safety invariant of the commit rather than the activation rule: the one automatic caller is a world's beginning, and a world with a settlement and nobody in it is still not founded | `FoundingCommitTest`, `FreshWorldFoundingTest` |
 | A founded world survives save and restart with **exact** canonical equality — ids, names, birth times, households, spouse links, history — **zero population corrections**, and age still derived from the stored birth time on the other side | `FoundingCommitTest` |
 | The batch pays **one rebuild per owning collection per window**, not one per death — asserted as an **allocation ratio** against *k* (1,234.75 MiB against 12.40 MiB at 100k identities, a ratio of 99.6 against a `k/2` threshold), so a refactor returning to per-death `replace` fails a measurement instead of passing silently, and with no production counter added for it | `MeasureDeathVolumeCostTest` |
 | The timing tables in `PERFORMANCE.md` are **one run of three**, and the spread is recorded beside them: the 1M batched hundred-death window measured 174 / 563 / 235 ms and the one-at-a-time path 23,718 / 31,357 / 29,536 ms on the same host, so the honest claim is a **range** and no conclusion is drawn from a single run | `MeasureDeathVolumeCostTest` |
@@ -486,7 +500,8 @@ See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
 The reason the core is a separate module: `SimulationTime`, `WorldSimulation`, `Settlements`,
 `Settlement`, `WorldPosition`, `WorldDimension`, `WorldHistory`, `SettlementFounded`,
-`SubsistenceDriftSubsystem`, `FreshWorld` (the epoch, the discriminator and the bootstrap),
+`SubsistenceDriftSubsystem`, `FreshWorld` (the epoch, the discriminator and the beginning),
+`FoundingPolicy` (the founder count, the age bands, the biology, the pairs and the households),
 `SimulationData` and the migration chain are all tested with no Minecraft on
 the classpath, in a couple of seconds. Anything that can be tested here must be, because this is
 the only layer that stays fast as the simulation grows.
@@ -2068,6 +2083,99 @@ whose simulation document does not yet exist — and the only cheap ways to get 
 either write into a development world this slice did not create or reset it. That is exactly the kind
 of evidence A6.4 should collect, because A6.4 is the slice that will boot a genuine new world anyway
 and read its first line.
+
+**A6.4 collected it, and the gap is closed** — four boots of a disposable dedicated server, on the
+same document, in the section below.
+
+### A6.4 founding a world, on a real dedicated server (2026-09-28)
+
+**A dedicated server on a disposable universe of its own**, named on the command line rather than
+generated (`--universe a64-universe --world a64world`, supplied by a throwaway init script in
+`build/`), booted four times. The development world was deliberately never used, and the in-game test
+server was additionally booted three times. The reason for two harnesses is that **only the dedicated
+run can be booted twice against the same document** — the in-game harness generates a fresh universe on
+every run — and **only the in-game harness runs the in-game tests**.
+
+Boot 1, with no simulation document on disk at all:
+
+```
+This world has never been simulated, so it begins at epoch tick 701280000: settlement 1 at
+minecraft:overworld (784, 176), unnamed, hosting 100 founder(s) with recorded birth times and no names,
+no parents and no history. The whole of it is written by the first flush, so that it is never begun again.
+City States simulation started at tick 701280000 (data schema v23, 1 settlement(s), 100 person(s),
+0 building(s), 25 household(s), 0 historical fact(s), 7 subsystem(s), seed=4857541737535792485,
+persistent=true, invalidated projection(s)=0, population correction(s)=0, fresh bootstrap=true, ...)
+Simulation file committed at tick 701280012 by promoting a prepared file (generation 1)
+```
+
+- **The beginning is detected, and the epoch is the derived one.** No operator command was used to
+  create a person or a settlement: the settlement is created by the ordinary allocator at the level's
+  own spawn point, **unnamed**, and the clock is tick 701,280,000 — the derived epoch, not a literal.
+- **One hundred founders exist automatically, and they are dated.** `100 person(s)` and
+  `25 household(s)` are in the same line as the schema, and `0 building(s)`.
+- **History is empty immediately after founding**: `0 historical fact(s)`. The world's beginning is not
+  an event and a founder is not a birth.
+- **Zero population corrections**, so no aggregate had to be reconciled with the identities.
+- **The first persistence generation is written after the founding state exists.** Generation 1 is
+  committed at tick 701,280,012 with the founders already in it, because there is no save request
+  between the settlement and the people. Before this slice that ordering is exactly what the code
+  could not guarantee; A6.4 made the two halves one call.
+
+Boot 2, reading the document boot 1 wrote:
+
+```
+City States simulation started at tick 701280014 (data schema v23, 1 settlement(s), 100 person(s),
+0 building(s), 25 household(s), 0 historical fact(s), 7 subsystem(s), seed=4857541737535792485,
+persistent=true, invalidated projection(s)=0, population correction(s)=0, fresh bootstrap=false, ...)
+```
+
+- **No fresh bootstrap, no second settlement, no second founding.** The tabular line is
+  `1 settlement(s)`, `100 person(s)`, `25 household(s)`, `0 historical fact(s)` and
+  **`fresh bootstrap=false`**, resuming at the tick the previous boot committed. The discriminator's
+  file-existence half — the part A6.3 explicitly left untested end to end — is now observed rather than
+  argued.
+- **The live status confirms it over RCON**: `settlements: 1`, `people: 100`,
+  `households: 25 (0 with a home, 25 without, 100 member(s))`, `historical facts: 0`, `schema: v23 in
+  the save state, v23 written by this build`, `time: tick 701280030 (day 29220)`, and
+  `persistence writes: 0 promoted, 0 prepared on the flushing thread, 0 failed`.
+- **The epoch advanced rather than restarting**, which is the same rule `restoreTick` has always had:
+  the founded world resumed its own clock. No run moved a clock to the epoch.
+
+Boots 3 and 4 read the same document again and reported the same thing — `fresh bootstrap=false` at
+ticks 701,280,047 and 701,286,000 with 100 persons, 25 households, 0 facts and 0 corrections — so the
+exactly-once law is observed three times over, not inferred from one reload.
+
+**What the run cost, and what it did not do.** Founding is one commit and one settlement: the measured
+whole-operation cost is sub-millisecond at every candidate size
+([PERFORMANCE.md](PERFORMANCE.md#measured-what-a-fresh-world-costs-to-begin)). Two of the four boots were
+stopped cleanly with `BUILD SUCCESSFUL`; two were terminated after this harness's own timeout, so the
+disposable universe is left holding one abandoned prepared candidate beside its document. No
+founder-facing command was added, and no operator command was used anywhere in these runs.
+
+**What the in-game runs added, and the one thing they did not prove.** The in-game test server began a
+freshly generated world correctly on all three runs — the same beginning, the same epoch, the same
+counts — and it is what exposed the defect below. One of the three runs had the unrelated
+physical-projection test `citystates:person_home_anchor_materialization` fail with *the loaded workplace
+anchor did not resolve to a surface*, while the other two passed all ten; that is why the dedicated
+logs are the evidence quoted above.
+
+**The defect: a brand-new world could not record itself.** The in-game run's first flush failed with
+```
+Simulation persistence: could not prepare simulation generation 1
+java.nio.file.NoSuchFileException: ...\gametestworld\data\citystates\simulation.dat.1.prepared....neoforge-tmp
+  at java.base/java.nio.file.TempFileHelper.createTempFile(TempFileHelper.java:150)
+...
+The simulation file was not written: citystates:simulation may be stale. could not prepare the
+simulation file on the flushing thread: java.nio.file.NoSuchFileException: ...
+```
+and kept failing on **every** generation, from generation 1 through 31 — while all ten in-game tests
+still passed. So the world ran perfectly and was never recorded. The simulation file lives under the world's own `data` directory, and the game creates
+a namespace's directory only when *its own* saved-data storage writes there, which
+[ADR-0033](adr/0033-prepared-monolithic-persistence.md)'s design deliberately prevents because this
+service owns the file instead. `SimulationPersistenceService` now ensures its own directory before
+every write, called before each write rather than once at construction because a gametest universe is
+torn down around its run. Boot 2 above is the confirmation: the same flush path committed generation 1
+and then generation 2 on the stop.
 
 ### A5.2 batched canonical death, on a real server (2026-09-28)
 

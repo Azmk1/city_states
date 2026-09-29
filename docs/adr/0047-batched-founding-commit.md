@@ -4,6 +4,13 @@ Status: accepted (A6.2 — the mechanism is built, measured and tested). It crea
 no population, and is called by nothing. The two slices that will call it are named in
 [§11](#11-what-this-is-not-two-deferred-dependencies).
 
+**Overtaken in one respect by [ADR-0049](0049-founding-population-policy.md), and in no other.** Both
+slices did call it: A6.3 built the epoch and the settlement, A6.4 built the population policy, and the
+mechanism now has exactly one automatic caller — a genuinely new world's beginning — so "called by
+nothing" describes the state this record was accepted in rather than the code today. Nothing else here
+moved: the creation shape, the plan-local references, the id order, the no-fertility-check asymmetry,
+the spouse-link orientation and the all-or-nothing publication are untouched.
+
 ## Context
 
 [ADR-0046](0046-founding-population-research.md) decided what a founder is and measured what one
@@ -215,8 +222,9 @@ not mistake them for settled:
 - **The activation guard.** Whether and when a world is founded — the create/load discriminator, the
   settlement to host the founders, and the schema stamp that tells a new world from an old empty one
   — is [ADR-0046 §3](0046-founding-population-research.md#3-one-time-activation-and-the-guard-that-is-not-a-content-test)'s
-  finding and belongs to the bootstrap slice. **This mechanism is called by nothing**, and no world
-  generation path invokes it.
+  finding and belongs to the bootstrap slice. **This mechanism was called by nothing**, and no world
+  generation path invoked it; *overtaken by [ADR-0049](0049-founding-population-policy.md)*, which built
+  that policy and is this mechanism's one caller.
 
 And the population itself — how many, how old, what biology, who paired with whom, how households
 group — is **not decided here**. `Founding` holds no constants of that kind, so there is nothing in
