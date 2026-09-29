@@ -281,7 +281,7 @@ Status of every campaign in this era: **`NOT BEGUN`**, except `Roadmap II / Camp
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
-**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3, A6.1 and A6.2 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`**; **A6.3 is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: A6 owes two implementation slices.** *Thesis:* a civilization that
+**Status: ACTIVE / CURRENT; A0–A3, A4.1, A4.2, A4.3, A4.4.1, A4.4.2, A4.5, A4.6, A5.1, A5.2, A5.3, A6.1, A6.2 and A6.3 `COMPLETE / FROZEN`, so **A5 is `COMPLETE / FROZEN`**; **A6.4 is `CURRENT NEXT`.** Campaign A is the last campaign of this era and is **not** frozen: A6 owes one implementation slice.** *Thesis:* a civilization that
 cannot add or lose a person on its own is a diorama. This campaign gives the model the two things a birth-and-death
 rule needs that it does not have — a human meaning for time and a substrate for a life — and then makes
 birth and death *rules* instead of operator acts.
@@ -302,7 +302,7 @@ need, and the substrate they all read.
 | A3 — The demographic seam | Where a demographic rule lives, its cadence, its granularity, its stream, its batch shape, and the invariant that it may only change who exists by calling the existing atomic transactions — never a count | `COMPLETE / FROZEN` — [ADR-0038](adr/0038-demographic-seam.md) |
 | A4 — Fertility V1 | Who may have a child, how often, and what eligibility reads; including whether the model needs a biological distinction it does not have | **decomposed three times by its own research** — see below; **A4 is `COMPLETE / FROZEN`** (A4.1 through A4.6), and the campaign is **not** frozen with it |
 | A5 — Mortality V1 | What ends a life by rule, and what a *cause* means when it is recorded; honest, deterministic, bounded, and never a scripted cull | **`COMPLETE / FROZEN`** — decomposed by its own research into A5.1, A5.2 and A5.3, all three now frozen: the research, the batch, and the policy that reproduces the researched curve exactly and reads three fields of a person |
-| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `R&D FIRST`; **A6.1 and A6.2 are `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched) and [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built): the model is decided and the mechanism that commits it exists, so A6 is four slices and **A6.3 is `CURRENT NEXT`** |
+| A6 — How a world begins with people | Decide whether a world starts populated, and if so whether that is a deliberate operator act, a founding policy or an initial condition — the question Roadmap I left honest and open | `R&D FIRST`; **A6.1, A6.2 and A6.3 are `COMPLETE / FROZEN`** — [ADR-0046](adr/0046-founding-population-research.md) [as researched](#a61-as-researched), [ADR-0047](adr/0047-batched-founding-commit.md) [as built](#a62-as-built) and [ADR-0048](adr/0048-fresh-world-bootstrap.md) [as built](#a63-as-built): the model is decided, the mechanism that commits it exists, and a genuinely new world now begins at its epoch with a settlement to host it — so **A6.4 is `CURRENT NEXT`** |
 
 ### A1 as built
 
@@ -1135,6 +1135,57 @@ measured them as cheap and that verdict stands. The one new method on `Household
 `createBatch`, exists because a loop of `create` is only *individually* atomic — correctness, not
 latency, and the measurement is the evidence that it was not smuggled in as an optimization.
 
+### A6.3 as built
+
+`COMPLETE / FROZEN` — [ADR-0048](adr/0048-fresh-world-bootstrap.md). **A world can now begin.** It
+begins at a positive epoch, with one settlement to host whoever it begins with, exactly once, and
+**still without a single founder**.
+
+**A6.1's discriminator did not survive, and the way it failed is the finding.** A6.1 proposed a
+**stamp-only schema bump**: a file at the current version was written by code that knows about
+founding. But the mandatory scenario is a *legacy* empty world, and it is stamped with the current
+version **by the migration step that does not know about founding yet** — so on its second restart it
+carries the same version a bootstrapped world would, and the stamp cannot tell them apart. A version
+says which build wrote a payload; the question was whether a world has begun. A6.1's *conclusion* —
+**no new persisted field** — survived and is what was built: a world's own simulation document is the
+record that its simulation began, and it is asked about directly. A stamp-only mechanism that cannot
+distinguish two worlds is not preserved because it was already written down.
+
+**The epoch, derived rather than chosen.** `FreshWorld` computes `974 × 30 days × 24,000 ticks` from
+`HumanTime.DAYS_PER_YEAR`, the oldest founding age A6.1 authorised (eighty years) and fertility's own
+window constant — **701,280,000 ticks** — and asserts the three properties as relationships: it is
+non-negative, it is an exact multiple of the window both demographic rules dispatch on, and it is the
+*smallest* whole window that contains an eighty-year-old's life. `SimulationData.fresh()` still
+returns tick zero, deliberately: it is also what a session that could not read its save gets, and a
+fallback that jumped the clock forward eighty years would report a world age nobody recorded.
+
+**The first tick is not a demographics tick.** An epoch that is a multiple of the window plus a
+dispatch rule that reads the clock *after* advancing it means the first tick a fresh world processes is
+the boundary plus one, so **founders get a full 30-day window before their first fertility or
+mortality opportunity**, and the tick that creates them is not an opportunity itself. Nothing
+special-cases a subsystem; a recorder declaring the same cadence observes exactly what the rules do.
+
+**The substrate, and two things invented by nobody.** A settlement is created by the ordinary
+allocator — it is id 1 because `max(existing) + 1` of an empty world is 1, not because 1 is written
+anywhere — with **no history fact**, because a world's initial state is not an event it recorded, and
+with **no name**. That last one reopened a frozen Roadmap I surface by the rule that permits one:
+`Settlement.name` is now `Optional<String>` at **schema 23**, by exactly the step A4.4.2 took for
+`Person` at schema 22 — a stamp-only migration, absence meaning *the model has no name for that
+place*, blank still refused, and every legacy name carried forward byte for byte. The anchor is the
+world's own spawn position, read from level data, because inventing coordinates would be a fabricated
+geography in the same way a placeholder name would be a fabricated label.
+
+**What it deliberately does not do.** It creates no person, calls no founding commit, writes no
+founding policy constant, adds no subsystem and changes no hazard. `commitFounding` remains called by
+nothing. The snapshot debt A4.6→A5.3 left open is untouched. The A6.2 checkpoint stall is untouched.
+
+**The seam A6.4 works behind**, and the one gap this slice leaves: the world is at the epoch, one
+settlement is addressable by its canonical id, and the first tick is not a demographic boundary — so
+A6.4 creates its founding population inside that settlement and decides whether the two steps must
+become one atomic startup transaction. The glue's half of the discriminator — the question asked of
+the world's own file in `ServerSimulation` — is exercised by the core suite's law tests but **not by a
+real-server run in this slice**, which is the first thing A6.4 should close.
+
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
 **Status: `NOT BEGUN`.** *Thesis:* the unit that continues across a generation is not the settlement and
@@ -1711,6 +1762,8 @@ stays short: one row per verified checkpoint, in the order they land.
 | 15 | `1f8af52` | Commit a mortality window's deaths once: one rule with two entry shapes, a repeated id inside a batch refused as a repeat rather than killing twice, the history guard consulted before the first mutation so a backward-dated fact can no longer follow an already-applied death, and **zero household, spouse and parent writes** — 100 deaths at a million identities from ~24–31 s to 174–563 ms, with the ~10% single-death regression reported rather than hidden | A5.2 |
 | 16 | `d4f870d` | Let a person die on the rule's own authority: the six frozen bands, a 30-day window, one addressed draw, and **no cause** — the production table verified to select *exactly* the same people in the same windows as the researched curve, an unknown age given its own 8,000 ppm fallback, and a measured boundary that turned the A4.6 snapshot debt from acceptable into a named trigger (a 1M shared boundary costs **957 ms**, and the *birth* batch is the larger half) | A5.3 |
 | 17 | `4d67768` | Founding population research: **a founder is an identity that predates the record** and gets no `PersonBorn` fact; the age model needs no randomness because every field is a function of an ordinal; a 32-seed characterization finds the loop grows for ~25 years, goes demographically inert at ~45, and empties at year 100 in 84/53/22/3% of runs at 20/50/100/200 — and it finds that **the clock cannot represent a founder at all**, so the epoch, a settlement host and a create/load discriminator are named as prerequisites. Research only: no founder is created by any code | A6.1 |
+
+| 18 | `b925ba8` | Found a world's initial population in one transaction, not one founder at a time: a third creation shape with per-person `birthAt` and no parents at all, plan-local ordinal references, ids in founder order with none consumed on refusal, the canonical spouse link staged on the lower id, **no fertility check**, and all-or-nothing publication with the per-step proof it cannot fail — 1,000 founders in 2.72 ms against 74.26 ms for the loop, allocating 53.9× less. **Called by nothing** | A6.2 |
 
 **This ledger trails by one row, on purpose, and the reason is Roadmap I's.** A row carries its
 commit's hash, and a commit's hash cannot be written into a file that commit contains, so a row is

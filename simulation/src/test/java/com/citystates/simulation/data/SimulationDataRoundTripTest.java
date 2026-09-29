@@ -269,7 +269,7 @@ class SimulationDataRoundTripTest {
         assertEquals(0L, resumed.settlements().all().get(0).population(),
                 "the identities are the population and there are none, so the stored 37 did not survive");
         assertEquals(1, resumed.populationCorrections().size());
-        assertEquals(new Settlements.PopulationCorrection(SettlementId.of(1L), "Aquileia", 37L, 0L),
+        assertEquals(new Settlements.PopulationCorrection(SettlementId.of(1L), Optional.of("Aquileia"), 37L, 0L),
                 resumed.populationCorrections().get(0));
     }
 

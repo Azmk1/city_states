@@ -413,11 +413,11 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionSeventeen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(22, migrated.dataVersion(),
+        assertEquals(23, migrated.dataVersion(),
                 "migrating from 17 runs the empty-ledger step, the food-security step, the"
-                        + " shortage-episode step, the biological-classification step and the"
-                        + " optional-human-name step, so the file lands on the current schema"
-                        + " rather than on the one this test names");
+                        + " shortage-episode step, the biological-classification step, the"
+                        + " optional-human-name step and the optional-settlement-name step, so the"
+                        + " file lands on the current schema rather than on the one this test names");
         Settlement carried = migrated.settlements().get(0);
         assertTrue(carried.resources().isEmpty(),
                 "137 people, capacity 200, a hall, a labourer with a workplace, a household and 48000"
@@ -460,7 +460,7 @@ class SimulationDataMigrationsTest {
         SimulationData migrated = SimulationDataMigrations.migrate(versionEighteen);
 
         assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
-        assertEquals(22, migrated.dataVersion(), "schema 22 is this one, named so the step is findable");
+        assertEquals(23, migrated.dataVersion(), "schema 23 is this one, named so the step is findable");
         assertEquals(household, migrated.households().get(0),
                 "a schema 18 household is a schema 19 household that has never had a daily"
                         + " allocation, and nothing is written on its behalf");
@@ -795,6 +795,45 @@ class SimulationDataMigrationsTest {
                         + " obliges the model to distinguish or to refuse");
         assertEquals(137L, migrated.settlements().get(0).population(),
                 "and the projection is untouched, because a name is not a person");
+    }
+
+    /**
+     * The 22-to-23 step: every settlement name is already there, and the step is a stamp and nothing
+     * else.
+     *
+     * <p>The same shape, and the same deliberate inaction, as the 21-to-22 step above and for the same
+     * reason: making a settlement's name optional opens the possibility of an unnamed settlement, and
+     * the tempting thing to do with it is to normalise the existing world — give a place a plausible
+     * label, or rewrite one that looks technical. The assertion is that neither happened: the
+     * settlements come back as the very same values and a schema 22 world arrives with every name
+     * known. See {@code docs/adr/0004-settlements.md},
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md} and
+     * {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     */
+    @Test
+    void migratesVersionTwentyTwoLeavingEverySettlementNameKnownAndExactlyAsWritten() {
+        Settlement town = settlement(1L, "Aquileia", 1200L);
+        Settlement otherTown = settlement(2L, "Ravenna", 1300L);
+        Settlement sameName = settlement(3L, "Aquileia", 1400L);
+        SimulationData versionTwentyTwo = new SimulationData(22, 48_000L, 4242L,
+                List.of(town, otherTown, sameName), List.of(), List.of(), List.of(),
+                List.of(new SettlementFounded(SimulationTime.of(1200L), town)));
+
+        SimulationData migrated = SimulationDataMigrations.migrate(versionTwentyTwo);
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(List.of(town, otherTown, sameName), migrated.settlements(),
+                "not one settlement was rebuilt, renamed or reordered, and the step did not depend on"
+                        + " the order it visited them in to achieve that");
+        assertTrue(migrated.settlements().stream().allMatch(s -> s.name().isPresent()),
+                "a schema 22 settlement was named, because that schema made the name mandatory, so"
+                        + " the migration is not allowed to make one unnamed either");
+        assertEquals(List.of("Aquileia", "Ravenna", "Aquileia"),
+                migrated.settlements().stream().map(s -> s.name().orElseThrow()).toList(),
+                "including the two places that share one, which nothing about an optional name"
+                        + " obliges the model to distinguish or to refuse");
+        assertEquals(1, migrated.history().size(),
+                "and the founding fact still carries the settlement as it was founded");
     }
 
     /**

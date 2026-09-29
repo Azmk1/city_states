@@ -422,7 +422,7 @@ public final class SimulationCommands {
         }
 
         return reply(source, List.of(
-                "Founded settlement " + founded.id().value() + " \"" + founded.name() + "\" at "
+                "Founded settlement " + founded.id().value() + " " + nameOrIdReference(founded) + " at "
                         + founded.location().dimension() + " (" + founded.location().x() + ", "
                         + founded.location().z() + "), population " + founded.population() + ".",
                 "It is part of the world and of its history already; it will be saved on the normal schedule."));
@@ -1241,8 +1241,10 @@ public final class SimulationCommands {
             lines.add("  population corrections at load: " + corrections.size()
                     + " settlement(s) stored a population that disagreed with their living identities");
             for (Settlements.PopulationCorrection correction : corrections) {
-                lines.add("    settlement " + correction.settlementId().value() + " (\""
-                        + correction.settlementName() + "\"): " + correction.storedPopulation()
+                lines.add("    settlement " + correction.settlementId().value() + " "
+                        + correction.settlementName().map(name -> "(\"" + name + "\")")
+                                .orElse("(name unknown)")
+                        + ": " + correction.storedPopulation()
                         + " stored -> " + correction.livingIdentities() + " living identities");
             }
         }
@@ -1283,7 +1285,7 @@ public final class SimulationCommands {
             // growing, already at its equilibrium, or shrinking, without the operator having to know
             // the rule.
             lines.add(String.format("  [%d] %s - population %d of %d - %s (%d, %d) - founded at tick %d",
-                    settlement.id().value(), settlement.name(), settlement.population(),
+                    settlement.id().value(), nameOrUnknown(settlement), settlement.population(),
                     settlement.subsistenceCapacity(), settlement.location().dimension(),
                     settlement.location().x(), settlement.location().z(), settlement.foundedAt().tick()));
         }
@@ -1308,7 +1310,7 @@ public final class SimulationCommands {
     private static List<String> inspectLines(WorldSimulation simulation, Settlement settlement) {
         List<String> lines = new ArrayList<>();
         lines.add("Settlement " + settlement.id().value());
-        lines.add("  name: " + settlement.name());
+        lines.add("  name: " + nameOrUnknown(settlement));
         lines.add("  location: " + settlement.location().dimension()
                 + " (" + settlement.location().x() + ", " + settlement.location().z() + ")");
         lines.add("  founded at: tick " + settlement.foundedAt().tick()
@@ -1339,7 +1341,8 @@ public final class SimulationCommands {
         return simulation.settlements().find(id).map(settlement -> {
             List<String> lines = new ArrayList<>();
             List<Person> workers = simulation.workersIn(id);
-            lines.add("Labor in settlement " + settlement.id().value() + " (" + settlement.name() + ")");
+            lines.add("Labor in settlement " + settlement.id().value() + " ("
+                    + nameOrUnknown(settlement) + ")");
             lines.add("  living workers: " + workers.size());
             for (OccupationKind kind : OccupationKind.values()) {
                 if (kind.allowsWorkplace()) {
@@ -1388,7 +1391,7 @@ public final class SimulationCommands {
         return simulation.settlements().find(id).map(settlement -> {
             List<String> lines = new ArrayList<>();
             lines.add("Resources of settlement " + settlement.id().value() + " ("
-                    + settlement.name() + ")");
+                    + nameOrUnknown(settlement) + ")");
             for (ResourceKind kind : ResourceKind.values()) {
                 lines.add("  " + kind.persistedId() + ": "
                         + settlement.resources().quantity(kind));
@@ -1713,6 +1716,34 @@ public final class SimulationCommands {
      */
     static String nameOrUnknown(Person person) {
         return person.name().orElse(UNKNOWN_NAME_LABEL);
+    }
+
+    /**
+     * A settlement's display name for a diagnostic that has a field for one.
+     *
+     * <p>The same convention as {@link #nameOrUnknown(Person)}, and for the same reason: an unknown
+     * name prints as {@code unknown}, honestly and in the same place a name would have been. See
+     * {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     */
+    static String nameOrUnknown(Settlement settlement) {
+        return settlement.name().orElse(UNKNOWN_NAME_LABEL);
+    }
+
+    /**
+     * A settlement's name, or an id-derived reference when the model has none.
+     *
+     * <p><b>The {@code Settlement #3 (name unknown)} form is derived from {@link SettlementId} here,
+     * at render time, and written nowhere.</b> It is not a name, not persisted, not in any history fact
+     * and not the settlement's identity: it exists so a reply about a place the model cannot name is
+     * still unambiguous. A surface that stored what this returns would be creating the second label
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md} refuses, and a world may perfectly
+     * well begin with no name for the place it begins in — see
+     * {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     */
+    static String nameOrIdReference(Settlement settlement) {
+        return settlement.name()
+                .map(name -> "\"" + name + "\"")
+                .orElse("Settlement #" + settlement.id().value() + " (name unknown)");
     }
 
     /**

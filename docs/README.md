@@ -107,8 +107,13 @@ relationships can be stated before anyone has an id, ids allocated in founder or
 consumed on refusal**, the canonical spouse link staged on the lower id, **no fertility check**,
 co-residence-only households, **all-or-nothing publication** with the per-step proof that it cannot
 fail, a world that already has people refused, and **no founder flag, no plan and no schema change**
-— **implemented, measured and called by nothing**; the epoch and the create/load discriminator are
-A6.3's) · the
+— **implemented, measured and called by nothing**) ·
+[0048](adr/0048-fresh-world-bootstrap.md) (**a fresh world is a world with no record**: the durable
+create/load discriminator is the simulation document's existence rather than a schema stamp, because
+a migrated empty world carries the current version exactly as a bootstrapped one does; a new world
+begins at a derived positive epoch of 974 whole 30-day windows and its first tick is not a demographic
+boundary; and it begins with one settlement from the ordinary allocator, **unnamed, unrecorded and
+empty** — `Settlement.name` optional at schema 23, **implemented**, still creating no person) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -116,7 +121,7 @@ clock's own day length is
 `PersonLifecycleTest`, `BirthTest`, `LogicalDeathTest`, `TemporalIdentityTest`, `HumanTimeTest`,
 `LifeStageTest`, `PersonCohortTest`, `DemographicSeamTest`, `BatchedBirthCommitTest`, `BatchedDeathCommitTest`, `FertilityV1Test`,
 `FertilityLongRunTest`, `ReproductiveIdentityTest`, `OptionalPersonNameTest`, `PersonNameSemanticsTest`,
-`MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`;
+`MortalityV1Test`, `MortalityV1CompositionTest`, `FoundingCommitTest`, `FreshWorldTest`;
 the fertility window's cost is `MeasureFertilityCandidateCostTest`, `MeasureFertilityHazardTest` and
 `MeasureFertilityWindowCostTest`, the birth window's is `MeasureBirthWindowCostTest`, the death
 window's is `MeasureDeathVolumeCostTest`, a founding commit's is `MeasureFoundingCommitCostTest`,
@@ -211,7 +216,10 @@ them commits as one batch through the same seam and a single death is that batch
 **Working on settlements or world positions.**
 → [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§`WorldPosition`](SIMULATION.md#worldposition) ·
 [ADR-0004](adr/0004-settlements.md), [0005](adr/0005-dimension-aware-locations.md) ·
-`SettlementsTest`, `SettlementTest`, `WorldPositionTest`, `WorldDimensionTest`.
+**how a world's first settlement comes to exist, and whether one exists at all** is
+[0048](adr/0048-fresh-world-bootstrap.md) — a name is a label the model may not have, and a world's own
+initial settlement has none ·
+`SettlementsTest`, `SettlementTest`, `WorldPositionTest`, `WorldDimensionTest`, `FreshWorldTest`.
 
 **Working on operator commands, diagnostics, or running a server.**
 → [README.md §Server commands](../README.md#server-commands) for the surface and §Build, test, run for

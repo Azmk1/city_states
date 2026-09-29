@@ -122,7 +122,7 @@ class WorldHistoryTest {
 
     private static List<String> names(WorldHistory history) {
         return history.all().stream()
-                .map(fact -> ((SettlementFounded) fact).settlement().name())
+                .map(fact -> ((SettlementFounded) fact).settlement().name().orElseThrow())
                 .toList();
     }
 

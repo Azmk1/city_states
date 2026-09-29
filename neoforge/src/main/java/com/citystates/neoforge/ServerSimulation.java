@@ -3,7 +3,9 @@ package com.citystates.neoforge;
 import com.citystates.neoforge.persistence.CodecSavePreparer;
 import com.citystates.neoforge.persistence.SavedSimulationState;
 import com.citystates.neoforge.persistence.SimulationPersistenceService;
+import com.citystates.simulation.FreshWorld;
 import com.citystates.simulation.SimulationContext;
+import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.building.Buildings;
 import com.citystates.simulation.building.ConstructionSubsystem;
 import com.citystates.simulation.demography.FertilitySubsystem;
@@ -20,12 +22,15 @@ import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons;
+import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.Settlements;
 import com.citystates.simulation.settlement.SubsistenceDriftSubsystem;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.storage.LevelResource;
@@ -90,6 +95,15 @@ public final class ServerSimulation {
     public static void onServerStarting(ServerStartingEvent event) {
         MinecraftServer server = event.getServer();
 
+        // Whether this world has ever recorded a simulation, asked of the world's own save directory
+        // before the storage is consulted. This is the create/load discriminator, and it is asked here
+        // because nothing downstream can answer it: a missing file and a real file both produce a
+        // SimulationData, and a migrated world carries the current schema version exactly as a
+        // bootstrapped one does. The file's existence is the world's own durable record that it has
+        // begun, and it is what makes bootstrap exactly-once across restarts, extinction and
+        // migration alike. See docs/adr/0048-fresh-world-bootstrap.md.
+        boolean simulationDocumentOnDisk = Files.exists(simulationFile(server));
+
         SavedSimulationState savedState = server.getDataStorage().computeIfAbsent(SavedSimulationState.TYPE);
 
         SimulationData restored = SimulationData.fresh();
@@ -100,6 +114,7 @@ public final class ServerSimulation {
         WorldHistory history = WorldHistory.empty();
         boolean persistent = true;
         boolean migrated = false;
+        boolean bootstrapped = false;
         try {
             SimulationData onDisk = savedState.data();
             restored = SimulationDataMigrations.migrate(onDisk);
@@ -186,6 +201,30 @@ public final class ServerSimulation {
                     correction.livingIdentities());
         }
         simulation.restoreTick(restored.tick());
+
+        // A genuinely new world begins here, and only here: the epoch, and the settlement that will
+        // host whoever A6.4 decides the world starts with. It runs after the clock is restored
+        // because it is the thing that moves the clock to the epoch, and it creates no people —
+        // whether and with whom a world is founded remains A6.4's, and nothing calls commitFounding.
+        //
+        // The anchor is the world's own spawn point, read from the level data. That is the only
+        // location a new world truthfully offers: inventing coordinates would be a fabricated
+        // geography, exactly as inventing a name would be a fabricated one, and the settlement's name
+        // is left absent for that reason (schema 23). No chunk is loaded, no player is consulted and no
+        // entity is touched by reading it.
+        if (persistent && FreshWorld.isGenuinelyNew(simulationDocumentOnDisk, restored)) {
+            BlockPos spawn = server.overworld().getRespawnData().pos();
+            Settlement initial = FreshWorld.bootstrap(simulation,
+                    WorldPosition.overworld(spawn.getX(), spawn.getZ()));
+            bootstrapped = true;
+            CityStatesMod.LOGGER.info(
+                    "This world has never been simulated, so it begins at the epoch: settlement {} "
+                            + "at {} ({}, {}) at tick {}, with no name and no people, and it will be "
+                            + "recorded by the first flush so that it is never bootstrapped again.",
+                    initial.id().value(), initial.location().dimension(), initial.location().x(),
+                    initial.location().z(), initial.foundedAt().tick());
+        }
+
         int invalidatedProjections = simulation.recoverPersonProjections();
 
         // The durability service owns the file from here on, and it is created only for a session that
@@ -204,11 +243,14 @@ public final class ServerSimulation {
         // when a file is missing or unreadable — so the guarantee is made explicitly, every session.
         savedState.keepClean();
         ACTIVE.put(server, active);
-        if (persistent && (invalidatedProjections > 0 || migrated)) {
+        if (persistent && (invalidatedProjections > 0 || migrated || bootstrapped)) {
             // Persist the conservative restart decision immediately, and normalise a migrated file to the
             // schema this build writes. Both are the same request: make the state the world is in now the
             // generation the next flush commits. If the process dies before that flush, the next startup
-            // repeats the same invalidation (or migration) safely.
+            // repeats the same invalidation (or migration) safely. A bootstrapped world is requested for
+            // the same reason and one more: writing its document is what records that it has begun, so the
+            // sooner it is on disk the narrower the window in which a crash would re-run a bootstrap that
+            // produces the identical world.
             active.requestSave();
         }
         CityStatesMod.LOGGER.info(
@@ -216,12 +258,13 @@ public final class ServerSimulation {
                         + "{} person(s), {} building(s), {} household(s), {} historical fact(s), "
                         + "{} subsystem(s), seed={}, "
                         + "persistent={}, invalidated projection(s)={}, population correction(s)={}, "
+                        + "fresh bootstrap={}, "
                         + "building construction: {}, "
                         + "building projections: {}, households: {})",
                 simulation.tickCount(), restored.dataVersion(), settlements.size(), persons.size(),
                 buildings.size(), households.size(), history.size(),
                 simulation.subsystemIds().size(), restored.seed(), persistent, invalidatedProjections,
-                simulation.populationCorrections().size(),
+                simulation.populationCorrections().size(), bootstrapped,
                 // Both halves are reported because they can legitimately disagree: a half-built
                 // projection is resumed by the poll from exactly this state, and a building whose
                 // construction is still running is resumed by the hourly pass. So the line is how an

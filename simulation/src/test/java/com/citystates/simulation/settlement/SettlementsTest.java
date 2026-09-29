@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class SettlementsTest {
@@ -64,7 +65,7 @@ class SettlementsTest {
         Settlements settlements = world();
 
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
-                settlements.all().stream().map(Settlement::name).toList());
+                settlements.all().stream().map(s -> s.name().orElseThrow()).toList());
     }
 
     /**
@@ -89,13 +90,14 @@ class SettlementsTest {
             assertEquals(i, settlements.create(name, FOUNDED_AT, LOCATION).id().value());
         }
 
-        assertEquals(names, settlements.all().stream().map(Settlement::name).toList());
+        assertEquals(names, settlements.all().stream().map(s -> s.name().orElseThrow()).toList());
         assertEquals(10, settlements.ids().size());
         for (int i = 0; i < names.size(); i++) {
             // The index, the ordered list and the ids enumeration must all agree on the order.
-            assertEquals(names.get(i), settlements.all().get(i).name());
+            assertEquals(Optional.of(names.get(i)), settlements.all().get(i).name());
             assertEquals(SettlementId.of(i + 1L), settlements.ids().get(i));
-            assertEquals(names.get(i), settlements.find(SettlementId.of(i + 1L)).orElseThrow().name());
+            assertEquals(Optional.of(names.get(i)),
+                    settlements.find(SettlementId.of(i + 1L)).orElseThrow().name());
         }
     }
 
@@ -163,7 +165,7 @@ class SettlementsTest {
         assertThrows(NullPointerException.class, () -> Settlements.restore(null));
         assertThrows(NullPointerException.class, () -> Settlements.restore(Arrays.asList(null, null)));
         assertThrows(NullPointerException.class,
-                () -> Settlements.empty().create(null, FOUNDED_AT, LOCATION));
+                () -> Settlements.empty().create((String) null, FOUNDED_AT, LOCATION));
     }
 
     @Test
@@ -240,7 +242,7 @@ class SettlementsTest {
                 settlements.reconcileLivingPopulations(Map.of(SettlementId.of(1L), 7L));
 
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
-                settlements.all().stream().map(Settlement::name).toList(),
+                settlements.all().stream().map(s -> s.name().orElseThrow()).toList(),
                 "reconciliation rebuilds both snapshots in creation order");
         assertEquals(7L, settlements.find(SettlementId.of(1L)).orElseThrow().population());
         assertEquals(0L, settlements.find(SettlementId.of(2L)).orElseThrow().population());

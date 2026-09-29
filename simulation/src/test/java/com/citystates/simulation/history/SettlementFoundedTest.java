@@ -8,6 +8,7 @@ import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.SettlementId;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 class SettlementFoundedTest {
@@ -22,7 +23,7 @@ class SettlementFoundedTest {
 
         assertEquals(AT, fact.at());
         assertEquals(SETTLEMENT, fact.settlement());
-        assertEquals("Aquileia", fact.settlement().name());
+        assertEquals(Optional.of("Aquileia"), fact.settlement().name());
     }
 
     /**

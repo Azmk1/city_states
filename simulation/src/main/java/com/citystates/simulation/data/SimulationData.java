@@ -112,9 +112,16 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
      *       never rewrites a present one into anything else. Identity is unaffected — a name was
      *       never how the model referred to a person, and {@code PersonId} still is — see
      *       {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     *   <li><b>23</b> — makes each settlement's name <b>optional</b>, for the same reason and in the
+     *       same shape schema 22 made a person's: its absence means the model has no name for that
+     *       place. A legacy name was mandatory, so every legacy name stays <b>known and exactly as
+     *       written</b> and this step invents nothing. `SettlementId` was and remains the whole of
+     *       settlement identity — see {@code docs/adr/0004-settlements.md} — and a world that begins
+     *       without a name for the place it begins in can now say so instead of manufacturing a
+     *       label; see {@code docs/adr/0048-fresh-world-bootstrap.md}.
      * </ul>
      */
-    public static final int CURRENT_VERSION = 22;
+    public static final int CURRENT_VERSION = 23;
 
     public SimulationData {
         if (tick < 0L) {
@@ -417,7 +424,17 @@ public record SimulationData(int dataVersion, long tick, long seed, List<Settlem
         this(dataVersion, tick, seed, settlements, List.of(), List.of(), List.of(), history);
     }
 
-    /** Data for a world that has never been simulated. */
+    /**
+     * Data for a world that has never been simulated.
+     *
+     * <p><b>Tick zero, deliberately, and not the world epoch.</b> This document means "nothing has
+     * been recorded for this world yet", which is a different statement from "a world has begun here"
+     * — the epoch is established by the bootstrap that starts one
+     * ({@code docs/adr/0048-fresh-world-bootstrap.md}). Keeping the two apart matters most on the path
+     * that is <i>not</i> a new world: {@code ServerSimulation} falls back to this value when a file
+     * cannot be read, and a fallback that jumped the clock to the epoch would be a read-only session
+     * reporting a world age nobody recorded.
+     */
     public static SimulationData fresh() {
         return new SimulationData(CURRENT_VERSION, 0L, DEFAULT_SEED, List.of(), List.of(), List.of(),
                 List.of(), List.of());

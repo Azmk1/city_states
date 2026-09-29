@@ -164,7 +164,18 @@ public final class SimulationDataMigrations {
             // arrives at schema 22 with every name identical and nothing invented. The absence the
             // new schema can express is one only a caller can state in the first place. See
             // `docs/adr/0041-name-and-identity-label-semantics.md`.
-            Map.entry(21, data -> stampAs(22, data)));
+            Map.entry(21, data -> stampAs(22, data)),
+            // A schema 22 settlement's name was mandatory, so every one of them is known and stays
+            // exactly what it was. This step is the schema 21 step's shape applied to the other
+            // record that was made optional, and it does the same deliberate nothing: the tempting
+            // move is to normalise existing worlds — give an unnamed settlement a plausible label, or
+            // rewrite one whose name now looks technical — and both directions are fabrication. So
+            // the decoder reads every existing `name` field as a known name, the step touches no
+            // settlement, and a migrated world arrives with every name identical and nothing
+            // invented. The absence the new schema can express is one only a caller can state. See
+            // `docs/adr/0041-name-and-identity-label-semantics.md` and
+            // `docs/adr/0048-fresh-world-bootstrap.md`.
+            Map.entry(22, data -> stampAs(23, data)));
 
     private SimulationDataMigrations() {
     }

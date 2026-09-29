@@ -52,12 +52,12 @@ payload is `SimulationData`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `data_version` | int | Schema version of this document. **Always the first field.** Currently `20`. |
+| `data_version` | int | Schema version of this document. **Always the first field.** Currently `23`. |
 | `tick` | long | The simulation clock. |
 | `seed` | long | The world's random seed. Any `long` including negatives. Absent before schema 6, where it means the documented legacy default. |
 | `settlements` | list of compound | Every settlement in the world. |
 | `settlements[].id` | long | Stable identity, `>= 1`. |
-| `settlements[].name` | string | Display name; stripped, 1–64 characters, no control characters. |
+| `settlements[].name` | string | Display label; stripped, at most 64 characters, no control characters. **Absent** means the model has no name for that place — permanently, and never replaced by a derived label, because the absence *is* the record. A name that is present but blank, over-long or control-bearing is **unreadable**, not read as unknown. Optional from schema 23; every earlier schema required it, so a legacy name is always present and is carried forward exactly. A name is **not** settlement identity and never was: `settlements[].id` is ([ADR-0004](adr/0004-settlements.md), [ADR-0048](adr/0048-fresh-world-bootstrap.md)). |
 | `settlements[].founded_at` | long | Simulation tick the settlement was founded at. |
 | `settlements[].population` | long | How many living identities belong to this settlement, `>= 0`, as a **compatibility projection** of them: every operation that creates or kills a person keeps it equal, and a load recomputes it from the identities beside it. Absent before schema 4, where it means the founding baseline (100) — which the load then replaces with the identity count like any other stored value. |
 | `settlements[].subsistence_capacity` | long | How many people the settlement's conditions sustain, in `[0, 500]`. Absent before schema 5, where it means the founding baseline (200). |
@@ -224,6 +224,8 @@ removal ([ADR-0015](adr/0015-kinship.md)).
 | 19 | + `food_demand`, `food_allocated` and `food_shortage_days` on each household | the food-security build |
 | 20 | + `food_episode_demand` / `food_episode_allocated` on each household | the shortage-episode build |
 | 21 | + an optional `sex` on each person | the reproductive-identity build |
+| 22 | person `name` becomes optional | the optional-human-name build |
+| 23 | settlement `name` becomes optional | the fresh-world-bootstrap build |
 
 ## When it is written
 
@@ -559,6 +561,20 @@ the first. The physical Minecraft entity has its own native persistence and is n
    simply holds differently next time, not a migration and not a schema change.
 9. `WorldSimulation.restoreTick(tick)` resumes the clock, so the next tick processed is
    `restored + 1`: no tick is re-run and none is skipped by a restart.
+10. **A genuinely new world is bootstrapped, and only a genuinely new world is.**
+    `ServerSimulation` asks the world's own save directory whether a simulation document exists
+    *before* the storage is consulted, and `FreshWorld.isGenuinelyNew` answers yes only when there is
+    no document **and** the loaded state is the current schema, at tick zero, and empty in every list.
+    When it answers yes, `FreshWorld.bootstrap` moves the clock to the epoch — 701,280,000 ticks, a
+    derived whole number of 30-day windows — and creates one settlement through the ordinary
+    allocator, with no name, no history and no people, anchored at the level's own spawn position.
+    The document the first flush writes **is** the record that the world has begun, which is why a
+    migrated legacy world, an extinct world and a restart all answer no forever afterwards. See
+    [ADR-0048](adr/0048-fresh-world-bootstrap.md).
+11. A migrated or bootstrapped world is requested for the next flush immediately, so the state the
+    world is in now becomes the generation the next flush commits. If the process dies first, the
+    next startup repeats the same migration or the same bootstrap safely: nothing partial was ever
+    written, and a bootstrap that re-runs produces the identical world.
 
 ## Failure policy
 

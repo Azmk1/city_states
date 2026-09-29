@@ -236,7 +236,7 @@ class WorldSimulationTest {
                 simulation.history().all().stream().map(fact -> fact.at().tick()).toList());
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
                 simulation.history().all().stream()
-                        .map(fact -> ((SettlementFounded) fact).settlement().name())
+                        .map(fact -> ((SettlementFounded) fact).settlement().name().orElseThrow())
                         .toList());
     }
 

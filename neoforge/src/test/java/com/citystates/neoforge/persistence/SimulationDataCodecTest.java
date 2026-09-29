@@ -590,7 +590,7 @@ class SimulationDataCodecTest {
         assertEquals(data, decoded);
         assertEquals(2, decoded.history().size());
         SettlementFounded first = (SettlementFounded) decoded.history().get(0);
-        assertEquals("Aquileia", first.settlement().name());
+        assertEquals(Optional.of("Aquileia"), first.settlement().name());
         assertEquals(WorldDimension.OVERWORLD, first.settlement().location().dimension());
         SettlementFounded second = (SettlementFounded) decoded.history().get(1);
         assertEquals("minecraft:the_nether", second.settlement().location().dimension().id());
@@ -2313,6 +2313,77 @@ class SimulationDataCodecTest {
                 CellObservation.of(1, BlockKind.UNMANAGED)));
         return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED,
                 settlements.all(), List.of(), buildings.all(), List.of());
+    }
+
+    // Settlement name: schema 23
+    // ----------------------------------------------------------------------------------------
+
+    /**
+     * A known settlement name is written, and an absent one is written as no field at all.
+     *
+     * <p>The absence is the meaning, exactly as it is for a person: a place the model has no name for
+     * must not be recorded as a blank string, and must not be given a label derived from its id — both
+     * would be the file asserting something the model decided not to say. See
+     * {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     */
+    @Test
+    void roundTripsKnownSettlementNamesAndWritesAnAbsentOneAsNoFieldAtAll() {
+        SimulationData data = dataWithSettlementNames();
+
+        CompoundTag encoded = encode(data);
+
+        assertEquals("Aquileia", settlement(encoded, 0).getString(PersistedFields.SETTLEMENT_NAME).orElseThrow());
+        assertEquals("Ravenna", settlement(encoded, 1).getString(PersistedFields.SETTLEMENT_NAME).orElseThrow());
+        assertFalse(settlement(encoded, 2).contains(PersistedFields.SETTLEMENT_NAME),
+                "an unknown settlement name is the absence of the field: a file writing \"\" or a"
+                        + " derived \"Settlement #3\" would be asserting a label nobody gave it");
+
+        SimulationData decoded = decode(encoded);
+
+        assertEquals(data, decoded);
+        assertEquals(Optional.of("Aquileia"), decoded.settlements().get(0).name());
+        assertEquals(Optional.empty(), decoded.settlements().get(2).name(),
+                "the known-versus-absent distinction survives a save and a load");
+    }
+
+    /**
+     * The v22-to-v23 link through real NBT: every legacy settlement keeps the name it had.
+     *
+     * <p>The step could have done real work and deliberately does none, for the reason the v21-to-v22
+     * step records: a schema 22 world is one in which no settlement was ever unnamed, and the
+     * temptation the new schema creates is to normalise it — give a place a plausible label, or
+     * rewrite one that looks technical. The assertion is that every name arrived byte for byte.
+     */
+    @Test
+    void schemaTwentyTwoSettlementsLoadWithEveryNameExactlyAsItWas() {
+        CompoundTag writtenByVersionTwentyTwo = encode(dataWithSettlementNames());
+        writtenByVersionTwentyTwo.putInt(PersistedFields.DATA_VERSION, 22);
+        // A schema 22 file cannot contain an unnamed settlement, because the field was mandatory, so
+        // the fixture's third place is named here exactly as that schema's writer would have named it.
+        settlement(writtenByVersionTwentyTwo, 2).putString(PersistedFields.SETTLEMENT_NAME, "Verona");
+
+        SimulationData migrated = SimulationDataMigrations.migrate(decode(writtenByVersionTwentyTwo));
+
+        assertEquals(SimulationData.CURRENT_VERSION, migrated.dataVersion());
+        assertEquals(3, migrated.settlements().size(),
+                "no settlement was created, removed or reordered by the upgrade");
+        assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
+                migrated.settlements().stream().map(s -> s.name().orElseThrow()).toList(),
+                "every legacy name arrived exactly as it left, in the file's own order");
+    }
+
+    /** Three places, the third of which the model has no name for. */
+    private static SimulationData dataWithSettlementNames() {
+        Settlements settlements = Settlements.empty();
+        settlements.create("Aquileia", SimulationTime.of(1200L), WorldPosition.overworld(64, -32));
+        settlements.create("Ravenna", SimulationTime.of(3600L), WorldPosition.overworld(-40, 200));
+        settlements.create(Optional.empty(), SimulationTime.of(4800L), WorldPosition.overworld(0, 0));
+        return new SimulationData(SimulationData.CURRENT_VERSION, 4800L, SEED, settlements.all(),
+                List.of(), List.of(), List.of(), List.of());
+    }
+
+    private static CompoundTag settlement(CompoundTag document, int index) {
+        return (CompoundTag) document.getList(PersistedFields.SETTLEMENTS).orElseThrow().get(index);
     }
 
     private static CompoundTag encode(SimulationData data) {

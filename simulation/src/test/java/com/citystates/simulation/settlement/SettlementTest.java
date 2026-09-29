@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldDimension;
 import com.citystates.simulation.WorldPosition;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -24,21 +25,22 @@ class SettlementTest {
     void stripsSurroundingWhitespaceFromNames() {
         Settlement settlement = new Settlement(ID, "  Aquileia\t", FOUNDED_AT, LOCATION);
 
-        assertEquals("Aquileia", settlement.name());
+        assertEquals(Optional.of("Aquileia"), settlement.name());
     }
 
     @Test
     void acceptsANameAtExactlyTheLengthLimit() {
         String name = "x".repeat(Settlement.MAX_NAME_LENGTH);
 
-        assertEquals(name, new Settlement(ID, name, FOUNDED_AT, LOCATION).name());
+        assertEquals(Optional.of(name), new Settlement(ID, name, FOUNDED_AT, LOCATION).name());
     }
 
     @Test
     void rejectsBlankNames() {
         assertThrows(IllegalArgumentException.class, () -> new Settlement(ID, "", FOUNDED_AT, LOCATION));
         assertThrows(IllegalArgumentException.class, () -> new Settlement(ID, "   \t ", FOUNDED_AT, LOCATION));
-        assertThrows(NullPointerException.class, () -> new Settlement(ID, null, FOUNDED_AT, LOCATION));
+        assertThrows(NullPointerException.class,
+                () -> new Settlement(ID, (String) null, FOUNDED_AT, LOCATION));
     }
 
     @Test

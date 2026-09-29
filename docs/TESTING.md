@@ -366,6 +366,13 @@ Each of these has at least one test that fails if the property is broken.
 | The A3 seam proposes and commits a real unnamed child, and refuses the same births for the same reasons | `OptionalPersonNameTest`, `DemographicSeamTest` |
 | A schema 21 world loads with **every** name known and exactly as written — the step touches no person — and a schema 22 file round-trips a known name *and* an absent one, writing the absence as no field at all | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
 | A name that is present but blank, over-long or control-bearing makes the file **unreadable** rather than decoding as unknown | `SimulationDataCodecTest` |
+| **A settlement's name may be absent, and the absence survives a save and a load** — a known name round-trips, an unknown one is written as no field at all rather than as a blank or a derived label, and a present-but-blank settlement name is refused rather than read as unknown | `SimulationDataCodecTest`, `SettlementTest`, `SettlementsTest` |
+| A schema 22 world loads with **every** settlement name known and exactly as written — the 22-to-23 step touches no settlement, including the two places that share one | `SimulationDataMigrationsTest`, `SimulationDataCodecTest` |
+| **A world is bootstrapped exactly when it has no simulation document and no content, and never otherwise**: an unrecorded empty world answers yes; a legacy empty schema-22 world answers no *before and after* it is migrated, saved and restarted on the current schema; a fresh document on disk answers no; and a state holding anything answers no whatever the document question says | `FreshWorldTest` |
+| **The world epoch is derived, not chosen**: it is non-negative, an exact multiple of the day and of the window both demographic rules dispatch on, and the smallest whole window that contains the oldest authorised founding age — so every such age has a representable birth time and `SimulationTime` still refuses a negative one | `FreshWorldTest` |
+| **A fresh world's first tick is not a demographic boundary**, and neither is any tick inside its first window: the epoch is a multiple of the window and the clock is read after it advances, so no rule fires on the tick a world begins | `FreshWorldTest` |
+| A bootstrap creates **one** settlement through the ordinary `max(existing) + 1` allocator, with no name, no history and no people, and refuses a world that already holds a settlement or whose clock has moved | `FreshWorldTest` |
+| A world's initial settlement records **no founding fact**: `foundSettlement` is the observed transaction and still records one, and the bootstrap does not call it — so a bootstrapped world's history is empty and a later operator founding is its first fact | `FreshWorldTest`, `SettlementFoundedTest` |
 | A projected entity's label is derived from `PersonId` at materialisation time, is not the person's name, and does not appear in the record it renders | `PersonProjectorLabelTest` |
 | `person info` prints `name: unknown` in the name field, never an id-derived reference and never `Optional[`, and an id-derived reference elsewhere is derived at render time and stored nowhere | `SimulationCommandsTest` |
 | **No rename exists**: `Person` has no `withName`, `rename` or `assignName`, and no transition revises a known name or fills in an absent one | `OptionalPersonNameTest` |
@@ -479,7 +486,8 @@ See [MATERIALIZATION.md](MATERIALIZATION.md) for the model these describe.
 
 The reason the core is a separate module: `SimulationTime`, `WorldSimulation`, `Settlements`,
 `Settlement`, `WorldPosition`, `WorldDimension`, `WorldHistory`, `SettlementFounded`,
-`Settlements`, `SubsistenceDriftSubsystem`, `SimulationData` and the migration chain are all tested with no Minecraft on
+`SubsistenceDriftSubsystem`, `FreshWorld` (the epoch, the discriminator and the bootstrap),
+`SimulationData` and the migration chain are all tested with no Minecraft on
 the classpath, in a couple of seconds. Anything that can be tested here must be, because this is
 the only layer that stays fast as the simulation grows.
 
@@ -2044,6 +2052,22 @@ real restored collections; `FertilityLongRunTest` runs four seeds for thirty yea
 canonical invariants on **every window**, and proves a mid-run restart lands on the uninterrupted
 world exactly; `MeasureFertilityHazardTest` and `MeasureFertilityWindowCostTest` price the policy and
 the whole window at the capacity target. A real server would have added a boot log and nothing else.
+
+### A6.3 fresh-world bootstrap — no real-server run was made, and that is this slice's gap
+
+**Said plainly rather than implied:** A6.3's evidence is the core suite, the codec round trip and the
+migration chain, and **a real server was not booted for it**. What that leaves uncovered is small but
+not nothing — the glue's half of the discriminator, which is one `Files.exists` on the world's own
+simulation file taken **before** the storage is consulted in `ServerSimulation.onServerStarting`, and
+the two log lines that report a bootstrap. The core half is pinned hard: `FreshWorldTest` asserts the
+law that a legacy empty world is never fresh on either side of a migration and a restart, the epoch's
+three derived properties, the first-tick cadence, and every refusal the bootstrap makes.
+
+**Why it was declined here:** the check that would prove it needs a *fresh* world — a booted server
+whose simulation document does not yet exist — and the only cheap ways to get one in this checkout
+either write into a development world this slice did not create or reset it. That is exactly the kind
+of evidence A6.4 should collect, because A6.4 is the slice that will boot a genuine new world anyway
+and read its first line.
 
 ### A5.2 batched canonical death, on a real server (2026-09-28)
 

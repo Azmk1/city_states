@@ -1,8 +1,16 @@
 # ADR-0046: A founder is an identity that predates the record, and the clock cannot yet say so
 
 Status: accepted (research by A6.1 — the founding model is decided and frozen, and **no founding
-population is created by any code**). **It also names three prerequisites, none of which exists**, so
-A6 is decomposed into four slices rather than one. See [§8](#8-the-decomposition-a6-earned).
+population is created by any code**). **It also names three prerequisites, none of which existed**, so
+A6 was decomposed into four slices rather than one — see [§8](#8-the-decomposition-a6-earned). All
+three now exist: the mechanism is [ADR-0047](0047-batched-founding-commit.md), and the epoch, the
+settlement host and the create/load discriminator are [ADR-0048](0048-fresh-world-bootstrap.md).
+**One narrow decision here was falsified and is superseded:** [§3](#3-one-time-activation-and-the-guard-that-is-not-a-content-test)'s
+proposal that a **stamp-only schema bump** is a sufficient one-time-activation discriminator — a
+migrated empty world carries the current version exactly as a bootstrapped one does. Its conclusion,
+**no new persisted field**, survived and is what ADR-0048 implements, with the world's own simulation
+document as the durable record. The reasoning below is left as it was written; the replacement is
+[ADR-0048 §2–3](0048-fresh-world-bootstrap.md#2-a61s-stamp-only-discriminator-is-falsified-and-superseded).
 
 ## Context
 

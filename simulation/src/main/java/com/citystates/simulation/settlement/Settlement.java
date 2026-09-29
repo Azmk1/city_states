@@ -4,6 +4,7 @@ import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.WorldPosition;
 import com.citystates.simulation.resource.ResourceLedger;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * A persistent settlement identity and the state that belongs to it.
@@ -27,7 +28,10 @@ import java.util.Objects;
  * {@code docs/adr/0009-subsistence-capacity.md}.
  *
  * @param id stable identity, allocated by {@link Settlements}
- * @param name display name; stripped on construction
+ * @param name the settlement's human-given display label, or its absence when the model has no
+ *     name for it — stripped on construction, never injected, and never derived from the id; see
+ *     {@code docs/adr/0048-fresh-world-bootstrap.md} and
+ *     {@code docs/adr/0041-name-and-identity-label-semantics.md}
  * @param foundedAt the simulation time the settlement came into existence
  * @param location the settlement's anchor position in the world
  * <p>The resource ledger is the settlement's own account of what it holds. It is a different kind of
@@ -46,8 +50,8 @@ import java.util.Objects;
  * @param resources what the settlement holds; empty for a new or legacy settlement, never null
  */
 public record Settlement(
-        SettlementId id, String name, SimulationTime foundedAt, WorldPosition location, long population,
-        long subsistenceCapacity, ResourceLedger resources) {
+        SettlementId id, Optional<String> name, SimulationTime foundedAt, WorldPosition location,
+        long population, long subsistenceCapacity, ResourceLedger resources) {
 
     /** Longest accepted name, before stripping. */
     public static final int MAX_NAME_LENGTH = 64;
@@ -92,9 +96,9 @@ public record Settlement(
     public static final long MAX_CAPACITY = 500L;
 
     /**
-     * Convenience constructor for a newly founded settlement: no people yet, and the founding
-     * capacity. Persisted settlements are decoded with the canonical constructor so their saved
-     * numbers are retained.
+     * Convenience constructor for a newly founded settlement with a stated name: no people yet, and
+     * the founding capacity. Persisted settlements are decoded with the canonical constructor so
+     * their saved numbers are retained.
      *
      * <p>Population starts at zero because a settlement is founded before anybody lives in it, and
      * under the identity-authoritative model the count is a projection of the identities rather than
@@ -103,6 +107,19 @@ public record Settlement(
      * thousand settlements and no people has a population of zero, not a hundred thousand.
      */
     public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location) {
+        this(id, name, foundedAt, location, 0L, INITIAL_CAPACITY, ResourceLedger.EMPTY);
+    }
+
+    /**
+     * Convenience constructor for a settlement whose name the model does not know.
+     *
+     * <p>An absent name is a stated fact rather than a missing value: the model has no name for this
+     * place. It is deliberately not spelled by passing {@code null} or an empty string, because
+     * neither says "unknown" — a blank string is refused outright (see {@link #validateName}) and a
+     * null would be a caller bug rather than a policy.
+     */
+    public Settlement(SettlementId id, Optional<String> name, SimulationTime foundedAt,
+            WorldPosition location) {
         this(id, name, foundedAt, location, 0L, INITIAL_CAPACITY, ResourceLedger.EMPTY);
     }
 
@@ -117,7 +134,30 @@ public record Settlement(
      */
     public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
             long population, long subsistenceCapacity) {
+        this(id, named(name), foundedAt, location, population, subsistenceCapacity, ResourceLedger.EMPTY);
+    }
+
+    /**
+     * A settlement that predates resource accounting and whose name may be unknown: the shape a
+     * schema 22 settlement is read as before the schema 23 step stamps its version.
+     */
+    public Settlement(SettlementId id, Optional<String> name, SimulationTime foundedAt,
+            WorldPosition location, long population, long subsistenceCapacity) {
         this(id, name, foundedAt, location, population, subsistenceCapacity, ResourceLedger.EMPTY);
+    }
+
+    /**
+     * The canonical shape with a name a compatibility caller states as a plain string.
+     *
+     * <p>Every constructor above describes a settlement shape from a schema at or before 22, and such
+     * a settlement always had a name — the field was mandatory until schema 23. So the honest
+     * conversion is a wrap and not an absence, and a null is a caller bug rather than "unknown".
+     * {@code Optional.ofNullable} would be the wrong tool for the reason the person record's own name
+     * conversion records: it would turn a bug into a name the model silently claims not to know.
+     */
+    public Settlement(SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
+            long population, long subsistenceCapacity, ResourceLedger resources) {
+        this(id, named(name), foundedAt, location, population, subsistenceCapacity, resources);
     }
 
     public Settlement {
@@ -193,7 +233,27 @@ public record Settlement(
      * Names are normalised (stripped) rather than rejected for surrounding whitespace, so that two
      * names that a player would read as identical compare and persist identically.
      */
-    private static String validateName(String name) {
+    private static Optional<String> named(String name) {
+        return Optional.of(Objects.requireNonNull(name, "name"));
+    }
+
+    /**
+     * The canonical name validation, applied to a present value and skipped entirely for an absent
+     * one.
+     *
+     * <p><b>A present but empty name is refused; it does not become unknown.</b> That is the whole
+     * reason the field is an {@code Optional} rather than a nullable string: unknown is something a
+     * caller <i>states</i>, structurally, and a caller that hands in {@code Optional.of("")} or
+     * {@code Optional.of("   ")} has not stated it. Quietly reading that as unknown would let a bug
+     * delete a name that nothing could put back. See
+     * {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     */
+    private static Optional<String> validateName(Optional<String> name) {
+        Objects.requireNonNull(name, "name");
+        return name.map(Settlement::validatePresentName);
+    }
+
+    private static String validatePresentName(String name) {
         Objects.requireNonNull(name, "name");
         String stripped = name.strip();
         if (stripped.isEmpty()) {

@@ -102,7 +102,7 @@ class PopulationReconciliationTest {
         List<Person> identities = people(AQUILEIA, 4).all();
         WorldSimulation world = load(List.of(settlement(AQUILEIA, "Aquileia", 198L, 500L)), identities);
 
-        assertEquals(List.of(new Settlements.PopulationCorrection(AQUILEIA, "Aquileia", 198L, 4L)),
+        assertEquals(List.of(new Settlements.PopulationCorrection(AQUILEIA, Optional.of("Aquileia"), 198L, 4L)),
                 world.populationCorrections());
         assertEquals(4L, population(world, AQUILEIA), "the count is the identities");
         assertEquals(4, world.persons().size(), "and no person was created for the 194");
@@ -145,10 +145,10 @@ class PopulationReconciliationTest {
 
         WorldSimulation world = load(Settlements.restore(restored), people);
 
-        assertEquals(List.of(new Settlements.PopulationCorrection(RAVENNA, "Ravenna", 7L, 2L)),
+        assertEquals(List.of(new Settlements.PopulationCorrection(RAVENNA, Optional.of("Ravenna"), 7L, 2L)),
                 world.populationCorrections(), "only the settlement that disagreed");
         assertEquals(List.of("Aquileia", "Ravenna", "Verona"),
-                world.settlements().all().stream().map(Settlement::name).toList());
+                world.settlements().all().stream().map(s -> s.name().orElseThrow()).toList());
         assertEquals(3L, population(world, AQUILEIA));
         assertEquals(2L, population(world, RAVENNA));
         assertEquals(0L, population(world, VERONA));

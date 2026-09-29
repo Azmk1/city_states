@@ -96,7 +96,7 @@ public final class Settlements {
             Settlement previous = byId.putIfAbsent(settlement.id(), settlement);
             if (previous != null) {
                 throw new IllegalArgumentException("duplicate settlement id: " + settlement.id()
-                        + " (already held by " + previous.name() + ")");
+                        + " (already held by " + settlement.name().orElse("a settlement with no name") + ")");
             }
             highestId = Math.max(highestId, settlement.id().value());
         }
@@ -112,6 +112,26 @@ public final class Settlements {
      * @return the newly created settlement, also present in this set
      */
     public Settlement create(String name, SimulationTime foundedAt, WorldPosition location) {
+        return create(Optional.of(Objects.requireNonNull(name, "name")), foundedAt, location);
+    }
+
+    /**
+     * Creates a new settlement whose name the model may not know, allocating its id.
+     *
+     * <p>This is the same creation path as the named overload — one allocator, one identity law, one
+     * snapshot rebuild — and it exists because a world can genuinely begin without a name for the
+     * place it begins in. An absent name is a stated fact and not a missing value: nothing here
+     * derives a label from the id, the clock or the position. See
+     * {@code docs/adr/0048-fresh-world-bootstrap.md}.
+     *
+     * @param name the display name, or {@link Optional#empty()} when the model has none; validated by
+     *     {@link Settlement}
+     * @param foundedAt when it was founded
+     * @param location where it is
+     * @return the newly created settlement, also present in this set
+     */
+    public Settlement create(Optional<String> name, SimulationTime foundedAt, WorldPosition location) {
+        Objects.requireNonNull(name, "name");
         Objects.requireNonNull(foundedAt, "foundedAt");
         Objects.requireNonNull(location, "location");
         Settlement settlement = new Settlement(SettlementId.of(nextId), name, foundedAt, location);
@@ -221,8 +241,7 @@ public final class Settlements {
             updatedInOrder.add(updated);
             if (updated != settlement) {
                 corrections.add(new PopulationCorrection(settlement.id(), settlement.name(),
-                        settlement.population(), derived));
-            }
+                        settlement.population(), derived));            }
         }
         this.byId = Map.copyOf(updatedById);
         this.ordered = List.copyOf(updatedInOrder);
@@ -302,8 +321,10 @@ public final class Settlements {
      * be able to see, and it is the whole of what the transition does to that settlement. The
      * difference is signed in the direction of the identities — positive means the stored count was
      * claiming people who do not exist as records, negative means it had failed to count people who do.
+     * The name is carried as the model holds it, absence included, so a surface renders its own
+     * fallback from the id rather than the core inventing a label.
      */
-    public record PopulationCorrection(SettlementId settlementId, String settlementName,
+    public record PopulationCorrection(SettlementId settlementId, Optional<String> settlementName,
             long storedPopulation, long livingIdentities) {
 
         public PopulationCorrection {

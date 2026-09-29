@@ -543,10 +543,25 @@ final class SimulationDataCodec {
     private record StoredQuantity(ResourceKind kind, long quantity) {
     }
 
+    /**
+     * A settlement's display name, or its absence, added in schema 23.
+     *
+     * <p>The exact shape {@link #NAME_CODEC} already has for a person, and for the same two reasons.
+     * It is written only when there is one, because the absence <i>is</i> the meaning: a file with no
+     * {@code name} field says the model has no name for that place. The {@code Optional}-returning
+     * {@code optionalFieldOf} overload is used deliberately — the {@code (name, default)} form omits a
+     * field equal to the default, and a default here would be a fabricated label rather than a policy
+     * default. And a name that is present but blank, over-long or control-bearing still fails to build
+     * a {@link Settlement}, because this codec reads and the record validates; nothing is quietly
+     * downgraded to unknown. See {@code docs/adr/0041-name-and-identity-label-semantics.md}.
+     */
+    private static final MapCodec<Optional<String>> SETTLEMENT_NAME_CODEC = Codec.STRING
+            .optionalFieldOf(PersistedFields.SETTLEMENT_NAME);
+
     /** A single settlement, flat and self-describing. */
     private static final Codec<Settlement> SETTLEMENT_CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_ID).forGetter(settlement -> settlement.id().value()),
-                    Codec.STRING.fieldOf(PersistedFields.SETTLEMENT_NAME).forGetter(Settlement::name),
+                    SETTLEMENT_NAME_CODEC.forGetter(Settlement::name),
                     Codec.LONG.fieldOf(PersistedFields.SETTLEMENT_FOUNDED_AT)
                             .forGetter(settlement -> settlement.foundedAt().tick()),
                     POPULATION_CODEC.forGetter(Settlement::population),

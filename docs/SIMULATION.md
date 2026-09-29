@@ -49,12 +49,36 @@ Minecraft constant, which is why it lives in the core.
 
 A restored clock never repeats or skips: `restoreTick(t)` means the next processed tick is `t + 1`.
 
-**What a fresh world is today, which is the whole of A6's problem.** `SimulationData.fresh()` is tick
-`0`, the default seed, and **five empty lists**: no settlement, no person, no building, no household, no
-fact. `ServerSimulation` builds its context at `SimulationTime.ZERO` and `SimulationTime` **refuses a
-negative tick**, so a person born before the world began cannot be represented at all. A person can only
-be added by an operator command, and `createPerson` refuses anybody whose settlement does not exist —
-so a brand-new world has no way to obtain either a settlement or a person without an operator.
+**The world epoch.** `SimulationTime` still refuses a negative tick, and a founder's life predates the
+first tick the world processes — so a genuinely new world does not begin at zero. It begins at
+`FreshWorld.EPOCH_TICKS`, **701,280,000**, which is derived rather than chosen: the smallest whole
+number of 30-day demographic windows that contains the oldest founding age A6.1 authorised, computed
+from `HumanTime.DAYS_PER_YEAR`, that age and fertility's own window constant. See
+[ADR-0048](adr/0048-fresh-world-bootstrap.md).
+
+**A restored clock never repeats or skips, and the epoch is the same rule from the other side.**
+`restoreTick(t)` means the next processed tick is `t + 1`, and the epoch is a multiple of the window
+both demographic rules dispatch on, so the first tick a fresh world runs is the boundary *plus one*:
+**a fresh world's first tick is not a fertility or mortality opportunity**, and no subsystem
+special-cases it. A recorder declaring the same cadence observes exactly what the two rules do.
+
+**How a genuinely new world begins, and how it is told apart from an empty one.**
+`SimulationData.fresh()` is tick `0`, the default seed and **five empty lists**, and it keeps meaning
+"nothing has been recorded for this world yet" — it is also what a session that could not read its save
+gets, and it must not move a clock. A world with a settlement and nobody in it is *by content*
+identical to one that has never begun, and a migrated world carries the current schema version exactly
+as a bootstrapped one does, so neither the contents nor the version can tell them apart. What can is
+**whether this world has a simulation document at all**: `ServerSimulation` asks the world's own save
+directory before it asks the storage, and `FreshWorld` bootstraps only when there is no document *and*
+the loaded state is empty, current-schema and at tick zero. A bootstrapped world creates **one
+settlement** through the ordinary allocator — with no name, no history and no people — anchored at the
+level's own spawn position, and the first flush writes the document that makes the question answer no
+forever after.
+
+**What a fresh world is *not*: founded.** A6.3 gives a world an epoch and a place to live and creates
+no person. Whether and with whom a world begins is the founding policy, and
+[ADR-0046](adr/0046-founding-population-research.md) is its research and
+[ADR-0047](adr/0047-batched-founding-commit.md) the transaction it will call.
 
 **The person an operator command creates has an unknown birth time, deliberately.** `PersonDraft` carries
 a name, a settlement and a biological classification, and `Persons.createCohort` hard-codes
@@ -62,8 +86,7 @@ a name, a settlement and a biological classification, and `Persons.createCohort`
 fabricating history under the cover of a convenience. The consequence is exact and it is the reason
 neither autonomous rule can act on such a person — Fertility V1 refuses it as `AGE_UNKNOWN`, and
 Mortality V1 gives it the [unknown-age fallback](PERFORMANCE.md#measured-a-mortality-window-and-what-it-costs)
-rather than a life. **A6 is the slice that changes this, and it has not run:**
-[ADR-0046](adr/0046-founding-population-research.md) is its research.
+rather than a life.
 
 ## Subsystems
 
@@ -552,16 +575,22 @@ An immutable, self-validating record:
 
 ```java
 record Settlement(
-    SettlementId id, String name, SimulationTime foundedAt, WorldPosition location,
+    SettlementId id, Optional<String> name, SimulationTime foundedAt, WorldPosition location,
     long population, long subsistenceCapacity, ResourceLedger resources)
 ```
 
 - **Identity is a `long`**, allocated by `Settlements` as `max(existing) + 1`. No RNG, no clock, no
   iteration-order dependence. Two worlds built the same way get the same ids. There is no deletion,
   which is what makes that rule still correct — see the open questions below.
-- **Validation is in the constructor**, so an instance that exists is valid: non-blank,
-  non-overlong, control-character-free names; non-negative population; capacity in
-  `[MIN_CAPACITY, MAX_CAPACITY]`.
+- **`name` is `Optional<String>` and `Optional.empty()` means the model has no name for that
+  place.** Optional canonical metadata since schema 23, by the same step a person's name took at schema
+  22: a caller states a name or states there is none, a present-but-blank name is refused rather than
+  read as unknown, and nothing derives a label from the id. A name was never identity — two settlements
+  may share one — and `SettlementId` is the whole of it. A world's own initial settlement has no name,
+  because the model has none and will not invent one ([ADR-0048](adr/0048-fresh-world-bootstrap.md)).
+- **Validation is in the constructor**, so an instance that exists is valid: a
+  control-character-free name of at most 64 characters when one is present; non-negative population;
+  capacity in `[MIN_CAPACITY, MAX_CAPACITY]`.
 - **`population` is a projection of the living identities**, not an independent claim about who is
   here: the identity operations keep it equal to them, a load recomputes it, and nothing decides an
   outcome from it. See [the authoritative population](#the-authoritative-population).
@@ -1111,16 +1140,20 @@ create a whole population of them, as one transaction. Nothing calls it.
   marker, and no schema change. A committed founder is an ordinary person, subject to the same
   ageing, fertility, mortality, household, kinship and persistence contracts as everybody else.
 - **The transaction refuses a world that already has people**, so it can never inject strangers into
-  a living civilization. That is a safety invariant of the commit, not the activation rule:
-  **whether and when a world is founded** — the epoch, the settlement to host the founders, and the
-  create/load discriminator — is separate work, and nothing invokes this automatically.
+  a living civilization. That is a safety invariant of the commit, not the activation rule.
+  **Whether and when a world is founded** — the epoch, the settlement to host the founders and the
+  create/load discriminator — is now built ([ADR-0048](adr/0048-fresh-world-bootstrap.md)), and
+  nothing still invokes this automatically: the founding policy that would is A6.4's.
 
 See [ADR-0047](adr/0047-batched-founding-commit.md) and
 [PERFORMANCE.md](PERFORMANCE.md#measured-founding-a-population-is-one-commit-not-one-per-founder).
 
 ## Name and identity labels
 
-A person may have a human name the model knows, or may not. That is the whole of it.
+A person may have a human name the model knows, or may not. That is the whole of it. **A settlement's
+name is the same shape** — `Optional<String>` since schema 23, absent meaning the model has no name for
+the place — and the rules below about derivation, keys and rendering apply to it unchanged, with
+`Settlement #<id>` where a surface must refer to a place it cannot name.
 
 - **`Person.name` is `Optional<String>` and `Optional.empty()` means unknown.** It is optional canonical
   metadata, not identity, and not a display label. The distinction is structural rather than textual: a
