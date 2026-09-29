@@ -277,8 +277,8 @@ era, its prerequisites, its provisional slices, what it has to prove, what it de
 its scale risk, the frozen surfaces it depends on, and what evidence could move it.
 
 Status of every campaign in this era: `Roadmap II / Campaign A` is **`COMPLETE / FROZEN`**,
-`Roadmap II / Campaign B` is **`CURRENT`** — its **B1.1 and B1.2 are `COMPLETE / FROZEN`** and its
-**B1.3 is `CURRENT NEXT`** — and every later campaign is **`NOT BEGUN`**.
+`Roadmap II / Campaign B` is **`CURRENT`** — its **B1.1, B1.2 and B1.3 are `COMPLETE / FROZEN`** and its
+**B1.4 is `CURRENT NEXT`** — and every later campaign is **`NOT BEGUN`**.
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
@@ -1337,7 +1337,7 @@ pair, which today cannot change at all. No part of B1 is implemented here.
 
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
-**Status: `CURRENT`; B1.1 and B1.2 are `COMPLETE / FROZEN`.** *Thesis:* the unit that continues across a generation is not the settlement and
+**Status: `CURRENT`; B1.1, B1.2 and B1.3 are `COMPLETE / FROZEN`.** *Thesis:* the unit that continues across a generation is not the settlement and
 not the person — it is the household. This campaign makes pairing, household formation, splitting,
 dissolution and continuity *rules*, so that a family can outlive its founders without an operator
 reassembling it. Its first slice was researched before it was implemented, and the research split it:
@@ -1355,7 +1355,7 @@ widowhood, orphanhood and dissolution are its consequences.
 
 | Slice | Purpose | Status |
 | --- | --- | --- |
-| B1 — Pairing from a cause | What makes two people a couple in the model: the eligibility rule, whether pairing is a fact, and the lifecycle of an existing pair (which today cannot change at all) | **decomposed by its own research** — **B1.1 `COMPLETE / FROZEN`** ([ADR-0051](adr/0051-pairing-from-a-cause.md), [as researched](#b11-as-researched)) and **B1.2 `COMPLETE / FROZEN`** ([ADR-0052](adr/0052-batched-canonical-pair-commit.md), [as built](#b12-as-built)); **B1.3 `CURRENT NEXT`**, B1.4 `NOT BEGUN` |
+| B1 — Pairing from a cause | What makes two people a couple in the model: the eligibility rule, whether pairing is a fact, and the lifecycle of an existing pair (which today cannot change at all) | **decomposed by its own research** — **B1.1 `COMPLETE / FROZEN`** ([ADR-0051](adr/0051-pairing-from-a-cause.md), [as researched](#b11-as-researched)), **B1.2 `COMPLETE / FROZEN`** ([ADR-0052](adr/0052-batched-canonical-pair-commit.md), [as built](#b12-as-built)) and **B1.3 `COMPLETE / FROZEN`** ([ADR-0053](adr/0053-pairing-v1-policy.md), [as built](#b13-as-built)); **B1.4 `CURRENT NEXT`** |
 | B2 — Formation and splitting | A household created from existing people, a person leaving one, and a household splitting into two — the first real **bulk caller**, which fires Roadmap I's recorded trigger for a batched household operation | KNOWN ENOUGH TO IMPLEMENT |
 | B3 — Dissolution and dependency | What happens to a household when a member dies: widowhood, dependency, orphaned members, and the refusal to silently move a person into someone else's household | KNOWN ENOUGH TO IMPLEMENT |
 | B4 — Continuity across a generation | What a household passes on — deliberately *not* wealth, which is unearned until Campaign F — and what "the same household" means once its founders are dead | KNOWN ENOUGH TO IMPLEMENT (a modelling decision) |
@@ -1387,11 +1387,13 @@ slice moves earlier, which is allowed and recorded rather than resisted.
 
 ### B1.1 as researched
 
-`COMPLETE / FROZEN`. **What it delivered is a decided shape and a measured cost, not a rule.** The
-candidate rule exists as a hypothesis in the performance source set — `PairingResearch`, with
-`MeasurePairingCostTest` and `MeasurePairingContinuityTest` beside it — and **no production type mentions
+`COMPLETE / FROZEN`, frozen at `34fc1cc`. **What it delivered is a decided shape and a measured cost, not a rule.** The
+candidate rule existed as a hypothesis in the performance source set — `PairingResearch`, with
+`MeasurePairingCostTest` and `MeasurePairingContinuityTest` beside it — and **no production type mentioned
 it**: no subsystem, no registration, no policy, no scheduled work, no schema change, no fact, and no
-spouse link mutated by anything outside a measurement.
+spouse link mutated by anything outside a measurement. (`PairingResearch` **no longer exists**: B1.3 built
+the rule as `PairingSubsystem`, and a harness-only copy of a policy a world now runs would be a second
+semantics wearing a measurement's name.)
 
 | | |
 | --- | --- |
@@ -1410,11 +1412,12 @@ spouse link mutated by anything outside a measurement.
 **The decomposition, and why in that order.** **B1.2 — Batched pair commit** (`COMPLETE / FROZEN`,
 [as built](#b12-as-built)): a window of pairs in one rebuild, all-or-nothing, mechanism only — earned by
 the k × N measurement above, exactly as A6.2 preceded A6.4 and A5.2 preceded A5.3. **B1.3 — Pairing V1
-policy** (`CURRENT NEXT`): the registered rule and its one stated rate, calling B1.2. **B1.4 —
-Relationship state** (`NOT BEGUN`): what "this pair has ended" is, whether a second pair is
-representable, whether a pair formation is ever a fact, and the schema decision that follows — earned by
-the measured stranding of the widowed. **Co-residence is not in that list**: it is B2's formation and
-splitting, and the measurement above is what says B1 alone does not restore continuity.
+policy** (`COMPLETE / FROZEN`, [as built](#b13-as-built)): the registered rule and its one stated rate,
+calling B1.2. **B1.4 — Relationship state** (`CURRENT NEXT`): what "this pair has ended" is, whether a
+second pair is representable, whether a pair formation is ever a fact, and the schema decision that
+follows — earned by the measured stranding of the widowed, which B1.3's century curve shows growing and
+not shrinking. **Co-residence is not in that list**: it is B2's formation and splitting, and the
+measurement above is what says B1 alone does not restore continuity.
 
 **Why the pool is not the household, in one sentence.** Co-residence is what a household records, and
 [ADR-0015](adr/0015-kinship.md) says in as many words that it implies no relationship — so a rule that
@@ -1422,7 +1425,7 @@ paired inside one would be pairing families rather than strangers, and would emp
 
 ### B1.2 as built
 
-`COMPLETE / FROZEN`. **What it delivered is one canonical pair commit with two entry shapes**, and the
+`COMPLETE / FROZEN`, frozen at `b8a73f7`. **What it delivered is one canonical pair commit with two entry shapes**, and the
 one that was already there did not change: `establishSpouse` states one request, takes the batch's
 single outcome and unwraps it, so the existing exception, message and return value survive
 ([ADR-0052](adr/0052-batched-canonical-pair-commit.md)).
@@ -1442,7 +1445,38 @@ single outcome and unwraps it, so the existing exception, message and return val
 **What it did not do.** No subsystem, no registration, no cadence, no rate, no candidate discovery, no
 history fact, no household or settlement write, no schema change, no `restore` used as a production
 shortcut, and no second relationship semantics. Remarriage and "this pair has ended" stay in B1.4, and
-**B1.3 — Pairing V1 policy** is next: the rule that proposes pairs, calling this commit.
+### B1.3 as built
+
+`COMPLETE / FROZEN`. **What it delivered is the first rule in this model that can form a relationship
+without being told to**, and it decides while the canonical transaction of B1.2 mutates: every pair the
+rule chooses leaves it as a `PairFormation` handed to `establishSpousesBatch`, which remains the only
+operation that writes a canonical spouse link
+([ADR-0053](adr/0053-pairing-v1-policy.md)).
+
+| | |
+| --- | --- |
+| **The rule** | `PairingSubsystem`, registered as `pairing`; `PairingV1Policy` owns every constant and the eligibility predicate, and the subsystem owns the traversal — the policy is the rule, the pass is a shape |
+| **The causal boundary** | **the settlement**, and it is a claim about the model's knowledge rather than about people: a formed social pair is the coarse outcome of compatible conditions in one represented social environment. No household, no distance, no chunk, no entity, no player is read, and the rule is documented as *not* a courtship, a choice, a consent or a custom |
+| **Eligibility** | living, same settlement, no canonical spouse, a recorded birth time, **age ≥ 16 with no ceiling**, one `MALE` and one `FEMALE`, and no recorded kinship within four generations. Nothing else |
+| **Dead spouse** | a survivor is **still paired**, is not available, and has no branch that frees them — B1.4's question, deliberately not answered here |
+| **Kinship** | ADR-0051's intersection of two bounded ancestor lists, kept exactly, including **first cousins**; symmetric over every pair in a fixture; unknown ancestry means *no prohibited recorded kinship found*, never "unrelated" |
+| **The matcher** | one pass per settlement in **creation order** with one pending person: `(pool)`, not `(pool²)`, no settlement index, no living set, no age bucket, no candidate list, nothing iterated from a hash map. Its limitations are stated: creation order is not a social claim, and a person whose neighbour is incompatible is passed over rather than searching on |
+| **Randomness** | one dedicated stream, addressed by the boundary tick and the pair's own lower id, so orientation cannot reach the draw and a restart cannot shift one; no cursor, no traversal position |
+| **Cadence** | one **year**, derived as twelve 30-day windows — pairing's year is 360 model days, not the 365 `HumanTime` defines, stated rather than hidden |
+| **The rate** | `50/1,000` per candidate pair per year, selected by a sweep of the **production rule** over a century: at 2% the last live pair is gone by year 75 and the century ends with none; at 5% it survives and it is the **lowest rate that does**; at 10% the century is visibly larger and is **not** selected, because that is a figure the acceptance criterion does not ask about |
+| **Subsystem order** | `household-consumption → pairing → fertility → mortality`, so a pair formed at a shared boundary is visible to the rule that reads pairs thirty days earlier than it otherwise would be, and mortality stays last as Campaign A froze it |
+| **The window at scale** | one annual window, warm: **280–292 ms** and 195–199 MiB at a million identities (800,000 visited, 200,000 eligible, 93,334 candidates, 4,648 pairs committed, **no canonical refusal**); 48 ms at 100,000; 5–10 ms at 10,000. The window is bounded by work linear in the population — one scan (~36 ms), one eligibility filter (~44 ms) and **one** canonical rebuild (~255–374 ms) — not by the candidates, and the kinship walk is the smallest named part, so no index is earned |
+| **The shared boundary** | attributed by **isolation rather than by subtraction**, because four runs of the difference method gave −164, −8, +107 and +113 ms — a difference whose sign moves is not a measurement. Registering one rule at a time at a million identities: **pairing alone 322.0 ms and 193.6 MiB** (0 facts), fertility alone 674.1 ms, mortality alone 429.5 ms, fertility + mortality 639.1 ms, **all three 1,326.1 ms and 633.5 MiB**; on a running world the annual boundary is 993–1,030 ms against a thirty-day boundary of 881–1,004 ms. So pairing is a fifth to a quarter of the boundary, not nothing and not the whole of it |
+| **The 1 s trigger, scoped by quotation** | [ADR-0043](adr/0043-fertility-v1-policy.md) §B wrote it about **the demographic commit**; [ADR-0044](adr/0044-mortality-v1-research.md) §12.1 measured the **shared boundary** against it (957 ms) and decided it was "a named trigger for a future unified `Person` mutation batch, **and not a blocker**"; [ADR-0050](adr/0050-target-scale-decade-gate.md) settled that the 50 ms prepared-persistence budget **is not applied to a demographic boundary**. **By its literal subject B1.3 cannot cross it** — it changes no birth, no death, no seam and no batch, and its own annual window is 358–542 ms, inside it. By the conservative instrument the *shared* boundary is at the line (993–1,030 ms) and was before this slice (714–934 ms in A6.5, 957 ms in ADR-0044 §12.1) |
+| **The decade, with the rule registered** | the run nothing had made: 122 windows and 87,840,000 ticks at a million identities. **10 annual boundaries crossed, 39,108 pairs formed**, living 800,000 → **800,000**, identities unchanged, history **644,167 → 644,167 facts** — pairing killed nobody, created nobody and wrote no history over a decade. A warm annual boundary is p95 **358.6 ms**, max **541.5 ms** (a thirty-day boundary costs 0.006 ms because the rule is not due), and the whole decade costs **11.4 s of server-thread time, 0.130 µs per tick**. Its first annual boundary through the whole production composition committed **4,549 pairs from 93,334 candidates** over 800,000 visited and 200,000 eligible |
+| **Classification** | **Accepted debt, not a blocker** — the trigger applies at the conservative reading and is crossed, and the doctrine for that was already written. The debt's shape is now named: the annual window holds **three** publications (pair commit, birth run, death run) instead of two, and this slice **does not merge them**, because merging is a mechanism change nothing authorized. Its worst case and its amortised weight are both stated: **~1.3 s once per 360 model days = 8,640,000 ticks ≈ one stall per five real days of uptime**, about 3 µs per real second. No rate, cadence, kinship, pool or target-scale number was moved to make it smaller, and the smallest known fix is named for a later slice. **Decision: B1.3 freezes and B1.4 comes next**, because the debt's own reopening condition is a world where a stall this size matters and this is not one |
+| **The century** | the control's live pairs never leave the founding cohort's 17 and its last survivor dies alone (**1 living person at year 100**); with the rule every seed ends the century holding live pairs whose partners were both born after the world began — 63, 45 and 70 pairs formed across three seeds, some of them producing descendants — and **no equilibrium is claimed**: every run peaks mid-century and falls, because the pairs it forms are cross-household |
+| **Co-residence** | **not restored, and not restorable here.** Fertility-eligible pairs fall to zero while live pairs stay in the dozens, because this rule moves nobody and Fertility V1 needs a shared household. Relationship continuity is what B1.3 restores; co-residential reproductive continuity is **B2's** |
+| **History** | **none.** No `PairFormed`, no `Marriage`, no `RelationshipStarted`: asserted zero at every boundary of every long run. Temporary model scope, explicitly not a claim that relationships are historically meaningless |
+| **What it did not do** | no remarriage, no divorce or separation, no clearing of a spouse link, no relationship-history ontology, no household movement, creation or merging, no identity allocation, no schema change, no change to `FertilityV1Policy`, `MortalityV1Policy`, `FoundingPolicy` or the founder count, and no `Person.withCanonicalSpouse` call outside the canonical transaction |
+
+**B1.4 — Relationship state** is next: what "this pair has ended" is, and whether a widow can pair again.
+It is the only slice authorized to change §15's limitation, and B1.3 left it exactly where it was.
 
 ### Roadmap II / Campaign C — Need, Scarcity and Consequence
 
@@ -1915,7 +1949,7 @@ because each of these was actually run against the design above.
 | Campaign | Architectural purpose | Owns | Prerequisites | Scale risk that must be measured | Status |
 | --- | --- | --- | --- | --- | --- |
 | A — The Demographic Turn | Give time a human meaning and life a substrate, then make birth and death rules | Whether anyone is born, ages or dies | Roadmap I only | A demographic rule over all identities | ACTIVE / CURRENT |
-| B — Kin, Household and Continuity | Make the household the unit that outlives its founders | Formation, pairing, splitting, dissolution, continuity | A | Household creation and reverse lookups | **CURRENT** — B1.1 and B1.2 frozen, B1.3 next |
+| B — Kin, Household and Continuity | Make the household the unit that outlives its founders | Formation, pairing, splitting, dissolution, continuity | A | Household creation and reverse lookups | **CURRENT** — B1.1, B1.2 and B1.3 frozen, B1.4 next |
 | C — Need, Scarcity and Consequence | Give an unmet need a consequence and give capacity a cause | Needs, their effects, what land supports | A, B | A per-person per-day consequence | NOT BEGUN |
 | D — Work, Production and Provisioning | Make what is produced follow from who is present | Who works at what, and what is produced | B, C | Allocation as a matching scan | NOT BEGUN |
 | E — Mobility | Let people move, as logic | Relocation, logical distance, in-transit state, the decision to leave | B, C, D | Two-settlement invariant in one commit; in-transit persistence | NOT BEGUN |

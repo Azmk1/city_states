@@ -3054,6 +3054,14 @@ production work**: the rule measured is `PairingResearch`, a hypothesis in the p
 set, and no subsystem registers it. The measurements are here because B1's own decomposition is
 what they decide ([ADR-0051](adr/0051-pairing-from-a-cause.md)).
 
+> **Taken as written, and two things about it have since changed.** `PairingResearch` has been deleted:
+> B1.3 shipped the rule as `PairingSubsystem`, and a harness-only copy of a policy that a world now
+> runs is the composition-drift defect rather than a second opinion. And this section's figures are the
+> **hypothesis's** — the shipped rule's own window and century are the next section but two. What has
+> not changed is the decision this section produced: the k × N product below is what earned the batched
+> commit, and the co-residence finding is what put descendants in B2.
+
+
 ### The commit: one pair costs the whole world, so k pairs cost k worlds
 
 `establishSpouse` writes one canonical link on the lower id and replaces the people collection, its
@@ -3156,13 +3164,151 @@ Batch only, 800,000 living people, one fixture per row built outside the timed r
 | 1,000 | 175–183 ms | 141.8 MiB |
 | 10,000 | 220–288 ms | 146.5 MiB |
 
-**Hypothetical, and labelled as such**: B1.3 has chosen no rate and no cadence, so no real window size
-exists yet. What the series shows is the shape — the rebuild is the whole world and is paid **once per
+**Hypothetical when it was taken, and no longer**: B1.3 has since chosen both — one year, and `50/1,000`
+per candidate — so the real window at the target scale is **4,648 pairs**, between this table's 1,000 and
+10,000 rows. The series is kept as recorded rather than replaced, because it is what earned the shape the
+later rule was written against; the real window's figures are the next section. What the series shows is
+the shape — the rebuild is the whole world and is paid **once per
 window whatever the window holds**, so ten thousand pairs add about 50 ms and 5 MiB to it and the
 marginal cost of another pair is a staged list entry. The timings vary run to run (the marginal column
 is negative at the small end because the rebuild's variance exceeds what it is measuring); the
 **allocation column is the structural evidence**, and the harness fails if a batch of ten pairs or more
 ever allocates as much as the loop does for the same window.
+
+## Measured: one pairing year, end to end
+
+Taken 2026-09-29 for `Roadmap II / Campaign B / B1.3` by `MeasurePairingPolicyCostTest`, same machine as
+the figures above. **This is the shipped rule, not a stand-in**: `PairingSubsystem.evaluate` is the
+production entry point the subsystem calls, and the commit it reports is the real
+`establishSpousesBatch`. Each window is measured on its own copy of the identity-scale fixture after a
+discarded window of the same size, because a rule's first boundary at a million identities is measuring
+compilation as much as the rule; the harness asserts the discarded run and the measured run report
+identical counts, so what is compared is the same deterministic window and not two different worlds.
+
+| Identities | Living visited | Eligible | Candidates | Draws | Committed | Refused | Window | Allocated |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | 8,000 | 2,000 | 934 | 41 | 41 | 0 | 5.1–10.3 ms | 2.0–2.2 MiB |
+| 100,000 | 80,000 | 20,000 | 9,334 | 443 | 443 | 0 | 48.3–48.9 ms | 20.2–21.1 MiB |
+| 1,000,000 | 800,000 | 200,000 | 93,334 | 4,648 | 4,648 | 0 | **280.3–291.5 ms** | **194.6–198.9 MiB** |
+
+Draws are 5% of candidates because that is the selected hazard, and **no canonical refusal occurs**: the
+matcher already gives each person at most one pair, so the transaction's exclusivity has nothing to
+refuse. The harness asserts candidates exist at every scale, that no endpoint was consumed twice, and
+that committed plus refused equals draws.
+
+### Where the window goes, and why nothing is indexed
+
+Each phase timed on its own, on a fresh fixture, against the window it is part of at the same scale:
+
+| Identities | Scan | Eligibility filter | Per-adjacency judgement | Draws | One canonical rebuild | Window |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | 0.3–0.5 ms | 0.9–1.4 ms | 0.3–0.4 ms | 0.0–0.1 ms | 1.2–2.3 ms | 5.1–10.3 ms |
+| 100,000 | 2.6–4.5 ms | 3.5–8.7 ms | 2.2–3.6 ms | 0.2–0.6 ms | 17.4–20.9 ms | 48.3–48.9 ms |
+| 1,000,000 | 36.2–36.3 ms | 43.4–45.5 ms | 22.4–24.2 ms | 1.8–2.2 ms | **254.6–373.5 ms** | 280.3–291.5 ms |
+
+The rebuild is the widest range because it is one publication of the whole world: it carries the
+allocation of eight hundred thousand records and whatever garbage collection that provokes, and it is
+timed here on a fixture of its own rather than inside the window it belongs to.
+
+The phases measured separately do not add up to the window — each run pays its own allocation and
+cache costs — so the table identifies where the work is rather than decomposing the total. **The bound is
+the population and not the candidates**: one scan, one eligibility filter per living person, and **one**
+rebuild of the people however many pairs the window holds. The per-candidate kinship judgment is the
+smallest named part, which is why the R&D's bounded ancestor walk with no index, no lineage cache and no
+genealogy service is supported by this measurement rather than challenged by it, and why **nothing was
+indexed or cached** for it ([ADR-0051](adr/0051-pairing-from-a-cause.md) §10). Ninety-odd thousand draws
+are noise beside one rebuild: the draw is a counter-based function, not a cost.### The boundary pairing shares, attributed rule by rule
+
+At a million identities, each rule registered **alone** and then all together — each row its own fixture
+and its own world, ticked once at a discarded boundary and then once at the boundary it reports, so no row
+measures compilation and no row measures a world another row already changed:
+
+| Registered | Facts | Boundary | Allocated |
+| --- | --- | --- | --- |
+| nothing (an ordinary tick) | 0 | 0.0 ms | 0.0 MiB |
+| fertility alone | 1,409 | 674.1 ms | 222.3 MiB |
+| mortality alone | 1,367 | 429.5 ms | 233.6 MiB |
+| **pairing alone** | **0** | **322.0 ms** | **193.6 MiB** |
+| fertility + mortality | 2,777 | 639.1 ms | 447.0 MiB |
+| pairing + fertility + mortality | 2,881 | **1,326.1 ms** | **633.5 MiB** |
+
+And on a running world, ticked forward through the timeline: an ordinary tick 0.00 ms, a thirty-day
+boundary 881–1,004 ms, the annual boundary 993–1,030 ms, and the pairing rule's own window, measured warm
+outside the boundary, 267–315 ms.
+
+**Both methods are recorded because they disagree, and the disagreement is the finding.** Four runs of the
+difference method put the annual-minus-thirty-day gap at −164, −8, +107 and +113 ms against a rule whose
+own window is a third of a second — a difference whose sign moves is not a measurement, and the reason is
+that the two rows are *different worlds*: the later tick has already run the earlier boundaries, and a
+world cannot re-run a boundary it has crossed. Isolation is the honest attribution, and it says pairing is
+**about 0.32 s**, fertility about 0.67 s and mortality about 0.43 s of a boundary that is **about 1.3 s** on
+this fixture. Pairing is real work and it is a fifth to a quarter of the boundary — not nothing, and not
+the whole of it.
+
+### A decade at the target scale with the rule registered
+
+`MeasureDecadeAtTargetScaleTest`, `B1.3` — the run that did not exist before this slice, because A6.5's gate
+decade runs the two demographic rules and the production-composition test runs one thirty-day window on
+which pairing is never due:
+
+| what | figure |
+| --- | --- |
+| the rule's first annual boundary through the whole production composition | 800,000 visited, 200,000 eligible, **93,334 candidates**, **4,549 pairs committed** |
+| annual boundaries crossed | 10 |
+| pairs formed over the decade | **39,108** |
+| living / identities / history | 800,000 → **800,000**; 1,000,000 → **1,000,000**; 644,167 → **644,167 facts** |
+| an annual boundary, warm, in a running decade | p95 **358.6 ms**, max **541.5 ms** (mean 33.1 ms over the 122 windows, 112 of which have nothing due) |
+| a thirty-day boundary | max 0.006 ms — the rule is not due on one |
+| **the whole decade's server-thread time** | **11.4 s, amortised 0.130 µs per tick** |
+
+The harness asserts candidates existed, that pairs committed, and that the decade moved no count, changed
+nobody's liveness and appended no fact. **The rule's own annual window is therefore 358–542 ms at the
+target scale in a running decade** — well inside 1 s — and the 1,326 ms in the isolation table is a *cold
+first call* on a fixture that has never run the rule. Both are recorded, because the difference between
+"this rule's window" and "this tick" is the whole argument below.
+
+### What the 1 s trigger actually names, and whether it is crossed
+
+Quoted rather than assumed, in three parts:
+
+* [ADR-0043 §B](adr/0043-fertility-v1-policy.md) wrote the trigger about **"the demographic commit"**
+  exceeding 1 s at the target scale — a 3.8× regression from the fertility window's recorded figure.
+* [ADR-0044 §12.1](adr/0044-mortality-v1-research.md) measured the **shared boundary** against it — 957 ms
+  — and decided **B: "a named trigger for a future unified `Person` mutation batch, and not a blocker"**.
+* [ADR-0050 §2](adr/0050-target-scale-decade-gate.md) settled its use: the clause is judged on the
+  demographic transaction's 1 s trigger, and **"the 50 ms prepared-path budget is not applied to a
+  demographic boundary"**; its own 933.6 ms figure "is the *whole* boundary", so the commit the trigger
+  names is smaller than the number compared to it.
+
+So the subject is a demographic commit, the instrument in practice is the whole shared boundary with 1 s,
+and the 50 ms figure — a *persistence* budget, [§9a](ROADMAP.md#9a-the-target-scale-contract) — is not part
+of this judgement. **By its literal subject B1.3 cannot cross it**: it changes no birth, no death, no seam,
+no batch and no cadence, so the code the trigger names is byte-for-byte what Campaign A froze, and
+ADR-0043's second trigger (more than one non-empty **demographic** commit in a window) is untouched because
+pairing writes no demographic transition. **By the conservative instrument it is crossed, and it was at the
+line before this slice**: 714–934 ms across A6.5's five decade runs, 957 ms in ADR-0044 §12.1, and
+993–1,030 ms here.
+
+**Classification: accepted debt, not a blocker** — the doctrine for exactly this result was written in
+advance by ADR-0044 §12.1, and B1.3 records the debt's new shape rather than dissolving it: the annual
+window now holds **three** publications (one canonical pair commit, one contiguous birth run, one
+contiguous death run) and this slice **does not merge them**. Both readings of its weight are on the record
+— a **~1.3 s stall once per 360 model days**, which is 8,640,000 ticks, or roughly once per five real days
+of uptime, and therefore about **3 µs per real second** — because a stall is a stall even when it is rare.
+**Nothing was optimized and nothing was amortized away**: no rate, cadence, kinship check, candidate pool or
+target scale was moved, and the smallest known fix (one publication per window) is named for a later
+slice.
+
+### The century, and what it does not say
+
+`MeasurePairingContinuityTest`, run for `B1.3`, is not a timing harness and is not quoted as one: it is
+the long-run evidence that the rule does what it was built for, four seeds to year 100 on the production
+composition, with a control arm running the same world with no pairing rule. The control's live pairs
+never leave the founding cohort's 17 and the century ends with one living person; with the rule every seed
+ends holding live pairs **whose partners were both born after the world began**. It also measures the
+limit rather than hiding it: fertility-eligible pairs fall to zero while live pairs stay in the dozens,
+because the pairs this rule forms are cross-household and it moves nobody. **Relationship continuity is
+what it restores; co-residential continuity is B2's.** No equilibrium is claimed and none is shown.
 
 ## What we know is fast, and why
 

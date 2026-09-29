@@ -21,6 +21,7 @@ import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.data.SimulationDataMigrations;
 import com.citystates.simulation.history.WorldHistory;
 import com.citystates.simulation.household.Households;
+import com.citystates.simulation.person.PairingSubsystem;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.settlement.Settlement;
 import com.citystates.simulation.settlement.Settlements;
@@ -492,7 +493,7 @@ public final class ServerSimulation {
         return List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new HouseholdConsumptionSubsystem(), new PairingSubsystem(), new FertilitySubsystem(),
                 new MortalitySubsystem());
     }
 

@@ -20,6 +20,7 @@ import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonDraft;
 import com.citystates.simulation.person.PersonId;
 import com.citystates.simulation.person.PersonLocation;
+import com.citystates.simulation.person.PairingSubsystem;
 import com.citystates.simulation.person.Persons;
 import com.citystates.simulation.person.WorkRoutineSubsystem;
 import com.citystates.simulation.resource.ResourceKind;
@@ -254,7 +255,7 @@ class WorldCompositionTest {
     // ---------------------------------------------------------------------------------------------
 
     /**
-     * The six subsystems the server registers, in the order it registers them, on a world with two
+     * The eight subsystems the server registers, in the order it registers them, on a world with two
      * settlements, two buildings each, two households each, four laborers each and a founding store.
      *
      * <p>Every instance is fresh, deliberately: {@code WorkRoutineSubsystem} memoises the phase it last
@@ -305,7 +306,7 @@ class WorldCompositionTest {
     private static List<Subsystem> productionSubsystems() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new HouseholdConsumptionSubsystem(), new PairingSubsystem(), new FertilitySubsystem(),
                 new MortalitySubsystem());
     }
 

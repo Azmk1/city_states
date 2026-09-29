@@ -27,11 +27,13 @@ import org.junit.jupiter.api.Test;
  * loop it replaced, at three scales, and **fails if the batch ever allocates as much as the loop does**
  * — because the structural claim is the one that has to stay true, and wall clock is not.
  *
- * <p><b>Nothing here is a policy.</b> The rule is {@link PairingResearch}'s hypothesis and this file
- * registers no subsystem, mutates no world that outlives a measurement, and writes no production
- * counter. Two of its three tests are cost measurements; the third is the kinship characterization,
- * which exists because "the rule excludes close kin" is a claim that has to be shown family by family
- * rather than asserted in prose.
+ * <p><b>This file measures a shape, not a policy.</b> It registers no subsystem, mutates no world that
+ * outlives a measurement, and writes no production counter — and since B1.3 shipped the rule, every
+ * predicate it uses is <b>the production one</b> ({@link PairingV1Policy} and {@link PairingSubsystem}),
+ * rather than a second copy of the relationship rules living beside the harness the way B1.1's
+ * research hypothesis did. Two of its three tests are cost measurements; the third is the kinship
+ * characterization, which exists because "the rule excludes close kin" is a claim that has to be shown
+ * family by family rather than asserted in prose.
  */
 class MeasurePairingCostTest {
 
@@ -226,7 +228,7 @@ class MeasurePairingCostTest {
 
             long allocatedBefore = allocatedBytes();
             long scanStart = System.nanoTime();
-            Map<SettlementId, List<Person>> bySettlement = PairingResearch.livingBySettlement(world.persons());
+            Map<SettlementId, List<Person>> bySettlement = PairingSubsystem.livingBySettlement(world.persons());
             long scanNanos = System.nanoTime() - scanStart;
             long allocatedByScan = allocatedBytes() - allocatedBefore;
 
@@ -240,7 +242,7 @@ class MeasurePairingCostTest {
             long passStart = System.nanoTime();
             long candidates = 0L;
             for (List<Person> pool : bySettlement.values()) {
-                candidates += PairingResearch.candidates(pool, world.persons(), boundary).size();
+                candidates += candidatesIn(pool, world.persons(), boundary);
             }
             long passNanos = System.nanoTime() - passStart;
             long allocatedByPass = allocatedBytes() - allocatedBefore - allocatedByScan;
@@ -277,6 +279,10 @@ class MeasurePairingCostTest {
      * limitation is the founder one — people with no recorded parents are indistinguishable from
      * strangers, because there is no ancestry to read. That is asserted too, so a later slice that gives
      * the model the means to know more has to change an assertion rather than a comment.
+     *
+     * <p>The predicate it asks is {@link PairingV1Policy#knownKin}, which is the same one the shipped
+     * rule uses: there is one answer to "can the model show a family relationship between these two",
+     * and a harness may not keep a second.
      */
     @Test
     void knownKinExcludesWhatItCanSeeAndNoMore() {
@@ -329,6 +335,36 @@ class MeasurePairingCostTest {
 
     // --- fixtures ------------------------------------------------------------------------------------
 
+    /**
+     * The candidates one settlement's pool contains, by the production rule's own two predicates.
+     *
+     * <p>A traversal shape rather than a rule: this is the forward pass of
+     * {@link PairingSubsystem} written out here so the harness can price the <i>shape</i> without
+     * committing a window, and it asks {@link PairingV1Policy#available} and
+     * {@link PairingV1Policy#whyNotEligible} for every judgement it makes. The two cannot disagree with
+     * the shipped rule, because there is only one of each.
+     */
+    private static long candidatesIn(List<Person> pool, Persons persons, long boundary) {
+        long candidates = 0L;
+        Person pending = null;
+        for (Person person : pool) {
+            if (!PairingV1Policy.available(person, persons, boundary)) {
+                continue;
+            }
+            if (pending == null) {
+                pending = person;
+                continue;
+            }
+            if (PairingV1Policy.whyNotEligible(pending, person, persons, boundary).isEmpty()) {
+                candidates++;
+                pending = null;
+            } else {
+                pending = person;
+            }
+        }
+        return candidates;
+    }
+
     /** One person record, with parents when the family shape needs them and a recorded biology. */
     private static Person person(long id, SettlementId settlement, Optional<List<PersonId>> parents,
             long birthTick) {
@@ -342,7 +378,7 @@ class MeasurePairingCostTest {
             boolean expected) {
         Person one = persons.find(PersonId.of(first)).orElseThrow();
         Person other = persons.find(PersonId.of(second)).orElseThrow();
-        boolean related = PairingResearch.knownKin(one, other, persons);
+        boolean related = PairingV1Policy.knownKin(one, other, persons);
         System.out.printf(Locale.ROOT, "%-36s %-10s %s%n", relationship, related ? "yes" : "no",
                 related ? "refused as KNOWN_KIN" : "permitted as far as kinship can tell");
         if (related != expected) {

@@ -35,8 +35,9 @@ import org.junit.jupiter.api.Test;
  * between two autosaves. If a save interval changes one person, then a format that rewrites the whole
  * world pays for one person's worth of truth with a million people's worth of bytes, and the
  * amplification is the whole architecture. So this harness registers the same six subsystems the
- * server registers — the five daily ones plus {@code fertility}, which finds no candidate in this
- * fixture and therefore changes no record — restores one realistic fixture per size, and for each
+ * server registers — the five daily ones plus the three registered rules, none of which is due on any
+ * tick this harness works on (a 30-day or annual boundary is not among them) and which therefore change
+ * no record — restores one realistic fixture per size, and for each
  * workload counts how many <i>records</i> differ by family afterwards — persons, households,
  * buildings, settlements and appended history facts.
  *
@@ -237,7 +238,7 @@ class MeasureDirtyStateCostTest {
         WorldSimulation simulation = new WorldSimulation(context, List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(), new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem(),
-                new FertilitySubsystem(), new MortalitySubsystem()));
+                new PairingSubsystem(), new FertilitySubsystem(), new MortalitySubsystem()));
         simulation.restoreTick(tick);
         return simulation;
     }

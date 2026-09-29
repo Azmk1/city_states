@@ -6,9 +6,9 @@ import com.citystates.simulation.demography.FertilityV1Policy.NotEligible;
 import com.citystates.simulation.household.Household;
 import com.citystates.simulation.household.HouseholdId;
 import com.citystates.simulation.person.BiologicalSex;
+import com.citystates.simulation.person.PairingSubsystem;
 import com.citystates.simulation.person.Person;
 import com.citystates.simulation.person.PersonId;
-import com.citystates.simulation.settlement.HouseholdConsumptionSubsystem;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -84,8 +84,16 @@ public final class FertilitySubsystem implements Subsystem {
      * in non-decreasing order, so a rule with no ordering requirement still has to be given a number
      * that lets it sit in the list it is registered in. It is the same arithmetic
      * {@code HouseholdConsumptionSubsystem} does, one step further along.
+     *
+     * <p><b>Pairing V1 was inserted immediately before this rule, and that moved this number by one
+     * without changing any relationship it had.</b> The reason is stated there and not here: pairing
+     * commits inside its own tick, so its position decides whether a pair formed at a shared boundary
+     * is visible to this rule at that same boundary, and the chain is now household-consumption →
+     * pairing → fertility → mortality. Only the relative order is meaningful and it is checked at
+     * construction; nothing persisted and nothing measured depends on the absolute value. See
+     * {@code docs/adr/0053-pairing-v1-policy.md}.
      */
-    public static final int ORDER = HouseholdConsumptionSubsystem.ORDER + 1;
+    public static final int ORDER = PairingSubsystem.ORDER + 1;
 
     @Override
     public String id() {

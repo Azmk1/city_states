@@ -440,7 +440,7 @@ class SimulationCommandsTest {
                 ServerSimulation.productionSubsystems();
 
         assertEquals(List.of("subsistence-drift", "building-construction", "work-routine",
-                "food-production", "household-consumption", "fertility", "mortality"),
+                "food-production", "household-consumption", "pairing", "fertility", "mortality"),
                 registered.stream().map(com.citystates.simulation.Subsystem::id).toList(),
                 "the set a server runs, in dispatch order");
 

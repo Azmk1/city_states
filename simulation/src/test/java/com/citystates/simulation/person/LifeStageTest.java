@@ -342,10 +342,12 @@ class LifeStageTest {
         List<String> registered = productionSubsystems().stream().map(Subsystem::id).toList();
 
         assertEquals(List.of("subsistence-drift", "building-construction", "work-routine",
-                "food-production", "household-consumption", "fertility", "mortality"), registered,
+                "food-production", "household-consumption", "pairing", "fertility", "mortality"),
+                registered,
                 "the registered set is every subsystem the server registers, in order — the five A2"
-                        + " wrote this test against plus the two demographic rules, so the claim is"
-                        + " made about what ships rather than about what existed at the time");
+                        + " wrote this test against, the two demographic rules and the pairing rule, so"
+                        + " the claim is made about what ships rather than about what existed at the"
+                        + " time");
         for (String id : registered) {
             assertFalse(id.contains("stage") || id.contains("life-stage"),
                     "no subsystem exists to update a stage: " + id);
@@ -371,7 +373,7 @@ class LifeStageTest {
     private static List<Subsystem> productionSubsystems() {
         return List.of(new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new HouseholdConsumptionSubsystem(), new PairingSubsystem(), new FertilitySubsystem(),
                 new MortalitySubsystem());
     }
 

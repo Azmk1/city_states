@@ -144,7 +144,9 @@ predates the record; the pool is the settlement rather than the household becaus
 descendants is a household of siblings; and the two measurements that shape the campaign are that one
 pair costs the world once (**22.4 s for a hundred links at the target scale**) and that a formed pair
 which does not share a household **cannot conceive** — **research; no production rule, subsystem,
-schema change or history fact, and the rule that decided it is a harness-only hypothesis**) ·
+schema change or history fact, and the rule that decided it was a harness-only hypothesis when the
+record was written** — the rule [0053](adr/0053-pairing-v1-policy.md) built keeps every one of these
+decisions) ·
 [0052](adr/0052-batched-canonical-pair-commit.md) (**a window of pairs is one canonical commit, and the
 single pair is a batch of one**: one relationship semantics rather than two, so the existing exception,
 message and return value survive; `PairFormation` canonicalises orientation in its own constructor;
@@ -154,7 +156,20 @@ commit enforces existence and exclusivity and **nothing else** — six policy-re
 with their child among them, are asserted to commit — and it writes no history, no household, no
 settlement and no identity; 22.71 s → **21.90 ms** for a thousand pairs at 100,000 identities and
 24.14 s → **190 ms** for a hundred at a million, with a flat envelope at the target scale —
-**implemented and measured, called only by the operator command and the harnesses**) · the
+**implemented and measured, called by the pairing rule below and the operator command**) ·
+[0053](adr/0053-pairing-v1-policy.md) (**Pairing V1 is one flat 50-in-1,000 annual hazard per
+candidate pair in one settlement, and it decides while B1.2's transaction mutates**: the pool is the
+settlement, because a household of descendants is a household of siblings; eligibility is living, same
+settlement, no canonical spouse — **a dead partner still occupies the relation** — a recorded age of at
+least sixteen with **no ceiling**, one `MALE` and one `FEMALE`, and no recorded kinship within four
+generations, including **first cousins** both ways round; the matcher is one pass per settlement in
+creation order with one pending person, nothing iterated from a hash map and one chance a window, and
+the draw is addressed by the boundary and the pair's own identity, so orientation and restart cannot
+reach it; the rate is the **lowest measured rate that keeps a pair alive to year 100**, and 10% is
+rejected for a figure the criterion does not ask about; one annual window costs **280.3 ms** at a
+million identities and the shared demographic boundary is ~0.9–1.0 s with or without it; and every seed
+ends a century holding pairs **whose partners were both born after the world began**, with no
+equilibrium claimed and co-residence left to B2 — **implemented, tested, measured and registered**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -176,19 +191,24 @@ per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**
-→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched) and
-[B1.2 as built](ROADMAP-II.md#b12-as-built) — pairing **was researched first and its mechanism is now
-built**: [ADR-0051](adr/0051-pairing-from-a-cause.md) decides what may cause a pair and finds the model
-cannot yet say that a pair has *ended*, and [ADR-0052](adr/0052-batched-canonical-pair-commit.md) is the
-commit that forms a whole window of them in one rebuild — **no pairing rule is registered, no
-subsystem, no cadence and no rate**, so nothing pairs anyone on its own; household
-formation, splitting and dissolution are still B2's and still **not authorized** ·
-[SIMULATION.md §Household](SIMULATION.md#household) · [§Kinship](SIMULATION.md#kinship) ·
+→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched),
+[B1.2 as built](ROADMAP-II.md#b12-as-built) and [B1.3 as built](ROADMAP-II.md#b13-as-built) — pairing
+**was researched first, its mechanism was built second and the rule is now registered**:
+[ADR-0051](adr/0051-pairing-from-a-cause.md) decides what may cause a pair and finds the model cannot yet
+say that a pair has *ended*; [ADR-0052](adr/0052-batched-canonical-pair-commit.md) is the commit that
+forms a whole window of them in one rebuild; and [ADR-0053](adr/0053-pairing-v1-policy.md) is the annual
+rule that chooses them — **a pair may form autonomously now, in one settlement, once a life, and there is
+still no way to say one has ended**, which is B1.4's and the next slice. Household formation, splitting
+and dissolution are still B2's and still **not authorized**, and a pair formed by the rule is
+cross-household and therefore not yet able to conceive ·
+[SIMULATION.md §`pairing`](SIMULATION.md#pairing--every-twelve-thirty-day-windows) ·
+[§Household](SIMULATION.md#household) · [§Kinship](SIMULATION.md#kinship) ·
 [OWNERSHIP.md](OWNERSHIP.md#households-and-kinship) ·
 [ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md),
-[0052](adr/0052-batched-canonical-pair-commit.md) ·
-`HouseholdsTest`, `KinshipTest`, `BirthTest`, `BatchedPairCommitTest`; `MeasureKinshipCostTest`, and for
-the pairing work `MeasurePairingCostTest` and `MeasurePairingContinuityTest`.
+[0052](adr/0052-batched-canonical-pair-commit.md), [0053](adr/0053-pairing-v1-policy.md) ·
+`HouseholdsTest`, `KinshipTest`, `BirthTest`, `BatchedPairCommitTest`, `PairingV1Test`,
+`PairingV1CompositionTest`; `MeasureKinshipCostTest`, and for the pairing work `MeasurePairingCostTest`,
+`MeasurePairingRateTest`, `MeasurePairingPolicyCostTest` and `MeasurePairingContinuityTest`.
 
 **Working on food, resources, shortage or food security.**
 → [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§Resources](SIMULATION.md#resources) ·

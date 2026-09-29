@@ -348,6 +348,108 @@ class MeasureDecadeAtTargetScaleTest {
         assertTrueOrFail(livingAtTheBoundary > 0L, "the boundary passed no living people");
     }
 
+    /**
+     * A decade at the target scale with the <b>pairing rule registered</b>, which is a run nothing had
+     * made before B1.3.
+     *
+     * <p><b>Why it is separate from the gate decade above.</b> That decade is run with the two
+     * demographic rules because it is Campaign A's instrument and A6.5's gate is judged on it; adding a
+     * third rule to it would not be a re-measurement, it would be a different world wearing the gate's
+     * name. And the production-composition test above runs <i>one thirty-day window</i>, on which
+     * pairing is never due — a thirty-day boundary is not an annual one — so its "whole world" column
+     * is not evidence about this rule at all. Between them, nothing had measured a decade with the rule
+     * registered, and this is that measurement.
+     *
+     * <p><b>The assertions are what stop it from being a lie.</b> The fixture has to present the rule
+     * with candidates at all — asserted by asking the production `evaluate` on a throwaway copy of the
+     * same fixture, which is the same guard three earlier fixtures failed — and the decade has to
+     * actually form pairs, because a decade reported as "pairing registered, no cost" would otherwise be
+     * indistinguishable from a decade in which nobody was ever eligible.
+     *
+     * <p><b>Why the decade itself runs the rule alone.</b> The full production composition pays a target
+     * scale's ordinary day — 412 ms, measured above — 3,660 times, which is twenty-five minutes of wall
+     * clock for one harness, and that cost belongs to the daily rules rather than to this one. So the
+     * decade is run with the pairing rule registered and nothing else: what it measures is the rule's
+     * own decade (ten annual boundaries, pairs formed, cost, and the structural claim that it moved no
+     * count, wrote no fact and killed nobody), and the probe above is what says the fixture was not
+     * empty. The three-rule shared boundary is the cost harness's job, at one boundary rather than
+     * three thousand six hundred and sixty.
+     */
+    @Test
+    void aDecadeWithPairingRegisteredFormsPairsAndReportsWhatTheyCost() {
+        IdentityScaleFixture.Lists lists =
+                IdentityScaleFixture.demographic(TARGET_IDENTITIES, START_TICK);
+
+        // The rule's own report at the first annual boundary after the run starts, on a throwaway copy
+        // of the same fixture: what it was given to work with, before a decade of it is timed.
+        long firstPairingBoundary = (START_TICK / PairingV1Policy.EVALUATION_WINDOW_TICKS + 1L)
+                * PairingV1Policy.EVALUATION_WINDOW_TICKS;
+        long probeStart = System.nanoTime();
+        PairingSubsystem.Evaluation probe = PairingSubsystem.evaluate(
+                IdentityScaleFixture.world(lists).persons(),
+                new SimulationRandom(IdentityScaleFixture.SEED), firstPairingBoundary);
+        long probeNanos = System.nanoTime() - probeStart;
+
+        IdentityScaleFixture.World world = IdentityScaleFixture.world(lists);
+        WorldSimulation simulation = new WorldSimulation(contextFor(world, START_TICK - WINDOW_TICKS),
+                List.of(new PairingSubsystem()));
+        long pairsAtStart = pairCensus(simulation, START_TICK).pairs();
+        long livingAtStart = livingCount(simulation);
+        int factsAtStart = simulation.history().size();
+
+        long start = System.nanoTime();
+        Decade decade = runDecade(simulation, 0, WINDOWS, factsAtStart);
+        long runNanos = System.nanoTime() - start;
+        long pairsAtEnd = pairCensus(simulation, START_TICK + DECADE_TICKS).pairs();
+        Spread boundaries = spread(decade.windowBoundaryNanos());
+        long formed = pairsAtEnd - pairsAtStart;
+
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.3: a decade at the target scale with the pairing rule registered ===%n"
+                        + "the rule's own first annual boundary on this fixture, through the whole"
+                        + " production composition: %,d visited, %,d eligible, %,d candidates, %,d pairs"
+                        + " committed, %.0f ms (its own fixture, so the decade below is untouched by it)%n"
+                        + "the decade the rule is registered for: %,d windows, %,d ticks, %,d annual"
+                        + " boundaries crossed%n"
+                        + "  living %,d to %,d; identities %,d to %,d; history %,d to %,d facts%n"
+                        + "  pairs %,d to %,d — %,d formed by this rule%n"
+                        + "  annual boundaries (%d): min %.1f, median %.1f, p95 %.1f, max %.1f ms, mean"
+                        + " %.1f%n"
+                        + "  thirty-day boundaries (%d): max %.3f ms%n"
+                        + "  quiet ticks: %.3f ns each, %.1f s in total%n"
+                        + "  server-thread time for the whole decade: %.1f s, amortised %.3f us per tick%n%n",
+                probe.visited(), probe.eligible(), probe.candidates(), probe.committed(),
+                probeNanos / 1e6, decade.windows(), decade.ticks(),
+                decade.windows() * WINDOW_TICKS / PairingV1Policy.EVALUATION_WINDOW_TICKS, livingAtStart,
+                livingCount(simulation), TARGET_IDENTITIES, simulation.persons().size(), factsAtStart,
+                simulation.history().size(), pairsAtStart, pairsAtEnd, formed,
+                decade.windowBoundaryNanos().length, boundaries.min() / 1e6, boundaries.median() / 1e6,
+                boundaries.p95() / 1e6, boundaries.max() / 1e6, boundaries.mean() / 1e6,
+                decade.dayBoundaryNanos().length, spread(decade.dayBoundaryNanos()).max() / 1e6,
+                decade.quietNanos() / (double) decade.ticks(), decade.quietNanos() / 1e9,
+                runNanos / 1e9, runNanos / (double) decade.ticks() / 1e3);
+
+        assertTrueOrFail(probe.candidates() > 0L,
+                "the decade fixture presented the pairing rule with no candidate pair at all, so this"
+                        + " run would report the cost of a rule that never had anybody to pair: "
+                        + probe.eligible() + " eligible of " + probe.visited() + " visited");
+        assertTrueOrFail(probe.committed() > 0L,
+                "the rule's own first window on this fixture committed nothing");
+        assertTrueOrFail(formed > 0L,
+                "a decade with the pairing rule registered formed no pair, which would make every"
+                        + " figure below a measurement of a world where nobody was ever eligible");
+        assertTrueOrFail(boundaries.max() > 0L, "no boundary was timed");
+        assertTrueOrFail(simulation.persons().size() == TARGET_IDENTITIES,
+                "pairing allocated an identity: " + TARGET_IDENTITIES + " identities became "
+                        + simulation.persons().size());
+        assertTrueOrFail(livingCount(simulation) == livingAtStart,
+                "pairing changed who is alive: " + livingAtStart + " living became "
+                        + livingCount(simulation));
+        assertTrueOrFail(simulation.history().size() == factsAtStart,
+                "pairing wrote history: " + factsAtStart + " facts became "
+                        + simulation.history().size());
+    }
+
     // --- the run -----------------------------------------------------------------------------------
 
     /**
@@ -487,11 +589,11 @@ class MeasureDecadeAtTargetScaleTest {
         List<Subsystem> composition = List.of(
                 new SubsistenceDriftSubsystem(), new ConstructionSubsystem(),
                 new WorkRoutineSubsystem(), new FoodProductionSubsystem(),
-                new HouseholdConsumptionSubsystem(), new FertilitySubsystem(),
+                new HouseholdConsumptionSubsystem(), new PairingSubsystem(), new FertilitySubsystem(),
                 new MortalitySubsystem());
         List<String> ids = composition.stream().map(Subsystem::id).toList();
         List<String> expected = List.of("subsistence-drift", "building-construction", "work-routine",
-                "food-production", "household-consumption", "fertility", "mortality");
+                "food-production", "household-consumption", "pairing", "fertility", "mortality");
         if (!ids.equals(expected)) {
             throw new AssertionError("the production composition this harness runs is " + ids
                     + " but the server registers " + expected
@@ -598,6 +700,17 @@ class MeasureDecadeAtTargetScaleTest {
 
     /** Pairs, and the pairs the frozen rule would actually consider, at one boundary. */
     private record PairCensus(long pairs, long eligible, long sharedHousehold) {
+    }
+
+    /** How many of the world's people are alive at this instant. */
+    private static long livingCount(WorldSimulation simulation) {
+        long living = 0L;
+        for (Person person : simulation.persons().all()) {
+            if (person.alive()) {
+                living++;
+            }
+        }
+        return living;
     }
 
     /**

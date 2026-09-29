@@ -59,8 +59,8 @@ from `HumanTime.DAYS_PER_YEAR`, that age and fertility's own window constant. Se
 **A restored clock never repeats or skips, and the epoch is the same rule from the other side.**
 `restoreTick(t)` means the next processed tick is `t + 1`, and the epoch is a multiple of the window
 both demographic rules dispatch on, so the first tick a fresh world runs is the boundary *plus one*:
-**a fresh world's first tick is not a fertility or mortality opportunity**, and no subsystem
-special-cases it. A recorder declaring the same cadence observes exactly what the two rules do.
+**a fresh world's first tick is not a fertility, mortality or pairing opportunity**, and no subsystem
+special-cases it. A recorder declaring the same cadence observes exactly what the three rules do.
 
 **How a genuinely new world begins, and how it is told apart from an empty one.**
 `SimulationData.fresh()` is tick `0`, the default seed and **five empty lists**, and it keeps meaning
@@ -94,9 +94,10 @@ rather than a life.
 
 ## Subsystems
 
-Seven exist — the ones below, the daily `work-routine` described with the person it moves, and the two
+Eight exist — the ones below, the daily `work-routine` described with the person it moves, the two
 demographic rules `fertility` and `mortality`, described last because they are the only two that change
-who is in the world.
+who is in the world, and `pairing`, described with them because it is the only one that changes **who is
+a couple**.
 Each is a deterministic function of state, seed and tick, and each declares its own cadence.
 
 ### The seam, and what is registered on it
@@ -131,11 +132,17 @@ Randomness is
 `draw(bound, stream, subjectId)` at the current tick — `SimulationRandom`'s existing address, so no
 cursor exists to restart and the order a rule visits people in cannot reach a number.
 
-**Two rules are registered, and there is no framework around them.** There is no `DemographicSubsystem`, no
-coordinator, no rule registry, no policy DSL and no index: `fertility` and `mortality` are ordinary
-subsystems with their own ids, their own `intervalTicks()` and their own places in the boundary, and
-they reach the world through the seam like any other rules would. A world with no candidate pair still
-does a full population pass every thirty days and decides nothing.
+**Two rules are registered on the seam, and there is no framework around them.** There is no
+`DemographicSubsystem`, no coordinator, no rule registry, no policy DSL and no index: `fertility` and
+`mortality` are ordinary subsystems with their own ids, their own `intervalTicks()` and their own places
+in the boundary, and they reach the world through the seam like any other rules would. A world with no
+candidate pair still does a full population pass every thirty days and decides nothing.
+
+**The pairing rule is deliberately *not* registered on the seam.** `DemographicSeam` carries
+*demographic identity transitions* — a birth, a death — and a pair is neither: it allocates no identity
+and changes no population. Its outcome is relationship-shaped, so `pairing` commits through the
+canonical relationship transaction directly ([ADR-0053](adr/0053-pairing-v1-policy.md)). A second seam
+for relationships would be the generalized infrastructure this era forbids.
 
 ### `subsistence-drift` — every ten in-game days
 
@@ -374,6 +381,72 @@ only — it creates nobody, forms no household, changes no population and record
 diagnostics print it beside food stress so an incomplete food model reads as incomplete rather than
 authoritative.
 
+### `pairing` — every twelve thirty-day windows
+
+The rule that can form a **relationship** without being told to, and the only one. On each annual
+boundary it groups the living by settlement in creation order, keeps one pending person per settlement,
+and either completes a candidate with the next eligible person or replaces them; each candidate it finds
+is decided by one addressed draw, and every pair it chooses is committed in **one** call to
+`Persons.establishSpousesBatch` — the canonical pair transaction, which is the only operation that
+writes a spouse link. The subsystem mutates nothing itself: no person, no household, no settlement, no
+count, no history.
+
+```java
+PairingV1Policy.WINDOWS_PER_YEAR              12      the cadence, in demographic windows
+PairingV1Policy.MINIMUM_PAIRING_AGE_YEARS     16      `LifeStage.ADULTHOOD_YEARS`, inclusive, no ceiling
+PairingV1Policy.KNOWN_KIN_GENERATIONS         4       upward hops the kinship check will take
+PairingV1Policy.PAIRING_DENOMINATOR           1,000   the hazard's denominator
+PairingV1Policy.PAIRING_HAZARD_NUMERATOR      50      per candidate pair per year, in 1,000ths
+PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
+```
+
+- **The pool is the settlement**, and that is a claim about what the model represents rather than about
+  people: a formed social pair is the coarse outcome of compatible conditions in one represented social
+  environment. Nothing about attraction, courtship, consent, status, custom, distance, chunks, entities
+  or players is read, because none of it exists. A household of descendants is a household of siblings,
+  so the household was rejected as the pool by [ADR-0051](adr/0051-pairing-from-a-cause.md).
+- **Eligibility is a closed list**: both alive, the same settlement, neither already holding a canonical
+  spouse, a recorded birth time, age at least sixteen with **no ceiling**, one `MALE` and one `FEMALE`
+  in either order, and no recorded kinship within four generations. Not read: name, occupation,
+  household, location, food, resources, buildings, capacity, projection state, or anybody's opinion.
+- **A widow or widower is paired and stays paired.** A canonical link outlives its partner and the model
+  cannot say a pair has *ended*, so a survivor is not available and there is **no branch that frees
+  them**. That is the deliberate V1 limitation and it is B1.4's question
+  ([ADR-0053](adr/0053-pairing-v1-policy.md) §15).
+- **Kinship is the intersection of two bounded ancestor lists** — not a genealogy engine: no descendant
+  index, no closure cache, no graph. It excludes parents and children, siblings and half-siblings,
+  grandparents, great-grandparents, aunts or uncles with nieces or nephews, and **first cousins**, and
+  it is symmetric. Unknown ancestry means *no prohibited recorded kinship was found* and is never
+  reported as "unrelated".
+- **One pass, creation order, one pending person, one chance a window.** The limitations are stated:
+  creation order is not a social claim, so a person whose neighbour is incompatible is passed over
+  rather than searching on; and a candidate whose draw fails consumes both endpoints, so nobody receives
+  a second stochastic opportunity in one annual window.
+- **The draw is addressed, and the address is the pair.** One dedicated stream, the boundary tick and
+  the pair's own lower id — which identifies the pair exactly because this rule never gives anybody a
+  second one. Orientation cannot reach it (`Candidate` canonicalises in its own constructor) and neither
+  can a traversal position, a pool index, a hash iteration order or a mutable cursor, because none of
+  those is read.
+- **The year is twelve windows = 360 model days**, not the 365 `HumanTime.DAYS_PER_YEAR` defines, and the
+  reason is the grid: 365 days does not divide the 30-day demographic boundary and would drift from it
+  every year. The two must not be confused.
+- **The hazard is one flat number**, `50/1,000` per candidate per year, chosen by a sweep of this rule
+  ([ADR-0053](adr/0053-pairing-v1-policy.md) §11). It is a City States baseline parameter and not a
+  marriage rate, and no output of this rule is a finding about a human population.
+- **It writes no history, no household, no settlement and no identity.** No `PairFormed`, no `Marriage`,
+  no `RelationshipStarted`; nobody moved, merged or created; nothing allocated. Whether a pair formation
+  is ever a fact belongs beside the relationship-lifecycle question in B1.4.
+- **The pair it forms may not be able to conceive.** Fertility V1 needs a shared household, this rule
+  creates none, and so a pair formed here is a relationship and not yet a reproductive unit. That is
+  correct and it is Campaign B's **B2** that changes it.
+- **One annual window at a million identities costs 280–292 ms** (4,648 pairs committed, one rebuild of
+  the people), and the boundary it shares with fertility and mortality is **993–1,030 ms** on a running
+  world — 1,326 ms when each rule is measured in isolation on its own fixture, where pairing alone is
+  322 ms, fertility 674 ms and mortality 430 ms. The window therefore holds **three** publications rather
+  than two, they are **not merged**, and the result is recorded as accepted debt against Campaign A's 1 s
+  trigger rather than as something this slice hid. See
+  [PERFORMANCE.md](PERFORMANCE.md#measured-one-pairing-year-end-to-end).
+
 ### `fertility` — every thirty days
 
 The one registered rule that can make a person exist. On each 30-day boundary it walks the people in
@@ -391,9 +464,12 @@ FertilityV1Policy.BASE_HAZARD_NUMERATOR       50      in BASE_HAZARD_DENOMINATOR
 
 - **The candidate is an existing canonical pair**, and the pair's identity is the endpoint carrying the
   canonical link — which is the lower id by construction, because `Person` refuses a link that is not a
-  higher id. A4 **forms no pairs**: household formation and splitting are Campaign B's, so a world
-  whose fixed pairs age out eventually stops producing children. That end state is specified and
-  asserted, not a bug.
+  higher id. This rule still **forms no pairs**: [`pairing`](#pairing--every-twelve-thirty-day-windows)
+  does, and when it did not, a world whose fixed pairs aged out stopped producing children — the end
+  state A4 specified and asserted. With pairing registered the world keeps producing them, and the pairs
+  it forms are candidates here **only when they already share a household**, which pairing never creates.
+  A century measured on the production composition ends with live pairs and no fertility-eligible pair:
+  co-residence, not the hazard, is what limits reproduction ([ADR-0053](adr/0053-pairing-v1-policy.md) §14).
 - **Eligibility is a closed list**: both alive, both with a known age inside `[16, 45)`, biology the
   model can read as one `MALE` and one `FEMALE` in either order, one shared household, and no child
   younger than 730 days. Not read: occupation, location, food, capacity, buildings, projection state,
@@ -957,10 +1033,11 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   transition.
 - **Kinship is state, not history.** No fact is recorded for a parent assignment or a spouse pair:
   ordinary state movement is exactly what [History](#history) does not log.
-- **Nothing ticks it.** No subsystem reads kinship, and the pair commit's only caller is the operator
-  command's own single-pair path (`Roadmap II / Campaign B`'s B1.3 is the rule that will call it, and it
-  is not authorized yet), so its whole cost is the operator commands, the one-pass load validation and
-  the lookups an inspection makes
+- **Two things read it.** [`pairing`](#pairing--every-twelve-thirty-day-windows) reads parents to decide
+  whether two people are kin, and reads and writes the canonical spouse link through the pair commit — it
+  is the commit's only automatic caller and the operator command's single-pair path is the other. So its
+  cost is the operator commands, one annual pairing window and the one-pass load validation, plus the
+  lookups an inspection makes
   ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).
 
 ## Birth

@@ -53,7 +53,7 @@ class MeasureIdentityDailyCostTest {
     /** The production set, in dispatch order: the same list {@code ServerSimulation} registers. */
     private static final List<String> PRODUCTION_SUBSYSTEMS = List.of(
             "subsistence-drift", "building-construction", "work-routine", "food-production",
-            "household-consumption", FertilitySubsystem.ID, MortalitySubsystem.ID);
+            "household-consumption", PairingSubsystem.ID, FertilitySubsystem.ID, MortalitySubsystem.ID);
 
     /**
      * A quiet round must not cross a cadence boundary, or it stops being quiet: the construction
@@ -235,7 +235,7 @@ class MeasureIdentityDailyCostTest {
                 new SubsistenceDriftSubsystem(),
                 new ConstructionSubsystem(), new WorkRoutineSubsystem(),
                 new FoodProductionSubsystem(), new HouseholdConsumptionSubsystem(),
-                new FertilitySubsystem(), new MortalitySubsystem()));
+                new PairingSubsystem(), new FertilitySubsystem(), new MortalitySubsystem()));
         assertEquals(PRODUCTION_SUBSYSTEMS, simulation.subsystemIds(),
                 "the harness measures the production subsystem set, not a subset of it");
         simulation.restoreTick(tick);
