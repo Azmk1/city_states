@@ -858,37 +858,205 @@ public final class Persons {
 
     /**
      * Establishes one exclusive spouse pair, storing one canonical link on the lower-id endpoint.
+     *
+     * <p><b>This is the batched commit with a list of one.</b> There is one relationship rule in this
+     * class, not a single-pair rule and a window rule that have to be kept saying the same thing: this
+     * method states its request, takes the one outcome and unwraps it, throwing exactly the exception
+     * it always threw when the pair cannot be established and returning exactly the record it always
+     * returned when it can. A second implementation of the same validation is how two entry shapes
+     * start disagreeing about who is already paired
+     * ({@code docs/adr/0052-batched-canonical-pair-commit.md}).
+     *
+     * @return the updated canonical endpoint: the lower-id member of the new pair, whose record holds
+     *     the link
+     * @throws IllegalArgumentException if either id names no person, if both name the same person, or
+     *     if either person already holds a canonical spouse
      */
     public Person establishSpouse(PersonId firstId, PersonId secondId) {
         Objects.requireNonNull(firstId, "firstId");
         Objects.requireNonNull(secondId, "secondId");
-        Person first = require(firstId);
-        Person second = require(secondId);
-        if (firstId.equals(secondId)) {
-            throw new IllegalArgumentException("person " + firstId.value() + " cannot be their own spouse");
-        }
-        Optional<PersonId> firstSpouse = spouseOf(firstId);
-        Optional<PersonId> secondSpouse = spouseOf(secondId);
-        if (firstSpouse.isPresent() || secondSpouse.isPresent()) {
+        PairFormation pair = new PairFormation(firstId, secondId);
+        PairOutcome outcome = establishSpousesBatch(List.of(pair)).get(0);
+        if (!outcome.committed()) {
             throw new IllegalArgumentException("a person in a spouse pair cannot be assigned a second spouse"
-                    + " (person " + firstId.value() + ": " + describe(firstSpouse)
-                    + ", person " + secondId.value() + ": " + describe(secondSpouse) + ")");
+                    + " (person " + firstId.value() + ": " + describe(spouseOf(firstId))
+                    + ", person " + secondId.value() + ": " + describe(spouseOf(secondId)) + ")");
         }
-        Person canonical = firstId.value() < secondId.value() ? first : second;
-        PersonId spouse = firstId.value() < secondId.value() ? secondId : firstId;
-        Person updated = canonical.withCanonicalSpouse(spouse);
+        return require(pair.first());
+    }
+
+    /**
+     * Establishes a whole window of canonical spouse pairs in <b>one</b> commit, with one outcome per
+     * request.
+     *
+     * <p><b>Why this exists.</b> A pairing rule proposes pairs <i>together</i> — one evaluation of a
+     * settlement's compatible strangers produces dozens of them — and one pair is one canonical link,
+     * which replaces this collection's lookup map, its creation-ordered list and its derived spouse
+     * index. Paying that per pair is the same product this collection has already refused twice:
+     * measured at a million identities, one pair costs 224 ms and a hundred pairs one at a time cost
+     * 22.4 s, against 322 ms for the same hundred links staged into a single rebuild
+     * ({@code docs/PERFORMANCE.md}). This method is that single rebuild, as a real domain operation
+     * with the real validation rather than as an import-shaped shortcut
+     * ({@code docs/adr/0052-batched-canonical-pair-commit.md}).
+     *
+     * <p><b>One rule, one outcome vocabulary.</b> Every request is judged by the same two conditions a
+     * lone {@link #establishSpouse} always had — both people exist, they are not the same person, and
+     * neither already holds a canonical spouse — and nothing else. There is no age here, no biological
+     * compatibility, no settlement, no household, no kinship depth and no probability: whether a pair
+     * is a <i>good</i> pair is a rule's question, and a transaction that absorbed one rule's candidate
+     * conditions could not serve an import, an operator or a later culture
+     * ({@code docs/adr/0015-kinship.md}). A canonical spouse pair is a stated relationship, not a
+     * reproductive capacity, and this method stores what it is given.
+     *
+     * <p><b>Sequential, in input order.</b> Each request is judged against the world as it was before
+     * the call <i>plus the pairs this call has already accepted</i>. So {@code (A,B), (B,C)} commits the
+     * first and refuses the second — B is paired by the time the second is judged — and
+     * {@code (A,B), (A,B)} commits once rather than twice, because a pair the batch has formed is not a
+     * pair the world can form again. Requests are never reordered and never sorted: input order is the
+     * order the caller's rule decided, and the outcomes come back in that same order, one per request.
+     *
+     * <p><b>Orientation cannot matter.</b> {@link PairFormation} canonicalises itself in its own
+     * constructor, so {@code (10,20)} and {@code (20,10)} are the same object and the same request; the
+     * stored link goes on the lower id, exactly as it always has, and the higher endpoint is answered
+     * from the derived index that is rebuilt in the same commit.
+     *
+     * <p><b>All-or-nothing for defects, per-request for conflicts.</b> The two are different things
+     * and are treated differently. A request naming a person who does not exist, or naming one person
+     * twice, is a defect in the caller: it throws the same exception the single-pair path throws, and
+     * because every check runs before anything is written, <i>no</i> pair from that call is committed.
+     * A request for a person who is already paired is not a defect — a window of pair proposals can
+     * legitimately contain two that want the same person — so it is reported as a refusal while the
+     * rest of the batch commits.
+     *
+     * <p><b>What it does not touch.</b> No identity is allocated: a relationship creates no person, so
+     * the id counter is not read here and a refused or empty call consumes nothing. No household, no
+     * settlement, no history and no projection is written — a pair may live together or not, and
+     * pairing and co-residence are separate questions owned by separate slices.
+     *
+     * <p><b>One rebuild however many pairs.</b> Every accepted pair is staged into one copy of the
+     * lookup map, one copy of the derived index, and one rebuild of the creation-ordered list — the
+     * records are final before either snapshot is replaced, so a structural failure cannot leave half a
+     * window paired.
+     *
+     * @param requests the pairs to establish, in the order the caller decided them
+     * @return one outcome per request, in the same order
+     * @throws IllegalArgumentException if a request is null, names a person who does not exist, or
+     *     names the same person twice; nothing is committed and no identity is consumed
+     */
+    public List<PairOutcome> establishSpousesBatch(List<PairFormation> requests) {
+        Objects.requireNonNull(requests, "requests");
+        if (requests.isEmpty()) {
+            return List.of();
+        }
+
+        // Stage 1: judge. Every check that can decline runs here, over the whole list, against the
+        // world plus what this batch has already accepted — and nothing is written.
+        List<PairOutcome> outcomes = new ArrayList<>(requests.size());
+        List<PairFormation> formed = new ArrayList<>();
+        Set<PersonId> pairedHere = new HashSet<>();
+        for (PairFormation request : requests) {
+            Objects.requireNonNull(request, "request");
+            require(request.first());
+            require(request.second());
+            if (request.first().equals(request.second())) {
+                throw new IllegalArgumentException("person " + request.first().value()
+                        + " cannot be their own spouse");
+            }
+            boolean taken = spouseOf(request.first()).isPresent() || pairedHere.contains(request.first())
+                    || spouseOf(request.second()).isPresent() || pairedHere.contains(request.second());
+            if (taken) {
+                outcomes.add(new PairOutcome(request, Optional.of(PairRefusal.ALREADY_PAIRED)));
+                continue;
+            }
+            pairedHere.add(request.first());
+            pairedHere.add(request.second());
+            formed.add(request);
+            outcomes.add(new PairOutcome(request, Optional.empty()));
+        }
+        if (formed.isEmpty()) {
+            return List.copyOf(outcomes);
+        }
+
+        // Stage 2 and 3: build every final record, then publish once. Only the lower-id endpoint of
+        // each accepted pair is rewritten, and no person can appear in two accepted pairs, so a person
+        // is replaced at most once here however many pairs the window holds.
         Map<PersonId, Person> updatedById = new LinkedHashMap<>(byId);
-        updatedById.put(updated.id(), updated);
+        Map<PersonId, PersonId> updatedSpouseOwnerById = new LinkedHashMap<>(spouseOwnerById);
+        Set<PersonId> relinked = new HashSet<>();
+        for (PairFormation formation : formed) {
+            Person canonical = updatedById.get(formation.first());
+            updatedById.put(formation.first(), canonical.withCanonicalSpouse(formation.second()));
+            updatedSpouseOwnerById.put(formation.second(), formation.first());
+            relinked.add(formation.first());
+        }
         List<Person> updatedInOrder = new ArrayList<>(ordered.size());
         for (Person existing : ordered) {
-            updatedInOrder.add(existing.id().equals(updated.id()) ? updated : existing);
+            updatedInOrder.add(relinked.contains(existing.id()) ? updatedById.get(existing.id()) : existing);
         }
-        Map<PersonId, PersonId> updatedSpouseOwnerById = new LinkedHashMap<>(spouseOwnerById);
-        updatedSpouseOwnerById.put(spouse, canonical.id());
         this.byId = immutableSnapshot(updatedById);
         this.ordered = List.copyOf(updatedInOrder);
         this.spouseOwnerById = immutableSnapshot(updatedSpouseOwnerById);
-        return updated;
+        return List.copyOf(outcomes);
+    }
+
+    /**
+     * One canonical pair a caller asks to establish.
+     *
+     * <p><b>Canonical by construction.</b> The constructor puts the lower id first, so the two
+     * orientations of the same pair are one request rather than two that have to be compared
+     * carefully; nothing downstream can depend on which way round a caller happened to state it.
+     *
+     * <p><b>This is a relationship request and nothing else.</b> There is no reason, no probability,
+     * no age, no biological sex, no settlement, no household and no source subsystem, because the
+     * canonical transaction does not read any of those and a field it does not read would be a
+     * decision smuggled past the code that owns it. A request is "establish this pair".
+     */
+    public record PairFormation(PersonId first, PersonId second) {
+
+        public PairFormation {
+            Objects.requireNonNull(first, "first");
+            Objects.requireNonNull(second, "second");
+            if (second.value() < first.value()) {
+                PersonId lower = second;
+                second = first;
+                first = lower;
+            }
+        }
+    }
+
+    /**
+     * Why one requested pair was not established.
+     *
+     * <p>One constant, deliberately: "that person is already in a pair" is one fact whether the pair
+     * came from before this call or from an earlier accepted request inside it, and two constants for
+     * the same refusal would be a distinction the world does not have.
+     */
+    public enum PairRefusal {
+
+        /** One endpoint already holds a canonical spouse, before this batch or from an earlier accepted request in it. */
+        ALREADY_PAIRED
+    }
+
+    /**
+     * What happened to one requested pair, in the order the requests were given.
+     *
+     * <p>An outcome per request rather than a list of the accepted ones, because a rule has to be able
+     * to say what happened to each pair it proposed and a window legitimately contains conflicts. It is
+     * relationship-shaped rather than a {@code DemographicOutcome}: pairing allocates no identity,
+     * changes no population and may not be a demographic transition
+     * ({@code docs/adr/0038-demographic-seam.md}).
+     */
+    public record PairOutcome(PairFormation pair, Optional<PairRefusal> refusal) {
+
+        public PairOutcome {
+            Objects.requireNonNull(pair, "pair");
+            Objects.requireNonNull(refusal, "refusal");
+        }
+
+        /** Whether this pair is now canonical truth. */
+        public boolean committed() {
+            return refusal.isEmpty();
+        }
     }
 
     /**

@@ -931,6 +931,18 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   refuses a self-parent, a duplicate parent and a third parent; `establishSpouse` refuses a
   self-spouse and a person who already has one, naming both endpoints and what each already holds.
   There is no removal, no divorce and no replacement.
+- **A window of pairs is one commit, and the single pair is a batch of one.**
+  `Persons.establishSpousesBatch` takes a list of `PairFormation` requests — each canonicalised in its own
+  constructor, so orientation cannot reach storage — and returns one `PairOutcome` per request, in input
+  order: committed, or refused because one endpoint already held a canonical spouse, whether from before
+  the call or from an earlier accepted request inside it. Every accepted link is staged into **one**
+  rebuild of the lookup map, the creation-ordered list and the derived reverse lookup. Requests are judged
+  sequentially, so a refused request consumes nobody and a duplicate is refused rather than formed twice;
+  a request naming a person who does not exist, or naming one person twice, throws and commits **none** of
+  the window. `establishSpouse` is that call with a list of one, which is why there is one validation here
+  and not two. The transaction enforces existence and exclusivity and **nothing else** — age, known age,
+  biological compatibility, settlement, household and kinship are a pairing policy's conditions and not
+  the commit's ([ADR-0052](adr/0052-batched-canonical-pair-commit.md)).
 - **Cycles are refused twice.** An assignment walks the candidate parent's ancestors and rejects the
   edge that would reach the child; restore validates every stored parent edge with an iterative
   traversal, so a hand-edited file cannot introduce one either. The walk is iterative on purpose — a
@@ -945,8 +957,10 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   transition.
 - **Kinship is state, not history.** No fact is recorded for a parent assignment or a spouse pair:
   ordinary state movement is exactly what [History](#history) does not log.
-- **Nothing ticks it.** No subsystem reads kinship, so its whole cost is the operator commands, the
-  one-pass load validation and the lookups an inspection makes
+- **Nothing ticks it.** No subsystem reads kinship, and the pair commit's only caller is the operator
+  command's own single-pair path (`Roadmap II / Campaign B`'s B1.3 is the rule that will call it, and it
+  is not authorized yet), so its whole cost is the operator commands, the one-pass load validation and
+  the lookups an inspection makes
   ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).
 
 ## Birth

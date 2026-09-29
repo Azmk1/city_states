@@ -144,7 +144,17 @@ predates the record; the pool is the settlement rather than the household becaus
 descendants is a household of siblings; and the two measurements that shape the campaign are that one
 pair costs the world once (**22.4 s for a hundred links at the target scale**) and that a formed pair
 which does not share a household **cannot conceive** — **research; no production rule, subsystem,
-schema change or history fact, and the rule that decided it is a harness-only hypothesis**) · the
+schema change or history fact, and the rule that decided it is a harness-only hypothesis**) ·
+[0052](adr/0052-batched-canonical-pair-commit.md) (**a window of pairs is one canonical commit, and the
+single pair is a batch of one**: one relationship semantics rather than two, so the existing exception,
+message and return value survive; `PairFormation` canonicalises orientation in its own constructor;
+conflicts are judged sequentially in input order, so a refused request consumes nobody and a duplicate
+is refused rather than formed twice; a caller's defect throws and commits **none** of the window; the
+commit enforces existence and exclusivity and **nothing else** — six policy-refused pairings, a parent
+with their child among them, are asserted to commit — and it writes no history, no household, no
+settlement and no identity; 22.71 s → **21.90 ms** for a thousand pairs at 100,000 identities and
+24.14 s → **190 ms** for a hundred at a million, with a flat envelope at the target scale —
+**implemented and measured, called only by the operator command and the harnesses**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -166,16 +176,19 @@ per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**
-→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched) —
-pairing **was researched first and is not implemented**: [ADR-0051](adr/0051-pairing-from-a-cause.md)
-decides what may cause a pair and finds the model cannot yet say that a pair has *ended*; household
-formation, splitting and dissolution are still B2's and still **not authorized**; what exists today is
-membership and kinship storage only ·
+→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched) and
+[B1.2 as built](ROADMAP-II.md#b12-as-built) — pairing **was researched first and its mechanism is now
+built**: [ADR-0051](adr/0051-pairing-from-a-cause.md) decides what may cause a pair and finds the model
+cannot yet say that a pair has *ended*, and [ADR-0052](adr/0052-batched-canonical-pair-commit.md) is the
+commit that forms a whole window of them in one rebuild — **no pairing rule is registered, no
+subsystem, no cadence and no rate**, so nothing pairs anyone on its own; household
+formation, splitting and dissolution are still B2's and still **not authorized** ·
 [SIMULATION.md §Household](SIMULATION.md#household) · [§Kinship](SIMULATION.md#kinship) ·
 [OWNERSHIP.md](OWNERSHIP.md#households-and-kinship) ·
-[ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md) ·
-`HouseholdsTest`, `KinshipTest`, `BirthTest`; `MeasureKinshipCostTest`, and for the pairing research
-`MeasurePairingCostTest` and `MeasurePairingContinuityTest`.
+[ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md),
+[0052](adr/0052-batched-canonical-pair-commit.md) ·
+`HouseholdsTest`, `KinshipTest`, `BirthTest`, `BatchedPairCommitTest`; `MeasureKinshipCostTest`, and for
+the pairing work `MeasurePairingCostTest` and `MeasurePairingContinuityTest`.
 
 **Working on food, resources, shortage or food security.**
 → [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§Resources](SIMULATION.md#resources) ·

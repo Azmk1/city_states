@@ -274,6 +274,18 @@ truth, what each side may observe, what each side may mutate, and what neither o
   household belongs to exactly one settlement; both are refused rather than reconciled.
 - **A household may observe** its members and its home building; it may not move a person in or out,
   because no formation or dissolution rule exists.
+- **`Persons` owns the canonical pair commit, and no rule writes a spouse link itself.** A window of
+  pairs is established through `establishSpousesBatch`, which publishes every accepted link in one
+  rebuild; `establishSpouse` is that operation with one request, so there is one validation rather than
+  two. The transaction owns **existence and exclusivity** — both people exist, they are not one person,
+  and neither already holds a canonical spouse, alive or dead — and it owns the storage shape: one link,
+  on the lower id, with the reverse answer derived. It owns nothing else, deliberately: **age, known
+  age, biological compatibility, settlement, household and kinship depth are a pairing rule's candidate
+  conditions**, so no policy may push them into the commit and no commit may absorb them from a policy.
+  A pairing rule that will exist (`Roadmap II / Campaign B`'s B1.3) proposes pairs through this
+  operation; until then its only callers are the operator command's single-pair path and the harnesses.
+  A pair writes no history, moves nobody between households and allocates no identity
+  ([ADR-0052](adr/0052-batched-canonical-pair-commit.md)).
 - **Neither owns food.** A household has a demand and a food-security memory of what it was allocated;
   the settlement's ledger is what was actually spent.
 

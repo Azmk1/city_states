@@ -1028,6 +1028,19 @@ public final class WorldSimulation {
         return context.persons().establishSpouse(firstId, secondId);
     }
 
+    /**
+     * Establishes a whole window of canonical spouse pairs in one commit, one outcome per request.
+     *
+     * <p>The domain entry point for the batched canonical pair commit, and the shape a pairing rule
+     * will call: it is a thin delegation to {@link Persons#establishSpousesBatch} and adds no rule of
+     * its own, because no part of establishing a pair is a decision about a settlement, a household or
+     * the clock. It records no fact, moves nobody between households and allocates no identity
+     * ({@code docs/adr/0052-batched-canonical-pair-commit.md}).
+     */
+    public List<Persons.PairOutcome> establishSpousesBatch(List<Persons.PairFormation> pairs) {
+        return context.persons().establishSpousesBatch(pairs);
+    }
+
     /** The assigned parent ids, in their explicit order; empty for an unknown person. */
     public Optional<List<PersonId>> parentsOf(PersonId childId) {
         return context.persons().parentsOf(childId);

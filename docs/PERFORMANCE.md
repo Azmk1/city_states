@@ -3122,6 +3122,48 @@ of 182. No run here reaches an equilibrium, and none is claimed.
 | zero co-resident formed pairs at year 100 | household formation for a formed pair is a **B2** requirement, measured before B2 starts |
 | 9 of 45 living people carrying a dead partner's pair at year 100 | the relationship-state decision (**B1.4**) is a real requirement, not a nicety |
 
+## Measured: the batched pair commit, and the window it was built for
+
+Taken 2026-09-28 for `Roadmap II / Campaign B / B1.2` by `MeasurePairingCostTest`, on the machine the
+Campaign A figures were taken on (4 GB harness heap, JDK 21, Windows). **Both columns are production
+code paths**: the loop calls the canonical single-pair operation and the batch column calls
+`establishSpousesBatch`, so this is the cost of the thing that ships rather than of a stand-in. The
+B1.1 stand-in that staged links through `Persons.restore` has been replaced by the real operation, and
+the real one is cheaper than it was (190 ms against 322–457 ms for a hundred pairs at the target scale),
+because `restore` validates the whole world and this commit validates only what it touches.
+
+| Identities | Pairs | One at a time | Batched commit | Speed-up | Allocated: loop → batch |
+| --- | --- | --- | --- | --- | --- |
+| 10,000 | 1,000 | 1.04–1.12 s | **1.27–1.32 ms** | 787–881× | 1,416.9 MiB → **1.9 MiB** |
+| 100,000 | 1,000 | 19.77–22.71 s | **18.48–21.90 ms** | 1,037–1,070× | 14,428.3 MiB → **14.9 MiB** |
+| 1,000,000 | 100 | 23.38–24.14 s | **177.22–190.46 ms** | 127–132× | 14,131.4 MiB → **141.4 MiB** |
+
+Every figure is a range across the executions rather than one run, because the timings move and the
+shape does not. **k = 1 is the same code, and that is recorded rather than optimised away**: at 10,000
+identities the two have measured 0.90–3.01 ms (batch) against 0.99–4.36 ms (loop), and at a million
+187.8–342.9 ms against 310.4–342.0 ms — the difference is noise in both directions, and one canonical
+implementation is worth more than a fast path that could disagree with it.
+
+### One window's envelope at the target scale
+
+Batch only, 800,000 living people, one fixture per row built outside the timed region:
+
+| Pairs in the window | Batch | Allocated |
+| --- | --- | --- |
+| 1 | 238–274 ms | 141.3 MiB |
+| 10 | 180–302 ms | 141.3 MiB |
+| 100 | 168–292 ms | 141.4 MiB |
+| 1,000 | 175–183 ms | 141.8 MiB |
+| 10,000 | 220–288 ms | 146.5 MiB |
+
+**Hypothetical, and labelled as such**: B1.3 has chosen no rate and no cadence, so no real window size
+exists yet. What the series shows is the shape — the rebuild is the whole world and is paid **once per
+window whatever the window holds**, so ten thousand pairs add about 50 ms and 5 MiB to it and the
+marginal cost of another pair is a staged list entry. The timings vary run to run (the marginal column
+is negative at the small end because the rebuild's variance exceeds what it is measuring); the
+**allocation column is the structural evidence**, and the harness fails if a batch of ten pairs or more
+ever allocates as much as the loop does for the same window.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

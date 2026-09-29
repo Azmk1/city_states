@@ -18,12 +18,14 @@ import org.junit.jupiter.api.Test;
  * What Campaign B's two candidate mechanisms would cost: forming pairs one at a time through the
  * canonical spouse operation, and finding the pairs a settlement-local rule would consider.
  *
- * <p><b>This is the measurement that decides whether B1 needs a mechanism before it needs a policy.</b>
- * A pair is one canonical link on the lower-id endpoint, so a pairing window proposes up to <i>k</i>
- * links; if each of them rewrites the people collection the way a single {@code establishSpouse} does,
- * then a window's cost is <i>k</i> × the size of the world and the campaign has to batch before it can
- * pair. The harness measures the existing operation at three scales and puts one-pass alternatives
- * beside it, so the decision is taken on numbers rather than on the shape of the current API.
+ * <p><b>This is the measurement that decided B1 needed a mechanism before it needed a policy, and it is
+ * now the regression guard on that mechanism.</b> A pair is one canonical link on the lower-id
+ * endpoint, so a pairing window proposes up to <i>k</i> links; if each of them rewrites the people
+ * collection the way a single {@code establishSpouse} does, then a window's cost is <i>k</i> × the size
+ * of the world. B1.1 measured exactly that against a staged stand-in; B1.2 built the real commit
+ * ({@code Persons.establishSpousesBatch}) and this harness now measures the production path against the
+ * loop it replaced, at three scales, and **fails if the batch ever allocates as much as the loop does**
+ * — because the structural claim is the one that has to stay true, and wall clock is not.
  *
  * <p><b>Nothing here is a policy.</b> The rule is {@link PairingResearch}'s hypothesis and this file
  * registers no subsystem, mutates no world that outlives a measurement, and writes no production
@@ -54,15 +56,17 @@ class MeasurePairingCostTest {
     private static final int[] PAIRS_AT_1M = {1, 10, 100};
 
     @Test
-    void onePairAtATimeCostsTheWorldOncePerPair() {
+    void onePairAtATimeCostsTheWorldOncePerPairAndTheBatchCostsItOnce() {
         System.out.printf(Locale.ROOT,
-                "%n=== B1.1: forming k pairs one at a time, against one whole-collection rebuild ===%n"
+                "%n=== B1.2: forming k pairs one at a time, against the batched canonical commit ===%n"
                         + "establishSpouse writes one canonical link on the lower id and replaces the people"
-                        + " collection, its lookup and its spouse index; the alternative column stages the"
-                        + " same k links into one list and restores it once.%n%n");
-        System.out.printf(Locale.ROOT, "%10s %6s %14s %12s %12s %12s %10s %14s %10s%n", "identities",
-                "pairs", "per-pair ms", "total s", "allocated", "one-pass ms", "per pair", "speedup",
-                "links ok");
+                        + " collection, its lookup and its spouse index; establishSpousesBatch stages the"
+                        + " same k links and publishes them in ONE rebuild. Both columns are production"
+                        + " code paths now: the staged-restore stand-in B1.1 measured has been replaced by"
+                        + " the real domain operation it stood in for.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %6s %14s %12s %12s %12s %10s %10s %14s %10s%n", "identities",
+                "pairs", "per-pair ms", "total s", "allocated", "batch ms", "per pair", "speedup",
+                "batch alloc", "links ok");
 
         for (int size : SIZES) {
             for (int pairs : pairCounts(size)) {
@@ -84,36 +88,119 @@ class MeasurePairingCostTest {
                             && simulation.spouseOf(PersonId.of(pair[1])).orElseThrow().value() == pair[0]) {
                         linked++;
                     }
+                }                // The real batched commit, on an identical fixture: the same k links, staged inside
+                // the domain operation rather than by the harness.
+                IdentityScaleFixture.Lists batchedLists = IdentityScaleFixture.detailed(size, 0L);
+                IdentityScaleFixture.World batchedWorld = IdentityScaleFixture.world(batchedLists);
+                List<long[]> batchedChosen = unpairedPairs(batchedWorld, pairs);
+                WorldSimulation batchedSimulation =
+                        new WorldSimulation(contextFor(batchedWorld), List.of());
+                List<Persons.PairFormation> requests = new ArrayList<>(pairs);
+                for (long[] pair : batchedChosen) {
+                    requests.add(new Persons.PairFormation(PersonId.of(pair[0]), PersonId.of(pair[1])));
                 }
 
-                long stagedStart = System.nanoTime();
-                Persons staged = stageOneRebuild(world, chosen);
-                long stagedNanos = System.nanoTime() - stagedStart;
-                long stagedLinks = 0L;
-                for (long[] pair : chosen) {
-                    if (staged.spouseOf(PersonId.of(pair[0])).orElseThrow().value() == pair[1]) {
-                        stagedLinks++;
+                long batchAllocationBefore = allocatedBytes();
+                long batchStart = System.nanoTime();
+                List<Persons.PairOutcome> batchOutcomes =
+                        batchedSimulation.establishSpousesBatch(requests);
+                long batchNanos = System.nanoTime() - batchStart;
+                long batchAllocated = allocatedBytes() - batchAllocationBefore;
+                long batchLinks = 0L;
+                for (Persons.PairOutcome outcome : batchOutcomes) {
+                    if (outcome.committed()) {
+                        batchLinks++;
                     }
                 }
 
                 System.out.printf(Locale.ROOT,
-                        "%10d %6d %14.3f %12.2f %11sM %12.2f %10.3f %14s %10s%n", size, pairs,
-                        elapsed / 1e6 / pairs, elapsed / 1e9, mebibytes(allocated),
-                        stagedNanos / 1e6, stagedNanos / 1e6 / pairs,
-                        String.format(Locale.ROOT, "%.0fx", (double) elapsed / stagedNanos),
-                        linked + "/" + pairs + " " + stagedLinks);
-                if (linked != pairs || stagedLinks != pairs) {
+                        "%10d %6d %14.3f %12.2f %11sM %12.2f %10.3f %10s %11sM %10s%n", size, pairs,
+                        elapsed / 1e6 / pairs, elapsed / 1e9, mebibytes(allocated), batchNanos / 1e6,
+                        batchNanos / 1e6 / pairs,
+                        String.format(Locale.ROOT, "%.0fx", (double) elapsed / batchNanos),
+                        mebibytes(batchAllocated), linked + "/" + pairs + " " + batchLinks);
+                if (linked != pairs || batchLinks != pairs) {
                     throw new AssertionError("only " + linked + " of " + pairs + " pairs answer on both"
-                            + " endpoints and " + stagedLinks + " after the one-pass rebuild, so the"
+                            + " endpoints and " + batchLinks + " committed in the batch, so the two"
                             + " columns are not comparable");
+                }
+                if (pairs >= 10 && batchAllocated >= allocated) {
+                    throw new AssertionError("the batched commit allocated " + mebibytes(batchAllocated)
+                            + " MiB against " + mebibytes(allocated) + " MiB for the same " + pairs
+                            + " pairs one at a time, which is the structural claim this harness exists"
+                            + " to keep true: k pairs must not cost k whole-world rebuilds");
                 }
             }
         }
         System.out.printf(Locale.ROOT,
-                "%nThe one-pass column is a harness-local stand-in for the batch B1.2 would build: it"
-                        + " stages the same canonical links into one list and takes the real restore path"
-                        + " once, which is a lower bound on such a commit rather than an implementation of"
-                        + " one. What the comparison is for is the shape, not the constant.%n%n");
+                "%nThe batch column is the production commit, and the assertion behind it is allocation"
+                        + " rather than time: for ten pairs or more it must allocate strictly less than the"
+                        + " one-at-a-time column for the same window, which is the clock-independent form of"
+                        + " \"k pairs cost one rebuild, not k\". At k = 1 the two are the same code and the"
+                        + " difference is noise, which is recorded rather than optimised away: one canonical"
+                        + " implementation is worth more than a fast path that could disagree with it.%n%n");
+    }
+
+    /**
+     * What one annual pairing window would cost at the target scale, before any policy exists.
+     *
+     * <p><b>Hypothetical, and labelled as such.</b> B1.3 has not chosen a rate or a cadence, so no
+     * real window size is known; what this measures is the commit's own envelope — how the cost of one
+     * window grows with the number of pairs in it, so that the rule's author knows what a rate costs
+     * rather than discovering it. The one-at-a-time column is deliberately not run here: a thousand
+     * pairs that way is minutes, which is the whole reason the batch exists.
+     */
+    @Test
+    void theAnnualPairingWindowEnvelopeAtTargetScale() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.2: one window's batch commit at 800,000 living people, by window size ===%n"
+                        + "one fixture per row, built outside the timed region and given a fresh set of"
+                        + " unpaired people, so every row is a real commit on a real world. The marginal"
+                        + " column is this row's cost minus the one-pair row's, divided by the extra pairs,"
+                        + " which is what a larger window actually adds.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %10s %12s %14s %16s %12s%n", "identities", "pairs",
+                "batch ms", "allocated", "marginal ms/pair", "committed");
+
+        int size = 1_000_000;
+        double onePair = 0.0;
+        for (int pairs : new int[] {1, 10, 100, 1_000, 10_000}) {
+            IdentityScaleFixture.Lists lists = IdentityScaleFixture.detailed(size, 0L);
+            IdentityScaleFixture.World world = IdentityScaleFixture.world(lists);
+            List<long[]> chosen = unpairedPairs(world, pairs);
+            WorldSimulation simulation = new WorldSimulation(contextFor(world), List.of());
+            List<Persons.PairFormation> requests = new ArrayList<>(pairs);
+            for (long[] pair : chosen) {
+                requests.add(new Persons.PairFormation(PersonId.of(pair[0]), PersonId.of(pair[1])));
+            }
+
+            long before = allocatedBytes();
+            long start = System.nanoTime();
+            List<Persons.PairOutcome> outcomes = simulation.establishSpousesBatch(requests);
+            long nanos = System.nanoTime() - start;
+            long allocated = allocatedBytes() - before;
+            long committed = outcomes.stream().filter(Persons.PairOutcome::committed).count();
+            if (committed != pairs) {
+                throw new AssertionError("only " + committed + " of " + pairs + " committed at the"
+                        + " target scale, so the envelope is not a clean series");
+            }
+            if (pairs == 1) {
+                onePair = nanos / 1e6;
+            }
+            System.out.printf(Locale.ROOT, "%10d %10d %12.2f %13sM %16s %12d%n", size, pairs,
+                    nanos / 1e6, mebibytes(allocated),
+                    pairs == 1 ? "the baseline"
+                            : String.format(Locale.ROOT, "%.4f", (nanos / 1e6 - onePair) / (pairs - 1.0)),
+                    committed);
+        }
+        System.out.printf(Locale.ROOT,
+                "%nThe rebuild is the whole world and it is paid once per window whatever the window"
+                        + " holds, so ten thousand pairs add a few tens of milliseconds and about five"
+                        + " mebibytes to it: the marginal cost of another pair is a staged list entry,"
+                        + " not another world. That is the envelope B1.3 may plan a rate inside. Two"
+                        + " things about the columns are stated rather than smoothed: the marginal is"
+                        + " negative at the small end because the rebuild's own run-to-run variance is"
+                        + " larger than the staging it is measuring, and the allocation column is the"
+                        + " structural evidence while the timings are not.%n%n");
     }
 
     @Test
@@ -285,20 +372,6 @@ class MeasurePairingCostTest {
             chosen.add(first < second ? new long[] {first, second} : new long[] {second, first});
         }
         return chosen;
-    }
-
-    /** The same k links staged into one list and taken through the real restore path once. */
-    private static Persons stageOneRebuild(IdentityScaleFixture.World world, List<long[]> pairs) {
-        Map<Long, Long> partner = new LinkedHashMap<>();
-        for (long[] pair : pairs) {
-            partner.put(pair[0], pair[1]);
-        }
-        List<Person> staged = new ArrayList<>(world.persons().all().size());
-        for (Person person : world.persons().all()) {
-            Long spouse = partner.get(person.id().value());
-            staged.add(spouse == null ? person : person.withCanonicalSpouse(PersonId.of(spouse)));
-        }
-        return Persons.restore(List.copyOf(staged));
     }
 
     private static SimulationContext contextFor(IdentityScaleFixture.World world) {
