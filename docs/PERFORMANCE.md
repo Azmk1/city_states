@@ -3045,6 +3045,83 @@ otherwise. At a million identities the fallback is measured as its two real step
 preparer on the calling thread, and the same rename — not end to end through the service. The
 outcome is asserted where it can be and measured where it cannot.
 
+## Measured: what a pairing window would cost, and what a century of one does
+
+Taken 2026-09-28 for `Roadmap II / Campaign B / B1.1`, by `MeasurePairingCostTest` and
+`MeasurePairingContinuityTest` in `:simulation:performanceTest`, on the same machine the Campaign A
+figures above were taken on (4 GB harness heap, JDK 21, Windows). **Nothing in this section is
+production work**: the rule measured is `PairingResearch`, a hypothesis in the performance source
+set, and no subsystem registers it. The measurements are here because B1's own decomposition is
+what they decide ([ADR-0051](adr/0051-pairing-from-a-cause.md)).
+
+### The commit: one pair costs the whole world, so k pairs cost k worlds
+
+`establishSpouse` writes one canonical link on the lower id and replaces the people collection, its
+lookup and the derived spouse index — the same k × N shape a birth and a death had before they were
+batched. The comparison column stages the same k links into one list and takes the real restore path
+once, which is a lower bound on the commit B1.2 would build rather than an implementation of one.
+
+| Identities | Pairs | Per pair | Total, one at a time | One-pass staged | Speed-up | Allocated, one at a time |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | 1,000 | 0.84–0.98 ms | 0.84–0.98 s | 6.2–6.6 ms | 127–158× | 1,416 MiB |
+| 100,000 | 1,000 | 19.1–19.8 ms | 19.1–19.8 s | 32–89 ms | 214–617× | 14,428 MiB |
+| 1,000,000 | 100 | 223.9–224.4 ms | 22.4 s | 322–457 ms | 49–70× | 14,131 MiB |
+
+Every figure is a range across the two executions rather than one run, because **the constants vary
+materially and the shape does not**: the deciding quantity is that the one-at-a-time column is
+k × the world and the staged column is one world. At one to ten pairs the two columns are within noise
+of each other, which is why the row that decides anything is a hundred or a thousand. **A pairing
+window that forms dozens of pairs cannot pay this**, so B1.2 (mechanism) precedes B1.3 (policy) — the
+order A6.2 → A6.4 and A5.2 → A5.3 already took.
+
+### The discovery: one scan and one pass, and no index
+
+| Identities | Living | Settlements | Largest pool | Candidate pairs considered | Scan | Pass | Exhaustive pairs, as a number only |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 10,000 | 8,000 | 42 | 192 | 934 | 2.2–3.9 ms | 2.6–7.0 ms | 3.2 × 10⁷ |
+| 100,000 | 80,000 | 417 | 192 | 9,334 | 4.1–12.5 ms | 10.6–19.1 ms | 3.2 × 10⁹ |
+| 1,000,000 | 800,000 | 4,167 | 192 | 93,334 | 35.5–47.9 ms | 45.7–69.4 ms | 3.2 × 10¹¹ |
+
+Both passes are linear in the living population and the exhaustive alternative is five to nine orders
+of magnitude more work, which is why it is computed as a number and never enumerated. Timing varies
+run to run; the **candidate counts do not** — 934 / 9,334 / 93,334 are the same in every execution,
+and they are the structural evidence. **No index was added**: 81–117 ms of discovery at the target
+scale is affordable on an annual cadence and does not obviously earn a maintained per-settlement index,
+a question B2 will re-open when it needs the reverse lookup anyway. One limit is recorded rather than hidden: the pool is walked in creation order,
+so a person whose immediate neighbour is incompatible is passed over even when a later person would
+have suited.
+
+### The century: the cliff, and what one rule does to it
+
+A real founded world — 100 dated founders, the production fertility and mortality rules, one
+settlement, pairing after each 30-day window — run for a century at three hazards, at an annual
+cadence, and with no pairing at all. Figures are `living / births / deaths` at years 25 / 50 / 75 / 100.
+
+| Run | Year 25 | Year 50 | Year 75 | Year 100 | Pairs formed | Of those, both partners born after the world began |
+| --- | --- | --- | --- | --- | --- | --- |
+| no pairing | 138 / 75 / 37 | 95 / 77 / 82 | 34 / 77 / 143 | **2 / 77 / 175** | 0 | 0 |
+| 0.02 per window | 160 / 98 / 38 | 161 / 148 / 87 | 89 / 150 / 161 | 32 / 153 / 221 | 91 | 62 |
+| 0.05 per window | 171 / 110 / 39 | 173 / 161 / 88 | 115 / 182 / 167 | 45 / 182 / 237 | 112 | 82 |
+| 0.10 per window | 177 / 120 / 43 | 192 / 186 / 94 | 121 / 199 / 178 | 39 / 199 / 260 | 113 | 83 |
+| 0.05, once a year | 146 / 83 / 37 | 116 / 100 / 84 | 47 / 100 / 153 | 12 / 101 / 189 | 53 | 32 |
+
+The pairing pass itself costs 2.8–48.4 ms over the whole 1,200-window century. Four things to read
+out of the table rather than out of the prose elsewhere: the cliff moves (2 living people → 12–45);
+the rate is not the binding constraint (153 / 182 / 199 births at three hazards, a spread far smaller
+than the cliff they all move); **co-residence is** — pairs whose partner is alive reach 0 co-resident
+at year 100 in every hazard, so no formed pair can conceive late in a century; and **the cadence is
+part of the rate** — the same 0.05 hazard evaluated every twelfth window produces 101 births instead
+of 182. No run here reaches an equilibrium, and none is claimed.
+
+### What this obliges the campaign to do, in performance terms
+
+| Finding | What it obliges |
+| --- | --- |
+| 224 ms per pair at the target scale, 22.4 s for a hundred | a batched pair commit before any policy — **B1.2** |
+| 81–117 ms of discovery at the target scale, linear, no index needed yet | an annual cadence rather than the demographic one, stated as a rate per year |
+| zero co-resident formed pairs at year 100 | household formation for a formed pair is a **B2** requirement, measured before B2 starts |
+| 9 of 45 living people carrying a dead partner's pair at year 100 | the relationship-state decision (**B1.4**) is a real requirement, not a nicety |
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

@@ -133,7 +133,18 @@ boundary; the second recorded trigger — more than one non-empty demographic co
 crossed and stays [0044](adr/0044-mortality-v1-research.md) §12.1's owned debt. Five executions of a
 decade at the target scale, the same decade interrupted by a save and a real load ending
 **byte-identical**, and the daily share measured for thirty production days rather than run for 3,660 —
-**implemented; nothing was loosened, and no production behaviour changed**) · the
+**implemented; nothing was loosened, and no production behaviour changed**) ·
+[0051](adr/0051-pairing-from-a-cause.md) (**a pair forms in the settlement, once a life, and the model
+cannot yet say a pair has ended**: the cause is the facts the model actually holds — a shared
+settlement, adulthood with **no age ceiling**, one male and one female, no known kin — and nothing
+else, so no attraction, courtship, consent or custom is claimed; the kinship rule is the intersection
+of two ancestor sets within four recorded generations, which excludes parent, child, sibling,
+grandparent, aunt or uncle and **first cousins**, and invents nothing for people whose ancestry
+predates the record; the pool is the settlement rather than the household because a household of
+descendants is a household of siblings; and the two measurements that shape the campaign are that one
+pair costs the world once (**22.4 s for a hundred links at the target scale**) and that a formed pair
+which does not share a household **cannot conceive** — **research; no production rule, subsystem,
+schema change or history fact, and the rule that decided it is a harness-only hypothesis**) · the
 clock's own day length is
 `SimulationTime.TICKS_PER_DAY`, and the contract for reading it as a life is
 [the clock ↔ human time](OWNERSHIP.md#the-clock--human-time) ·
@@ -155,12 +166,16 @@ per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 (harnesses, not correctness tests — they run under `:simulation:performanceTest`).
 
 **Working on households, families and kinship.**
-→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B — household formation, splitting and dissolution are its
-work and **are not authorized yet**; what exists today is membership and kinship storage only ·
+→ [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched) —
+pairing **was researched first and is not implemented**: [ADR-0051](adr/0051-pairing-from-a-cause.md)
+decides what may cause a pair and finds the model cannot yet say that a pair has *ended*; household
+formation, splitting and dissolution are still B2's and still **not authorized**; what exists today is
+membership and kinship storage only ·
 [SIMULATION.md §Household](SIMULATION.md#household) · [§Kinship](SIMULATION.md#kinship) ·
 [OWNERSHIP.md](OWNERSHIP.md#households-and-kinship) ·
-[ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md) ·
-`HouseholdsTest`, `KinshipTest`, `BirthTest`; `MeasureKinshipCostTest`.
+[ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md) ·
+`HouseholdsTest`, `KinshipTest`, `BirthTest`; `MeasureKinshipCostTest`, and for the pairing research
+`MeasurePairingCostTest` and `MeasurePairingContinuityTest`.
 
 **Working on food, resources, shortage or food security.**
 → [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§Resources](SIMULATION.md#resources) ·
