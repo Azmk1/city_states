@@ -426,7 +426,11 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   the pair's own lower id — which identifies the pair exactly because this rule never gives anybody a
   second one. Orientation cannot reach it (`Candidate` canonicalises in its own constructor) and neither
   can a traversal position, a pool index, a hash iteration order or a mutable cursor, because none of
-  those is read.
+  those is read. **The premise that makes the address unique is asserted rather than assumed:** a
+  person's two pairs would be judged at *different* boundaries, because the matcher gives one
+  opportunity per settlement pass and the rule runs once a window, so
+  `(boundary, lower id)` names each decision once
+  ([ADR-0054](adr/0054-relationship-lifecycle.md) §10).
 - **The year is twelve windows = 360 model days**, not the 365 `HumanTime.DAYS_PER_YEAR` defines, and the
   reason is the grid: 365 days does not divide the 30-day demographic boundary and would drift from it
   every year. The two must not be confused.
@@ -1003,10 +1007,15 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   on the lower-id endpoint; `spouseOf` answers from that canonical link on the owning endpoint and
   from a derived, never-persisted index on the other, so the two answers cannot disagree and a
   one-sided relation cannot be written to disk ([ADR-0015](adr/0015-kinship.md)).
-- **The limits are the model.** At most two parents and at most one current spouse. `assignParent`
+- **The limits are the model.** At most two parents and at most one spouse. `assignParent`
   refuses a self-parent, a duplicate parent and a third parent; `establishSpouse` refuses a
   self-spouse and a person who already has one, naming both endpoints and what each already holds.
-  There is no removal, no divorce and no replacement.
+  **There is no removal, no divorce and no replacement** — and that missing operation is the whole of
+  the state this field is in today: the link is read as the *current* pair by both rules that want one,
+  and because nothing clears it, it also means *the only pair this person will ever have*. The audit
+  behind that reading, and the representation that separates the two, is
+  [ADR-0054](adr/0054-relationship-lifecycle.md) — **research: nothing in this file has changed for it,
+  and no operation ends a pair yet.**
 - **A window of pairs is one commit, and the single pair is a batch of one.**
   `Persons.establishSpousesBatch` takes a list of `PairFormation` requests — each canonicalised in its own
   constructor, so orientation cannot reach storage — and returns one `PairOutcome` per request, in input
@@ -1029,13 +1038,22 @@ Optional<PersonId> canonicalSpouse     // present only on the lower-id endpoint
   settlements. A kinship operation leaves households, settlements, buildings and history
   object-identical, and a household operation leaves kinship untouched.
 - **Death keeps it.** A dead person is still a parent and still a spouse; `die()` carries both fields
-  forward and no operation removes a relationship when somebody dies. V0 has no widowhood
-  transition.
+  forward and no operation removes a relationship when somebody dies. There is no widowhood transition,
+  and the measured cost of not having one is in the pairing rule's own century: **4–27 living people per
+  checkpoint, 7–20% of the living, hold a link to a dead partner and are therefore permanently
+  unavailable to `pairing`** ([ADR-0053](adr/0053-pairing-v1-policy.md) §the century,
+  [ADR-0054](adr/0054-relationship-lifecycle.md) §1). A widow is not a vacancy, and does not treat
+  their own dead partner as one.
 - **Kinship is state, not history.** No fact is recorded for a parent assignment or a spouse pair:
   ordinary state movement is exactly what [History](#history) does not log.
-- **Two things read it.** [`pairing`](#pairing--every-twelve-thirty-day-windows) reads parents to decide
-  whether two people are kin, and reads and writes the canonical spouse link through the pair commit — it
-  is the commit's only automatic caller and the operator command's single-pair path is the other. So its
+- **Six things read it, and the list is the whole of them.** `Persons.spouseOf` and its derived index;
+  [`fertility`](#fertility--every-thirty-days), which discovers its candidates by walking the persisted
+  links themselves rather than by asking a lookup, so the endpoint that carries the link *is* the pair
+  owner; `PairingV1Policy.available` and `whyNotEligible`; the pair commit's own write path; and the
+  codec with the document's whole-world validation. [`pairing`](#pairing--every-twelve-thirty-day-windows)
+  reads parents to decide whether two people are kin, and reads and writes the canonical spouse link
+  through the pair commit — it is the commit's only automatic caller and the operator command's
+  single-pair path is the other. So its
   cost is the operator commands, one annual pairing window and the one-pass load validation, plus the
   lookups an inspection makes
   ([PERFORMANCE.md](PERFORMANCE.md#measured-kinship-is-a-lookup-a-derived-index-and-one-validation-pass)).

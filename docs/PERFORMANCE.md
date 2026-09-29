@@ -3310,6 +3310,83 @@ limit rather than hiding it: fertility-eligible pairs fall to zero while live pa
 because the pairs this rule forms are cross-household and it moves nobody. **Relationship continuity is
 what it restores; co-residential continuity is B2's.** No equilibrium is claimed and none is shown.
 
+## Measured: what a relationship lifecycle would cost
+
+`MeasureRelationshipLifecycleTest`, for `B1.4.1`, measures the *shape* of the fix that
+[ADR-0054](adr/0054-relationship-lifecycle.md) proposes, beside the two shapes it rejects, because the
+number that decides it is not whether a store can exist but what it costs to keep and what it costs to
+commit. **No production behaviour changed for any figure here**: the store, the migration and the
+projection live in the performance source set, and the only production operations measured are the ones
+already there.
+
+### The store: three shapes, one record count
+
+A record is two person ids and an optional end tick. **The ids are built outside the measured region**, so
+the columns differ by shape and not by identity, and every shape holds the same number of records.
+
+| ends | the chosen flat store | a symmetric copy at both endpoints | one container on every `Person` |
+| --- | --- | --- | --- |
+| 100,000 | **2.74 MiB** (29 B/record) | 29.04 MiB (305 B/endpoint) | 8.50 MiB |
+| 500,000 | **15.33 MiB** (32 B/record) | 135.91 MiB (285 B/endpoint) | 26.72 MiB |
+| 1,000,000 | **28.89 MiB** (30 B/record) | 269.86 MiB (283 B/endpoint) | 49.38 MiB |
+
+The symmetric column is the same fact written twice — the failure [ADR-0015](adr/0015-kinship.md) exists
+to prevent, and nine to ten times the memory. The per-person column is a container on all *n*
+identities whether or not they ever held a pair, plus the records: **more than the flat store at every
+size, for a field nothing reads.**
+
+### The transition: linear in the ends, inside one publication
+
+| ends staged at 1,000,000 identities | staged | per end | allocated |
+| --- | --- | --- | --- |
+| 1 | 0.083 ms | 83.0 µs (a single sample) | 664 B |
+| 100 | 0.286 ms | **2.9 µs** | 384 B |
+| 1,000 | 2.686 ms | **2.7 µs** | 386 B |
+| 10,000 | 13.849 ms | **1.4 µs** | 386 B |
+
+Flat in *k*: the append path is O(<i>k</i>) and the store's whole-store `validate()` is not on it. **The
+publication the ends ride inside already exists** — `recordDeathsBatch` of 100 deaths at the same scale
+measured **250.9–357.9 ms** (2.5–3.6 ms per death, one rebuild of the people) — so ending a pair adds
+staging to a commit that was happening anyway, and the current pair's own read is unchanged:
+`spouseOf` at a million identities and 200,000 links answers in **0.078–0.088 µs** from the owning
+endpoint and **0.116–0.140 µs** from the derived one, with the whole load-side restore (record
+validation and index rebuild together) at **0.75–1.03 s**.
+
+### The migration: one pass, and nothing invented
+
+| identities | links | left current | archived | dated | probe |
+| --- | --- | --- | --- | --- | --- |
+| 10,000 | 2,000 | 1,800 | 200 | **0** | 5.4 ms |
+| 100,000 | 20,000 | 18,000 | 2,000 | **0** | 28.7 ms |
+| 1,000,000 | 200,000 | 180,000 | 20,000 | **0** | 174.1 ms (57.5 B/identity) |
+
+A link whose endpoints are both alive is left exactly as it is; a link with a dead endpoint is archived
+**with no end tick**, because `Person` carries no death tick and the model does not invent one.
+
+### The century: an availability projection, and its two limits
+
+Three seeds of the production century, with the counterfactual asked at every annual boundary and never
+committed. Seed 1: **11 of 149 living people at year 25, 5 of 150 at year 50, 11 of 89 at year 75 and 4
+of 23 at year 100 hold a link to a dead partner** — every one of them available under a cleared link,
+and **29–38 second pairs projected per century** against the 45–70 the real rule formed, with 0–1 of
+them sharing a household. Two limits are stated rather than smoothed: the projection commits nothing, so
+each boundary sees the world as it is rather than a world plus its own pairs; and the frozen draw is
+addressed by the boundary and the pair, so a pair the real rule already considered at that boundary gets
+the *same* verdict — what the projection adds is what the enlarged pool actually changes, and its
+effective rate is **not** the 5% hazard applied to a bigger pool. **The real century needs the ends
+committed, which is B1.4.3's.**
+
+### Two methodology findings, recorded because they changed the work
+
+- **A scan before every append made the store quadratic.** The first version refused a duplicate pair by
+  scanning the list, and the harness showed it: **5.6 µs per end at a hundred ends against 26.9 µs at a
+  thousand**, because each record paid for every record before it. The guard moved to a whole-store
+  check the restore and save paths run, and the append path became the flat column above.
+- **A footprint table can read negative, and did.** The first attempt read **−9.17 MiB** for one shape at
+  half a million ends — collector noise, made worse by comparing shapes that held different numbers of
+  records. Every shape is now built twice (a warm-up that is dropped, then the measured build) and holds
+  the same record count. The number was not published; the fix is.
+
 ## What we know is fast, and why
 
 Not a benchmark — a list of properties the code has by construction, each with a test:

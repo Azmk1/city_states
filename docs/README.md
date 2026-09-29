@@ -30,7 +30,7 @@ the ADR wins and the current document is the bug.
 | | |
 | --- | --- |
 | Roadmap I — Foundation of a Living World | `COMPLETE / FROZEN`; [ROADMAP.md](ROADMAP.md). Closed by default; reopening needs evidence of a defect, a broken invariant, a scalability failure, a persistence failure, or a later subsystem proving the abstraction insufficient. |
-| Roadmap II — Living Civilization | `ACTIVE`; [ROADMAP-II.md](ROADMAP-II.md). Campaign A (`The Demographic Turn`) is `CURRENT`. **Which slice is the frontier is said there and not here** — a status written in two places is a status that disagrees with itself eventually. Work outside the active era's campaigns is `NOT AUTHORIZED`: check §9 and §11 of that file before designing anything. |
+| Roadmap II — Living Civilization | `ACTIVE`; [ROADMAP-II.md](ROADMAP-II.md). **Which campaign and which slice are the frontier is said there and not here** — a status written in two places is a status that disagrees with itself eventually, and this line said `Campaign A` for two campaigns after that stopped being true. Work outside the active era's campaigns is `NOT AUTHORIZED`: check §9 and §11 of that file before designing anything. |
 
 Campaign letters restart per era and are **always era-qualified**: `Roadmap II / Campaign C`, never a
 bare "Campaign C".
@@ -192,13 +192,18 @@ per-identity attribute costs are `MeasureReproductiveIdentityCostTest` and
 
 **Working on households, families and kinship.**
 → [ROADMAP-II.md](ROADMAP-II.md) Campaign B, [B1.1 as researched](ROADMAP-II.md#b11-as-researched),
-[B1.2 as built](ROADMAP-II.md#b12-as-built) and [B1.3 as built](ROADMAP-II.md#b13-as-built) — pairing
-**was researched first, its mechanism was built second and the rule is now registered**:
+[B1.2 as built](ROADMAP-II.md#b12-as-built), [B1.3 as built](ROADMAP-II.md#b13-as-built) and
+[B1.4.1 as researched](ROADMAP-II.md#b141-as-researched) — pairing
+**was researched first, its mechanism was built second, the rule is registered third and the lifecycle has
+now been researched fourth**:
 [ADR-0051](adr/0051-pairing-from-a-cause.md) decides what may cause a pair and finds the model cannot yet
 say that a pair has *ended*; [ADR-0052](adr/0052-batched-canonical-pair-commit.md) is the commit that
-forms a whole window of them in one rebuild; and [ADR-0053](adr/0053-pairing-v1-policy.md) is the annual
-rule that chooses them — **a pair may form autonomously now, in one settlement, once a life, and there is
-still no way to say one has ended**, which is B1.4's and the next slice. Household formation, splitting
+forms a whole window of them in one rebuild; [ADR-0053](adr/0053-pairing-v1-policy.md) is the annual
+rule that chooses them; and [ADR-0054](adr/0054-relationship-lifecycle.md) audits `canonicalSpouse` and
+decides what "ended" will mean — **a pair may form autonomously now, in one settlement, once a life, and
+the smallest truthful way to say one has ended is decided and measured but not built** (B1.4.2), with the
+rate's own re-validation split out as B1.4.3 because the `50/1000` hazard was selected against a world in
+which nobody remarries. Household formation, splitting
 and dissolution are still B2's and still **not authorized**, and a pair formed by the rule is
 cross-household and therefore not yet able to conceive ·
 [SIMULATION.md §`pairing`](SIMULATION.md#pairing--every-twelve-thirty-day-windows) ·
@@ -207,8 +212,9 @@ cross-household and therefore not yet able to conceive ·
 [ADR-0014](adr/0014-households.md), [0015](adr/0015-kinship.md), [0051](adr/0051-pairing-from-a-cause.md),
 [0052](adr/0052-batched-canonical-pair-commit.md), [0053](adr/0053-pairing-v1-policy.md) ·
 `HouseholdsTest`, `KinshipTest`, `BirthTest`, `BatchedPairCommitTest`, `PairingV1Test`,
-`PairingV1CompositionTest`; `MeasureKinshipCostTest`, and for the pairing work `MeasurePairingCostTest`,
-`MeasurePairingRateTest`, `MeasurePairingPolicyCostTest` and `MeasurePairingContinuityTest`.
+`PairingV1CompositionTest`, `RelationshipLifecycleResearchTest`; `MeasureKinshipCostTest`, and for the
+pairing work `MeasurePairingCostTest`, `MeasurePairingRateTest`, `MeasurePairingPolicyCostTest`,
+`MeasurePairingContinuityTest` and `MeasureRelationshipLifecycleTest`.
 
 **Working on food, resources, shortage or food security.**
 → [SIMULATION.md §Settlement](SIMULATION.md#settlement) [§Resources](SIMULATION.md#resources) ·

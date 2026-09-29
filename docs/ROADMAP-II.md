@@ -277,8 +277,9 @@ era, its prerequisites, its provisional slices, what it has to prove, what it de
 its scale risk, the frozen surfaces it depends on, and what evidence could move it.
 
 Status of every campaign in this era: `Roadmap II / Campaign A` is **`COMPLETE / FROZEN`**,
-`Roadmap II / Campaign B` is **`CURRENT`** — its **B1.1, B1.2 and B1.3 are `COMPLETE / FROZEN`** and its
-**B1.4 is `CURRENT NEXT`** — and every later campaign is **`NOT BEGUN`**.
+`Roadmap II / Campaign B` is **`CURRENT`** — its **B1.1, B1.2, B1.3 and B1.4.1 are
+`COMPLETE / FROZEN`** and its **B1.4.2 is `CURRENT NEXT`** — and every later campaign is
+**`NOT BEGUN`**.
 
 ### Roadmap II / Campaign A — The Demographic Turn
 
@@ -1337,7 +1338,7 @@ pair, which today cannot change at all. No part of B1 is implemented here.
 
 ### Roadmap II / Campaign B — Kin, Household and Continuity
 
-**Status: `CURRENT`; B1.1, B1.2 and B1.3 are `COMPLETE / FROZEN`.** *Thesis:* the unit that continues across a generation is not the settlement and
+**Status: `CURRENT`; B1.1, B1.2, B1.3 and B1.4.1 are `COMPLETE / FROZEN`.** *Thesis:* the unit that continues across a generation is not the settlement and
 not the person — it is the household. This campaign makes pairing, household formation, splitting,
 dissolution and continuity *rules*, so that a family can outlive its founders without an operator
 reassembling it. Its first slice was researched before it was implemented, and the research split it:
@@ -1355,7 +1356,7 @@ widowhood, orphanhood and dissolution are its consequences.
 
 | Slice | Purpose | Status |
 | --- | --- | --- |
-| B1 — Pairing from a cause | What makes two people a couple in the model: the eligibility rule, whether pairing is a fact, and the lifecycle of an existing pair (which today cannot change at all) | **decomposed by its own research** — **B1.1 `COMPLETE / FROZEN`** ([ADR-0051](adr/0051-pairing-from-a-cause.md), [as researched](#b11-as-researched)), **B1.2 `COMPLETE / FROZEN`** ([ADR-0052](adr/0052-batched-canonical-pair-commit.md), [as built](#b12-as-built)) and **B1.3 `COMPLETE / FROZEN`** ([ADR-0053](adr/0053-pairing-v1-policy.md), [as built](#b13-as-built)); **B1.4 `CURRENT NEXT`** |
+| B1 — Pairing from a cause | What makes two people a couple in the model: the eligibility rule, whether pairing is a fact, and the lifecycle of an existing pair (which today still cannot change at all) | **decomposed by its own research, twice** — **B1.1 `COMPLETE / FROZEN`** ([ADR-0051](adr/0051-pairing-from-a-cause.md), [as researched](#b11-as-researched)), **B1.2 `COMPLETE / FROZEN`** ([ADR-0052](adr/0052-batched-canonical-pair-commit.md), [as built](#b12-as-built)), **B1.3 `COMPLETE / FROZEN`** ([ADR-0053](adr/0053-pairing-v1-policy.md), [as built](#b13-as-built)) and **B1.4.1 `COMPLETE / FROZEN`** ([ADR-0054](adr/0054-relationship-lifecycle.md), [as researched](#b141-as-researched)) — which splits the lifecycle itself into **B1.4.2 (`CURRENT NEXT`)** and **B1.4.3** |
 | B2 — Formation and splitting | A household created from existing people, a person leaving one, and a household splitting into two — the first real **bulk caller**, which fires Roadmap I's recorded trigger for a batched household operation | KNOWN ENOUGH TO IMPLEMENT |
 | B3 — Dissolution and dependency | What happens to a household when a member dies: widowhood, dependency, orphaned members, and the refusal to silently move a person into someone else's household | KNOWN ENOUGH TO IMPLEMENT |
 | B4 — Continuity across a generation | What a household passes on — deliberately *not* wealth, which is unearned until Campaign F — and what "the same household" means once its founders are dead | KNOWN ENOUGH TO IMPLEMENT (a modelling decision) |
@@ -1447,7 +1448,7 @@ history fact, no household or settlement write, no schema change, no `restore` u
 shortcut, and no second relationship semantics. Remarriage and "this pair has ended" stay in B1.4, and
 ### B1.3 as built
 
-`COMPLETE / FROZEN`. **What it delivered is the first rule in this model that can form a relationship
+`COMPLETE / FROZEN`, frozen at `0e70775`. **What it delivered is the first rule in this model that can form a relationship
 without being told to**, and it decides while the canonical transaction of B1.2 mutates: every pair the
 rule chooses leaves it as a `PairFormation` handed to `establishSpousesBatch`, which remains the only
 operation that writes a canonical spouse link
@@ -1475,8 +1476,45 @@ operation that writes a canonical spouse link
 | **History** | **none.** No `PairFormed`, no `Marriage`, no `RelationshipStarted`: asserted zero at every boundary of every long run. Temporary model scope, explicitly not a claim that relationships are historically meaningless |
 | **What it did not do** | no remarriage, no divorce or separation, no clearing of a spouse link, no relationship-history ontology, no household movement, creation or merging, no identity allocation, no schema change, no change to `FertilityV1Policy`, `MortalityV1Policy`, `FoundingPolicy` or the founder count, and no `Person.withCanonicalSpouse` call outside the canonical transaction |
 
-**B1.4 — Relationship state** is next: what "this pair has ended" is, and whether a widow can pair again.
-It is the only slice authorized to change §15's limitation, and B1.3 left it exactly where it was.
+### B1.4.1 as researched
+
+`COMPLETE / FROZEN`, frozen at this checkpoint. **What it delivered is a decided representation and a
+measured cost, not a rule**: [ADR-0054](adr/0054-relationship-lifecycle.md) decides what "this pair has
+ended" is, and **no production code changed at all** — no schema step, no new operation, no fact, no
+subsystem, no registration, and not one line of `src/main`. The model lives in the performance source
+set as `RelationshipLifecycleResearch`, with its invariants in `RelationshipLifecycleResearchTest` and
+its measurements in `MeasureRelationshipLifecycleTest`.
+
+| | |
+| --- | --- |
+| **The problem, stated** | `Person.canonicalSpouse` is an **overloaded mixture**: both production readers want the *current* pair and are right, and because **nothing in the model removes a link** ([ADR-0015](adr/0015-kinship.md) §6) the field has drifted into meaning *the only pair this person will ever have*. The audit found exactly six readers and writers, and no intended future meaning hiding among them |
+| **The cost of that drift** | a survivor of a pair is permanently unavailable to the registered rule, and the projection counts them: **4–27 living people per checkpoint, 7–20% of the living**, carrying a link to a dead partner that no operation can clear |
+| **The decision** | one pair concept, **two states**: the current pair stays `Person.canonicalSpouse` (meaning *a pair whose two members are alive*, so neither reader changes), and an ended pair is **one record in an append-only canonical store** — endpoints in canonical order and the tick the end was witnessed at, **or no tick at all** |
+| **What the record refuses to hold** | no start time (nothing reads one and a founder's pair predates the record), no end reason (the only cause is a death the model can already see), no `RelationshipId` (a relationship allocates no identity), no status flag, and no second copy at the other endpoint |
+| **Why not the bigger shapes** | a symmetric record costs **269.86 MiB** where this costs **28.89 MiB** at a million ends, a container on every `Person` costs **49.38 MiB** for a field nothing reads, history-only would make canonical relationship state depend on replaying an append-only log, and a ledger owning both states changes both readers, the codec and the validation for no reader's benefit |
+| **The transition** | a pair ends when an endpoint dies, and the clear rides **inside the death batch's single publication** — including the *surviving* owner's record, a shape the batch has never rewritten. Measured: **1.4–2.9 µs and ~386 B per end, flat from one end to ten thousand** (O(k), never a scan), against a death batch of a hundred at a million identities at **250.9–357.9 ms** |
+| **The payoff needs no policy change** | an ended link leaves no current link, so the survivor is available at the next annual boundary **through the existing rule**, asserted against the real predicate rather than described. No remarriage rate, no cooldown, no `if spouse dead` branch, and no same-boundary remarriage because pairing runs before mortality |
+| **The draw still works, and now it is an invariant** | the address is `(boundary, lower id)` and it identifies a pair only while a person forms one pair per boundary — so the premise is **asserted at every boundary** (no person in two draws in a window) rather than assumed |
+| **Migration, schema 23 → 24** | both endpoints alive → **nothing written**, it is still current; a dead endpoint → the link is cleared and one **undated** record is appended. The audit found the blocking fact: **`Person` carries no death tick**, so a migrated end says the model knows the pair is over and **does not know when**, rather than inventing one from the clock, the younger endpoint's adulthood, the first child or the file. Cost: 5.4 / 28.7 / **174.1 ms** at 10k / 100k / 1M identities, 57.5 B/identity |
+| **History** | **none, decided not deferred**: the end's occurrence is already `PersonDied`, a second fact about one occurrence is the duplication ADR-0006 prevents, and no surface asks *when a modelled pair began*. The reopen trigger is named: the first reader that must answer that question |
+| **The century, as a projection** | the production composition at three seeds, with the counterfactual asked at every annual boundary and **never committed**: 29–38 second pairs projected per century against the 45–70 the real rule formed, and 0–1 of them sharing a household. Stated with its limits — a shared addressed draw and a fixed world, so it is an **availability** measurement and not a simulated century |
+| **Two methodology findings** | a duplicate guard that **scanned before every append** made the append path quadratic (5.6 → 26.9 µs per end) and moved to a store-level check; and a first footprint table read **−9.17 MiB** for one shape from collector noise with a mismatched record count, which is why every shape is now warmed up and holds the same number of records |
+| **What it did not do** | no remarriage rate or cooldown, no divorce or separation, no re-formation of a pair, no history fact, no household write or move, no change to Pairing V1, Fertility V1, Mortality V1 or the canonical transaction, **no schema bump**, and no optimization of the accepted annual snapshot debt |
+
+**The decomposition it earned: two slices, not five.** **B1.4.2 — the canonical end of a pair, and its
+migration** (`CURRENT NEXT`): the store, the death transition inside the batch's one publication, the
+`Person` operation that clears a link, schema 24 with the migration above, and the acceptance evidence
+that comes with it — a formed pair, a death that ends it, a survivor available at the next boundary, a
+second pair, a restart that keeps both, and a migrated legacy world. **B1.4.3 — remarriage evidence and
+the rate's own re-validation**: not a policy slice, because the rule is untouched, but **B1.3 selected
+`50/1000` against a world in which nobody remarries**, and freeing the widowed changes the century that
+selection was made on — so it re-runs the calibrated century with the lifecycle registered and reports
+pairs per lifetime and the episode distribution, which is degenerate today (at most one ended record per
+person) and stops being so the moment a second pair exists.
+
+**B1.4 — Relationship state** was what B1.3 left next, and what it turned out to be is the two slices
+above: what "this pair has ended" is, and whether a widow can pair again. B1.4.1 answered the first and
+measured the second without building it.
 
 ### Roadmap II / Campaign C — Need, Scarcity and Consequence
 
