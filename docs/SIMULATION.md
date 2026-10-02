@@ -413,9 +413,9 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   the canonical link is gone and the survivor is an ordinary candidate at the next annual boundary
   through this rule as written — **there is no branch that frees them** and no `if the partner is dead`
   test, because the ontology answers "is this pair over" once
-  ([ADR-0054](adr/0054-relationship-lifecycle.md)). They return at the same `50/1,000` hazard, and
-  whether that rate is still right now that they are back in the pool is **B1.4.3's** question
-  ([ADR-0053](adr/0053-pairing-v1-policy.md) §15).
+  ([ADR-0054](adr/0054-relationship-lifecycle.md)). They return at the same `50/1,000` hazard with **no
+  delay and no special term**, and the rate was re-validated under the lifecycle rather than assumed:
+  **B1.4.3 kept it** ([ADR-0053](adr/0053-pairing-v1-policy.md) §20).
 - **Kinship is the intersection of two bounded ancestor lists** — not a genealogy engine: no descendant
   index, no closure cache, no graph. It excludes parents and children, siblings and half-siblings,
   grandparents, great-grandparents, aunts or uncles with nieces or nephews, and **first cousins**, and
@@ -426,10 +426,10 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   rather than searching on; and a candidate whose draw fails consumes both endpoints, so nobody receives
   a second stochastic opportunity in one annual window.
 - **The draw is addressed, and the address is the pair.** One dedicated stream, the boundary tick and
-  the pair's own lower id — which identifies the pair exactly because this rule never gives anybody a
-  second one. Orientation cannot reach it (`Candidate` canonicalises in its own constructor) and neither
-  can a traversal position, a pool index, a hash iteration order or a mutable cursor, because none of
-  those is read. **The premise that makes the address unique is asserted rather than assumed:** a
+  the pair's own lower id — which identifies the decision exactly because a person forms **at most one
+  pair per boundary**, even though a life may now hold several. Orientation cannot reach it (`Candidate`
+  canonicalises in its own constructor) and neither can a traversal position, a pool index, a hash
+  iteration order or a mutable cursor, because none of those is read. **The premise that makes the address unique is asserted rather than assumed:** a
   person's two pairs would be judged at *different* boundaries, because the matcher gives one
   opportunity per settlement pass and the rule runs once a window, so
   `(boundary, lower id)` names each decision once
@@ -438,8 +438,9 @@ PairingV1Policy.PAIRING_STREAM                0x70616972_696e67
   reason is the grid: 365 days does not divide the 30-day demographic boundary and would drift from it
   every year. The two must not be confused.
 - **The hazard is one flat number**, `50/1,000` per candidate per year, chosen by a sweep of this rule
-  ([ADR-0053](adr/0053-pairing-v1-policy.md) §11). It is a City States baseline parameter and not a
-  marriage rate, and no output of this rule is a finding about a human population.
+  ([ADR-0053](adr/0053-pairing-v1-policy.md) §11) and **re-validated under the lifecycle and kept** when
+  the widowed returned to the pool (§20). It is a City States baseline parameter and not a marriage
+  rate, and no output of this rule is a finding about a human population.
 - **It writes no history, no household, no settlement and no identity.** No `PairFormed`, no `Marriage`,
   no `RelationshipStarted`; nobody moved, merged or created; nothing allocated. **Whether a pair
   formation is ever a fact is answered: not in this version** — a pair is canonical state and an end's
@@ -1584,7 +1585,7 @@ Absent, with the reasoning recorded rather than forgotten:
 
 | Absent | Why |
 | --- | --- |
-| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse, an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and a birth or a death is one deliberate transaction. Everything *behind* them remains absent: no rule grows a population or kills anybody on its own — the seam a rule will decide through exists and carries no policy ([ADR-0038](adr/0038-demographic-seam.md)) — and what an age *means* is one coarse derived stage nothing acts on: there are no aging effects, no lifespan or mortality cadence, no causes of death, no pregnancy, childbirth, fertility, genetics, inherited traits, marriage ceremonies, divorce, widowhood, genealogy queries, inheritance, succession, surnames, job assignment, wages, promotions, dialogue, AI or health. |
+| Demographics, births, families, NPC behaviour | A minimal `Person` proves identity, projection, a known birth time and terminal death from both authorities, a minimal `Household` proves persistent membership and residence, kinship records parentage and one spouse (plus the ended-pair store a death appends to), an occupation records one role with an optional workplace, a daily routine moves an employed person between that workplace and a home, and births and deaths now arrive from **registered rules rather than commands**: Fertility V1 and Mortality V1 on the demographic windows, the founding policy at a world's first write, and Pairing V1 forming relationships ([ADR-0043](adr/0043-fertility-v1-policy.md), [ADR-0044](adr/0044-mortality-v1-research.md), [ADR-0049](adr/0049-founding-population-policy.md), [ADR-0053](adr/0053-pairing-v1-policy.md)). Everything *behind* them remains absent: no ageing transition, no causes of death (deliberately), no pregnancy or gestation, no genetics or inherited traits, no marriage ceremony, divorce or separation, no widowhood or dependency mechanics beyond a pair ending at death, no genealogy query, inheritance or succession, no surnames, job assignment, wages, promotions, dialogue, AI or health. |
 | A person's name, and anything derived from one | A person has a name today, and it is a label: not unique, never revised, never used to find or identify anybody, and never derived from anything the model knows. **The model has no source of names** — no generator, no list, no culture, language, religion or ethnicity, no given/family/lineage structure, no patronymic, matronymic, clan name, title, alias or nickname, no transliteration, and no rename operation. It is also not known whether a person a *rule* creates may have no name at all: that is decided ([ADR-0041](adr/0041-name-and-identity-label-semantics.md)) and not yet built, so today every person the model holds has a name an operator or a test supplied ([Reproductive identity](#reproductive-identity)). |
 | Gender, social role, legal status, health and reproductive capability | A person now records a coarse biological classification ([Reproductive identity](#reproductive-identity)) and that is the whole of what the model knows about a body. It is **not** a gender identity, a social gender role, a legal sex, a legal majority, a fertility eligibility, a gestational capability or a health state, and nothing may read a social, legal or occupational attribute off it in either direction — a descriptive biological fact that quietly becomes a permission is how a model acquires a policy it never decided. No pregnancy, no gestational subject, no genotype and no inherited trait exist, so a later pregnancy must **store** who gestated rather than infer it from a parent's stored biology. There is also no capability method at all: `BiologicalSex` has no `canPregnant()` ([ADR-0040](adr/0040-reproductive-identity.md)). |
 | Buildings, jobs, terrain, resources, food, economy, trade | Their producing systems do not exist. Guessing their shape produces fields that are wrong in ways that are expensive to unpick once on disk. Households deliberately carry no wealth, rent, ownership or inheritance for the same reason, an occupation deliberately carries no wage, skill, output or employer beyond an optional workplace building ([ADR-0020](adr/0020-occupation.md)), and the daily routine deliberately carries no commute, travel time, road, path, staggered or profession-specific shift, meal, sleep, sickness absence, school, guild, market or military duty ([ADR-0021](adr/0021-work-routine.md)). The resource ledger, its one producer and its one consumer are the parts of an economy that *are* here, deliberately: a closed vocabulary, whole-number quantities, exact credit and debit, a daily harvest that is `min(labor, capacity)` and nothing else, and a daily demand that is one unit per living household member and nothing else — no fields, crops, soil, seasons, weather, livestock, tools, spoilage, storage, quality, price, market, trade, transport, tax, wealth or currency behind either, no worker productivity rate, and no household that owns a share or a pantry of anything. Two kinds is a proof that a set works, not a commodity taxonomy ([ADR-0022](adr/0022-resource-ledger.md), [ADR-0023](adr/0023-food-production.md), [ADR-0024](adr/0024-household-consumption.md)). |

@@ -478,10 +478,10 @@ class MeasureRelationshipLifecycleTest {
      * {@code widows} (ended, unpaired, available) and {@code again} (paired a second time, by the same
      * unchanged rule).
      *
-     * <p><b>No equilibrium is claimed, and the pairing rate is not re-selected here.</b> B1.3 chose
-     * {@code 50/1000} against a world in which nobody remarried, and freeing the widowed changes the
-     * population that selection was made on — which is exactly what B1.4.3 exists to re-run. These
-     * numbers are labelled <i>pre-B1.4.3</i> for that reason, and nothing about them is a criterion.
+     * <p><b>No equilibrium is claimed, and the rate was re-validated elsewhere.</b> B1.3 chose
+     * {@code 50/1000} against a world in which nobody remarried; B1.4.3 re-ran the candidates on this
+     * lifecycle and kept it ({@code MeasurePairingRateTest}). These rows are the B1.4.2 acceptance
+     * evidence, and nothing about them is a criterion.
      */
     @Test
     void aCenturyWithTheLifecycleStrandsNobody() {
@@ -492,8 +492,9 @@ class MeasureRelationshipLifecycleTest {
                         + " partner and it must be zero; \\\"widows\\\" are living people whose pair has"
                         + " ended and who hold no current link; \\\"again\\\" are people who paired a"
                         + " second time; \\\"2+\\\" are people whose two pairs have both ended; and"
-                        + " \\\"rel-facts\\\" is checked to be zero everywhere. PRE-B1.4.3: the 50/1000"
-                        + " hazard was selected against a world where nobody remarried.%n%n");
+                        + " \\\"rel-facts\\\" is checked to be zero everywhere. B1.4.3 re-ran this century at"
+                        + " 20/50/100 on the same lifecycle and kept 50/1000; these rows are B1.4.2's"
+                        + " acceptance evidence.%n%n");
         for (long seed : SEEDS) {
             System.out.printf(Locale.ROOT, "--- seed %d ---%n", seed);
             System.out.printf(Locale.ROOT,

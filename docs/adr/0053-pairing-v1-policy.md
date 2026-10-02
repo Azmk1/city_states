@@ -2,8 +2,10 @@
 
 Status: accepted (B1.3 — implemented, tested, measured and registered in production; the rule decides and
 `Persons.establishSpousesBatch` alone mutates, exactly as [ADR-0052](0052-batched-canonical-pair-commit.md)
-required. Relationship lifecycle, remarriage, household movement and relationship history are **not**
-implemented and are B1.4's and B2's.)
+required. The relationship lifecycle is **built** by B1.4.2 ([ADR-0054](0054-relationship-lifecycle.md)),
+and the rate this record selected was **re-validated on that lifecycle by B1.4.3 and kept unchanged** —
+see [§20](#20-b143-the-rate-re-validated-on-a-world-where-a-pair-can-end). Remarriage policy, household
+movement and relationship history remain unimplemented, and are B2's and later.)
 
 ## 1. Why this exists
 
@@ -408,6 +410,11 @@ The consequence is in the table above and is not hidden: the `widowed` column gr
 permanently unavailable to this rule. ADR-0051 §3 decided the ontology; ADR-0052 preserved it; **B1.4 is
 where it changes**, and B1.4 exists for no other reason.
 
+**This section records the state before that change, and B1.4 delivered it.**
+[ADR-0054](0054-relationship-lifecycle.md) is the decision and its B1.4.2 section the implementation: the
+link now ends with the death that causes it, the survivor is available at the next annual boundary through
+this same rule and rate, and §20 below is the re-validation that kept the rate.
+
 ## 16. What is not written
 
 * **No history.** A pair forms, a draw fails, a person is passed over — none of it is a fact. `pair-facts`
@@ -451,12 +458,19 @@ validated at construction, and the ordering is asserted in `PairingV1Composition
   symmetry over every pair in a fixture, unknown genealogy, one chance per window, the draw's address.
 * `simulation/src/test/java/com/citystates/simulation/person/PairingV1CompositionTest.java` — cadence,
   the boundary, zero history/household/identity writes, ordering, and a restart beside the boundary.
-* `simulation/src/performanceTest/.../MeasurePairingRateTest.java` — the calibration sweep of §11.
-* `simulation/src/performanceTest/.../MeasurePairingPolicyCostTest.java` — §12 and §13.
+* `simulation/src/test/java/com/citystates/simulation/person/PairingAfterEndingTest.java` (B1.4.3) — the
+  lifecycle and the rule together: repeat-pair eligibility, refusal while paired or dead, a same-boundary
+  death that cannot re-pair in its own window but can at the next annual boundary, a migrated schema-23
+  widow whose undated end stays undated, and a 120-year restart compared document-for-document.
+* `simulation/src/performanceTest/.../MeasurePairingRateTest.java` — the calibration sweep of §11,
+  re-run as §20's re-validation with the lifecycle registered.
+* `simulation/src/performanceTest/.../MeasurePairingPolicyCostTest.java` — §12 and §13, and §20's
+  lifecycle-shaped window and shared boundary.
 * `simulation/src/performanceTest/.../MeasurePairingContinuityTest.java` — §14, with a control arm running
-  the same seeds with no pairing rule, and `MeasurePairingCostTest` retained from B1.2 as the mechanism's
-  own record. `PairingResearch.java` (B1.1's harness-only hypothesis) is **deleted**: the policy is the
-  rule now, and a second copy of it would be the A4.6 composition-drift defect with a different name.
+  the same seeds with no pairing rule, now on the B1.4.2 lifecycle, and `MeasurePairingCostTest` retained
+  from B1.2 as the mechanism's own record. `PairingResearch.java` (B1.1's harness-only hypothesis) is
+  **deleted**: the policy is the rule now, and a second copy of it would be the A4.6 composition-drift
+  defect with a different name.
 
 **No schema change.** `canonicalSpouse` already persists, no new field was added, and no migration was
 registered — which is asserted by the suite rather than claimed here.
@@ -464,14 +478,92 @@ registered — which is asserted by the suite rather than claimed here.
 ## 19. Open questions this record deliberately leaves
 
 1. **Relationship lifecycle** (B1.4): whether a pair can end, whether a widow may pair again, and whether
-   any of it is a fact.
+   any of it is a fact. **Answered**: the end is [ADR-0054](0054-relationship-lifecycle.md)'s state, built
+   by B1.4.2, and the answer to the second half is §20 below — a widow pairs again through this same rule
+   and rate, and there is still no relationship fact.
 2. **Co-residence** (B2): the rule that moves people under one roof, which §14 shows is what actually
-   gates reproduction.
+   gates reproduction. Still open and still B2's; §20 re-measures it.
 3. **The rate under pressure**: 5% is a baseline to be modified by the social conditions Campaign C adds,
-   not a target to be preserved.
+   not a target to be preserved. §20 re-confirms it as the baseline, and names the same reopen trigger.
 4. **Pair identity beyond one pair per life**: §9's address depends on one-pair-a-life semantics and stops
-   being available the moment a person may pair twice.
+   being available the moment a person may pair twice. **Answered in the form it was asked**: a person may
+   now hold several pairs in a life, and the address survives because a person still forms at most one pair
+   per boundary, so `(boundary, lower id)` still names each decision once ([ADR-0054](0054-relationship-lifecycle.md) §10).
 5. **The annual boundary's three publications** (§13): a unified `Person` mutation batch is the named fix
    ADR-0044 §12.1 asked for, and this slice left it where it was. It is not a prerequisite for B1.4, and it
    becomes one only when a world reaches a size where a stall of this size, once every five real days,
-   matters.
+   matters. §20 re-measures the boundary on a lifecycle-shaped world and leaves it where it was.
+
+## 20. B1.4.3: the rate, re-validated on a world where a pair can end
+
+**The question, and the answer.** B1.3 selected 50 in 1,000 against a world in which nothing removed a
+canonical spouse link: a survivor kept a link to a dead partner and was **permanently unavailable**, so the
+candidate pool shrank with every death (§15 measured the stranding). B1.4.2 then built the transition — a
+death clears the link and archives one `EndedPair` inside the death's own commit — and the widowed return to
+this rule's pool through the rule as written. **Is 50 still the right baseline? Yes: re-measured on the
+production lifecycle, it is, and no production code changed in this slice.**
+
+**How it was re-run.** `MeasurePairingRateTest`, the instrument that selected the rate, now drives the
+registered composition — the founding policy's hundred founders, household consumption, the rule at the
+production subsystem's own order and cadence **with the hazard stated rather than copied**, Fertility V1,
+Mortality V1 and the lifecycle — at the same three candidates, three deterministic seeds, 150 annual
+boundaries each. One pair episode is one current link or one ended record; every person's lifetime pair
+count is asserted at every boundary to be the ended records about them plus their current pair, and the
+run fails on a mismatch, a same-boundary end-and-reform, a stale link or a relationship fact.
+
+**The candidates at year 100, seed 1** (three seeds in the harness output; the shape is the same in all):
+
+| rate | living | current pairs | ended | episodes ever | rule-formed | descendant current | people 2+ | max lifetime | repeat median |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 20/1,000 | 10 | 1 | 47 | 48 | 31 | **1** | 3 | 2 | 12.0 y |
+| **50/1,000** | **23** | **6** | **91** | **97** | **80** | **6** | **25** | **3** | **5.0 y** |
+| 100/1,000 | 32 | 9 | 120 | 129 | 112 | 9 | 46 | **6** | 5.0 y |
+
+**Why 50 and not 20 or 100.**
+
+- **2% still fails the criterion §11 named.** By year 100 a single live pair remains in one seed and none
+  in the other two; that one remaining pair happens to be descendant-descendant, and the other two seeds
+  hold no descendant pair at all. One pair in one seed is not continuity, and its century still ends at
+  the cliff.
+- **5% is still the lowest candidate that keeps descendant pairs alive to year 100**: 6 / 1 / 3 current
+  pairs whose partners were both born after the world began, and 51 / 28 / 49 descendant-descendant
+  episodes ever formed across the three seeds. The pool is now genuinely reusable — 25 / 14 / 30 people
+  ever hold a second-or-later pair — and the maximum remains **three** lifetime pairs.
+- **10% is larger in every column and shows the first pathological shape**: one seed reaches a **sixth**
+  lifetime pair and 46 of its 258 identities hold two or more. It is not selected for the same reason as
+  in §11 — it wins figures the criterion does not ask about.
+- **The population curve is essentially B1.3's**, which is the "corrected availability, not a retune"
+  reading: seed 1 living at 25 / 50 / 75 / 100 years is 149 / 151 / 92 / 23 against B1.3's 150 / 151 / 92 /
+  23 (§14), a difference of one person at year 25. What moved is the number of **episodes** — 97 ever
+  formed, 80 of them by this rule, where the same seed's century formed 63 pairs under the old ontology —
+  because a freed survivor can be paired again.
+- **Nothing about repeat pairing is special-cased.** A second pair uses the same predicate and the same
+  addressed draw as a first; its waits are the rule's own outcome, not a cooldown's. At 50/1,000 a survivor
+  re-pairs within 3 years in 37 / 21 / 17% of cases and within 5 years in 56 / 43 / 40%, median 5.0 / 8.0 /
+  6.5 years — slow enough to be room for a future modifier. First pair waits are the same character: within
+  5 years in 23–30% of cases, median 9–15 years.
+- **No equilibrium is claimed and none is shown.** Every rate peaks mid-century and empties by year 150 in
+  a closed world, exactly as Campaign A's mortality alone would leave it.
+- **The household limitation is unchanged and now quantified per rate**: at year 100, current pairs sharing
+  a household are 2 / 1 / 1 of 6 / 1 / 3 and Fertility-V1-eligible pairs are 0 / 0 / 0 (at year 75, 1 / 1 / 0
+  and 1 / 1 / 0). Co-residence is B2's, and **no rate was raised to compensate for it**.
+- **A control arm** runs the same world, clock and lifecycle with the pairing rule left out: one living
+  person at year 100 and no current pair after year 75, which is Campaign A's cliff with the ended store
+  accumulating on the way down.
+
+**Target scale, and the delta.** `MeasurePairingPolicyCostTest` re-ran one annual window on a
+lifecycle-shaped million-identity state — every second current pair of the fixture archived as an undated
+record, which leaves 300,000 eligible people of whom 95,322 carry ended history. The window cost **538 ms
+and 624 ms in two recorded runs** (202 MiB both times), committing 6,620 pairs from 133,333 candidates;
+the static fixture measured **701 ms and 626 ms (194 MiB)** with 4,648 commits **in the same runs**, so
+the lifecycle changes the pool and the commit batch without changing the window's envelope — the shaped
+window is not the slower of the two in either run. The shared boundary with all three rules was
+**1,524–1,637 ms** on the shaped state against **1,331–1,345 ms** on the static reader of the same runs —
+the accepted debt, roughly 0.2–0.3 s larger because the pool and the batch are larger, and still the same
+shape. Eligibility never reads the ended store: the store is a load and memory cost (~72 B/record,
+B1.4.2's measurement), not a per-window tax.
+
+**What would reopen it.** The same thing §11 named: a real modifier (Campaign C's scarcity, crowding,
+culture or health) that can only reduce a formation rate, or a measured failure of one of the criteria
+above. The constant, the cadence, the pool, the matcher, the kinship rule, the draw address and the
+subsystem order are exactly B1.3's.

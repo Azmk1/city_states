@@ -3378,8 +3378,8 @@ addressed by the boundary and the pair, so a pair the real rule already consider
 the *same* verdict — what the projection adds is what the enlarged pool actually changes, and its
 effective rate is **not** the 5% hazard applied to a bigger pool. **The real century needs the ends
 committed, which B1.4.2 did** — its simulated century is
-[below](#measured-what-both-steps-that-end-a-pair-cost) — and the rate that century re-validates is
-B1.4.3's.
+[below](#measured-what-both-steps-that-end-a-pair-cost) — and the rate that century was to re-validate
+was B1.4.3's, which re-ran it and **kept it** ([ADR-0053](adr/0053-pairing-v1-policy.md) §20).
 
 ### Two methodology findings, recorded because they changed the work
 
@@ -3463,6 +3463,63 @@ relationship facts**. People do pair twice in these centuries rather than merely
 4 are on a second pair at year 75. The end column and the population column both
 moved once the widowed stopped being locked out, which is why the rate is re-validated by `B1.4.3`
 rather than re-tuned here.
+
+## Measured: the rate re-validated on a lifecycle world (B1.4.3)
+
+`MeasurePairingRateTest` now runs the three calibration candidates on the **schema-24 production
+lifecycle** — the registered composition with the pairing rule's own order and cadence at a stated
+hazard, Fertility V1, Mortality V1, and a death that clears the link and archives one ended record —
+three seeds, 150 annual boundaries. Every boundary asserts the lifetime-pair identity (`ended pairs
+about a person + their current link = their lifetime pairs`), zero same-boundary end-and-reform, zero
+stale links and zero relationship facts, and two identical runs are compared row-for-row and
+summary-for-summary.
+
+**Year 100 at the three candidates, seed 1** (the other seeds are in the harness output and in
+[ADR-0053](adr/0053-pairing-v1-policy.md) §20):
+
+| rate | living | current pairs | ended records | episodes ever | rule-formed | descendant current | max lifetime |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 20/1,000 | 10 | 1 | 47 | 48 | 31 | 1 | 2 |
+| **50/1,000** | **23** | **6** | **91** | **97** | **80** | **6** | **3** |
+| 100/1,000 | 32 | 9 | 120 | 129 | 112 | 9 | **6** |
+
+The rate is kept, and the reason is not a figure: 2% leaves one live pair in one seed and none in the
+other two, 5% keeps descendant-descendant pairs current at year 100 in **every** seed, and 10% is larger
+everywhere and reaches a sixth lifetime pair in one seed. The population is essentially B1.3's — seed 1
+living at 25 / 50 / 75 / 100 years is 149 / 151 / 92 / 23 against 150 / 151 / 92 / 23 — so what the
+lifecycle moved is **episodes** (97 ever formed, 80 by this rule, against the 63 B1.3's same seed
+formed), not a demographic re-tune. Repeat pairing is not a mechanism: a survivor re-pairs within 3 years
+in 37 / 21 / 17% of cases and within 5 years in 56 / 43 / 40%, median 5–8 years, against first-pair
+medians of 9–15 years — waits the same 5% draw produces. The control (the rule left out, the lifecycle
+still running) reaches one living person at year 100 with its last current pair gone by year 75.
+
+**Ended-store growth, at the same checkpoints.** By the end of the 150-year horizon the store holds
+**97 / 72 / 99 records** at 5% — 0.404 / 0.346 / 0.436 per remaining identity — and 131 / 117 / 148 at
+10%; at year 100 the counts are 91 / 70 / 96 and 120 / 105 / 131. At B1.4.2's recorded
+68.9–72.4 B per runtime record that is roughly 7–11 KiB per century at these sizes; the cost is linear
+in ends and paid at load, which is
+[measured above](#measured-what-both-steps-that-end-a-pair-cost). No compaction policy is invented:
+ended relationships are canonical truth.
+
+**The lifecycle-shaped target-scale window.** `MeasurePairingPolicyCostTest` adds one run on a
+million-identity state shaped like a migrated world — every second current pair archived as one undated
+record, so its endpoints are unpaired and eligible with ended history:
+
+| state (1,000,000 identities) | visited | eligible | of those with ended history | candidates | commits | window | allocated |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| static fixture (B1.3's shape) | 800,000 | 200,000 | 0 | 93,334 | 4,648 | 626.5–701.3 ms | 194.4 MiB |
+| **lifecycle-shaped** | 800,000 | **300,000** | **95,322** | 133,333 | 6,620 | **538.2–624.0 ms** | 202.1 MiB |
+
+The shaped state is *larger* in the pool and the commit batch and **not slower** in either recorded run,
+so the lifecycle changes the envelope's inputs without changing its shape: the window is still bounded by
+one scan, one eligibility filter and one canonical rebuild. Eligibility reads the current link and never
+the ended store — the store's cost is load and memory, not a per-window tax. The shared annual boundary
+with all three rules was **1,524–1,637 ms** on the shaped state against **1,331–1,345 ms** for the static
+all-three row in the same runs (a separate timeline test on the static fixture reads 1,802 ms in the
+second run and 1,382 ms in the first, which is the instrument's own documented instability, not a
+lifecycle effect). The crossing remains the same accepted debt
+[ADR-0044](adr/0044-mortality-v1-research.md) §12.1 owns, roughly 0.2–0.3 s larger because the pool and
+the batch are, and nothing was optimized here.
 
 ## What we know is fast, and why
 

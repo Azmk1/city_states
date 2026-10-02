@@ -8,7 +8,9 @@ one, because it decided nothing this record had not already decided and differed
 narrow, stated ways (the document-level rules that make the two states mutually exclusive, the shape the
 death batch returns, and the measured cost of a record the store *owns*). Reference calibration —
 whether the 50-in-1,000 hazard is still the right rate now that the widowed return to the candidate pool
-— is **B1.4.3**, and nothing here may be read as having settled it.
+— was **B1.4.3**, and it kept the hazard: the re-validation on a lifecycle world is
+[ADR-0053 §20](0053-pairing-v1-policy.md#20-b143-the-rate-re-validated-on-a-world-where-a-pair-can-end),
+and this record's ["What B1.4.3 owns"](#what-b143-owns-explicitly) is answered there.
 
 ## 1. Why this exists
 
@@ -352,7 +354,8 @@ Two slices, not five, and the second is earned by a measurement rather than by t
   century with the lifecycle registered, reports pairs *per lifetime* and the episode distribution (which
   is degenerate today — at most one ended record per person — and stops being so the moment a second pair
   exists), and states honestly whether the rate still satisfies its own criterion. It is where
-  "population growth" is explicitly *not* the criterion, again.
+  "population growth" is explicitly *not* the criterion, again. **Delivered**: the rate was kept, and the
+  evidence is [ADR-0053 §20](0053-pairing-v1-policy.md#20-b143-the-rate-re-validated-on-a-world-where-a-pair-can-end).
 
 Not created: a representation slice, a batching slice and a history slice. The batching question is one
 staged record inside a publication that already happens (§9); the history question has no reader (§13).
@@ -421,6 +424,14 @@ staged record inside a publication that already happens (§9); the history quest
 ### What B1.4.3 owns, explicitly
 
 Whether 50-in-1,000 is still the right hazard, and whether a survivor should face any delay at all. Nothing in this slice re-tunes it: the rate, the cadence, the settlement pool, the matcher, the four-generation kinship check, the draw's address and the subsystem order are byte-for-byte what B1.3 froze. The drawn address `(boundary, lower id)` stays valid for the same reason §15 gives — pairing runs before mortality, so a pair ended at one boundary cannot make its survivor eligible at that same boundary — and the century above shows the consequence rather than predicting it. Co-residence is still untouched and still B2's: newly formed pairs still span households, and nothing here moves anybody.
+
+**Answered by B1.4.3**, and answered "no change" on both halves: the hazard stays 50-in-1,000 and a
+survivor gets **no delay** — the same predicate and the same addressed draw as a first pair, with the
+repeat waits the rule happens to produce (median 5–8 years) recorded as an outcome rather than a
+mechanism. The sweep re-ran 20 / 50 / 100 per thousand on the registered composition for 150 annual
+boundaries and three seeds, **no rate was raised to compensate for co-residence**, and the full evidence —
+candidates, lifetime-pair distribution, waits, descendant continuity, the household limitation and the
+target-scale window — is [ADR-0053 §20](0053-pairing-v1-policy.md#20-b143-the-rate-re-validated-on-a-world-where-a-pair-can-end).
 
 ## Consequences
 

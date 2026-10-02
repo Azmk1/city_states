@@ -5,12 +5,20 @@ import com.citystates.simulation.SimulationRandom;
 import com.citystates.simulation.SimulationTime;
 import com.citystates.simulation.Subsystem;
 import com.citystates.simulation.WorldSimulation;
+import com.citystates.simulation.building.Buildings;
+import com.citystates.simulation.data.SimulationData;
 import com.citystates.simulation.demography.FertilitySubsystem;
 import com.citystates.simulation.demography.MortalitySubsystem;
+import com.citystates.simulation.history.WorldHistory;
+import com.citystates.simulation.household.Households;
 import com.citystates.simulation.person.Persons.PairFormation;
+import com.citystates.simulation.settlement.Settlements;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -362,6 +370,152 @@ class MeasurePairingPolicyCostTest {
                         + " demographic ones, pairing appends none by design, and the boundary is a whole-tick"
                         + " stall that a server thread pays once every twelve windows — so its worst case and"
                         + " its amortised cost over the twelve are both reported rather than one of them.%n%n");
+    }
+
+    /**
+     * B1.4.3: the annual window and the shared boundary on a world that <b>has ended pairs</b>.
+     *
+     * <p>The fixture is the identity-scale demographic one with every second current pair converted
+     * into an ended record: the link is cleared and one <b>undated</b> {@code EndedPair} is appended,
+     * exactly the shape the schema 23 → 24 migration writes. That leaves the converted endpoints
+     * living, unpaired and eligible <i>with relationship history</i> — the candidate pool the
+     * lifecycle added — which is the state this slice's target-scale number has to be read on. The
+     * ratio is a synthetic lifecycle-shaped state rather than a century replica, and it is stated
+     * here rather than implied.
+     *
+     * <p>What must <b>not</b> move is the shape of the cost: eligibility does not read the ended
+     * store, so the window is expected to stay linear in the living and the ended store to be a load
+     * cost rather than a per-window one. The rows report what actually happened, including how many
+     * of the eligible pool carried ended history.
+     */
+    @Test
+    void oneAnnualWindowAndOneSharedBoundaryOnAWorldWithEndedPairs() {
+        System.out.printf(Locale.ROOT,
+                "%n=== B1.4.3: the rule on a world whose ended pairs put people back in the pool ===%n"
+                        + "the identity-scale demographic fixture with every second current pair archived as"
+                        + " one undated ended record (the migration's shape), so its endpoints are unpaired"
+                        + " and eligible with ended history. \\\"e-hist\\\" is how many of the eligible pool"
+                        + " carry an ended record. One annual window of the production rule, warm and"
+                        + " then measured on two copies, and then one whole annual boundary with all three"
+                        + " demographic rules registered.%n%n");
+        System.out.printf(Locale.ROOT, "%10s %9s %8s %6s %7s %7s %7s %7s %10s %10s %11s%n",
+                "identities", "visited", "eligible", "e-hist", "cand", "draw", "commit", "refuse",
+                "window ms", "alloc MiB", "ended recs");
+
+        for (int size : SIZES) {
+            IdentityScaleFixture.Lists lists = IdentityScaleFixture.demographic(size, ANCHOR);
+            ShapedWorld shaped = shapedWorld(lists, size);
+
+            // A discarded window on a second copy, exactly as the static fixture's row is warmed: a
+            // rule's first boundary at a million identities is a measurement of compilation too.
+            PairingSubsystem.Evaluation warm = PairingSubsystem.evaluate(
+                    shapedWorld(IdentityScaleFixture.demographic(size, ANCHOR), size).persons(),
+                    new SimulationRandom(SEED), ANCHOR);
+
+            long before = allocatedBytes();
+            long start = System.nanoTime();
+            PairingSubsystem.Evaluation evaluation =
+                    PairingSubsystem.evaluate(shaped.persons(), new SimulationRandom(SEED), ANCHOR);
+            long windowNanos = System.nanoTime() - start;
+            long allocated = allocatedBytes() - before;
+
+            long eligibleWithHistory = 0L;
+            for (Person person : shaped.persons().all()) {
+                if (shaped.endedEndpoints().contains(person.id().value())
+                        && PairingV1Policy.available(person, shaped.persons(), ANCHOR)) {
+                    eligibleWithHistory++;
+                }
+            }
+
+            if (warm.visited() != evaluation.visited() || warm.eligible() != evaluation.eligible()
+                    || warm.candidates() != evaluation.candidates()
+                    || warm.draws() != evaluation.draws()) {
+                throw new AssertionError("the same window on the same fixture reported two different"
+                        + " worlds with ended pairs in it");
+            }
+            if (evaluation.candidates() == 0) {
+                throw new AssertionError("the shaped fixture has nobody the rule could pair at " + size);
+            }
+            if (eligibleWithHistory == 0L) {
+                throw new AssertionError("the shaped fixture has no eligible person with ended history"
+                        + " at " + size + ", so it is not measuring the state the lifecycle added");
+            }
+
+            System.out.printf(Locale.ROOT, "%10d %9d %8d %6d %7d %7d %7d %7d %10.1f %10.1f %11d%n",
+                    size, evaluation.visited(), evaluation.eligible(), eligibleWithHistory,
+                    evaluation.candidates(), evaluation.draws(), evaluation.committed(),
+                    evaluation.refused(), windowNanos / 1e6, allocated / (1024.0 * 1024.0),
+                    shaped.endedRecords());
+            if (evaluation.candidates() * 2 > evaluation.eligible()) {
+                throw new AssertionError("an endpoint was consumed twice at " + size);
+            }
+        }
+
+        System.out.printf(Locale.ROOT,
+                "%nThe shared boundary, the same shaped state, all three rules, at a million identities:%n");
+        System.out.printf(Locale.ROOT, "%46s %14s %12s %11s%n", "row", "tick", "boundary ms",
+                "fact added");
+        IdentityScaleFixture.Lists lists = IdentityScaleFixture.demographic(1_000_000, ANCHOR);
+        ShapedWorld shaped = shapedWorld(lists, 1_000_000);
+        SimulationContext context = new SimulationContext(SimulationTime.of(ANCHOR - 1L),
+                IdentityScaleFixture.NO_WORLD, shaped.settlements(), shaped.history(),
+                new SimulationRandom(SEED), shaped.persons(), shaped.buildings(), shaped.households(),
+                shaped.endedPairs());
+        WorldSimulation simulation = new WorldSimulation(context, List.of(new PairingSubsystem(),
+                new FertilitySubsystem(), new MortalitySubsystem()));
+        time(simulation, "pairing + fertility + mortality (cold, discarded)",
+                ANCHOR + PairingV1Policy.EVALUATION_WINDOW_TICKS);
+        long annual = time(simulation, "pairing + fertility + mortality",
+                ANCHOR + 2L * PairingV1Policy.EVALUATION_WINDOW_TICKS);
+        System.out.printf(Locale.ROOT,
+                "%nThe boundary includes the canonically rebuilt world that now carries%n"
+                        + "%d ended records, and it costs %.0f ms; the rule's own window on this state is%n"
+                        + "the shaped row above, so the lifecycle's target-scale effect is the ended store's%n"
+                        + "load and memory cost, not a per-window tax: eligibility reads the current link and%n"
+                        + "never the store.%n%n",
+                shaped.endedRecords(), annual / 1e6);
+    }
+
+    /** One shaped world: the fixture's people, every second pair archived as one undated record. */
+    private static ShapedWorld shapedWorld(IdentityScaleFixture.Lists lists, int size) {
+        List<Person> people = new ArrayList<>(lists.people());
+        List<EndedPair> ended = new ArrayList<>();
+        Set<Long> endedEndpoints = new LinkedHashSet<>();
+        int owners = 0;
+        for (int index = 0; index < people.size(); index++) {
+            Person person = people.get(index);
+            Optional<PersonId> spouse = person.canonicalSpouse();
+            if (spouse.isEmpty() || !person.alive()) {
+                continue;
+            }
+            if (person.id().value() > spouse.orElseThrow().value()) {
+                continue;
+            }
+            if (owners++ % 2 != 0) {
+                continue;
+            }
+            people.set(index, person.withoutCurrentPair());
+            ended.add(new EndedPair(person.id(), spouse.orElseThrow(), Optional.empty()));
+            endedEndpoints.add(person.id().value());
+            endedEndpoints.add(spouse.orElseThrow().value());
+        }
+        SimulationData document = new SimulationData(SimulationData.CURRENT_VERSION, ANCHOR,
+                IdentityScaleFixture.SEED, lists.settlements(), people, lists.buildings(),
+                lists.households(), lists.history(), ended);
+        return new ShapedWorld(Settlements.restore(document.settlements()),
+                Persons.restore(document.people()), Buildings.restore(document.buildings()),
+                Households.restore(document.households()), WorldHistory.restore(document.history()),
+                EndedPairs.restore(document.endedPairs()), endedEndpoints);
+    }
+
+    /** The shaped world's restored collections, so a context can hold the ended store too. */
+    private record ShapedWorld(Settlements settlements, Persons persons, Buildings buildings,
+            Households households, WorldHistory history, EndedPairs endedPairs,
+            Set<Long> endedEndpoints) {
+
+        int endedRecords() {
+            return endedPairs.size();
+        }
     }
 
     /** One tick across {@code boundary}, on its own fixture, on a discarded one before it. */

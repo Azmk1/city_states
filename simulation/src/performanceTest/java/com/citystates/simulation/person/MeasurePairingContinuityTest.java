@@ -84,9 +84,11 @@ class MeasurePairingContinuityTest {
     @Test
     void aRegisteredPairingRuleRestoresSecondGenerationPairsInAFoundedWorld() {
         System.out.printf(Locale.ROOT,
-                "%n=== B1.3: a century of a founded world on the production composition ===%n"
-                        + "the founding policy's 100 dated founders, the three Campaign A rules, and the"
-                        + " registered PairingSubsystem on its annual boundary. \\\"live/desc\\\" counts"
+                "%n=== B1.4.3: a century of a founded world on the production composition, with the"
+                        + " lifecycle registered ===%n"
+                        + "the founding policy's 100 dated founders, the three Campaign A rules, the"
+                        + " registered PairingSubsystem on its annual boundary, and the B1.4.2 lifecycle"
+                        + " (a death clears the link and archives one ended record). \\\"live/desc\\\" counts"
                         + " pairs in which both partners are living, and of those, pairs whose partners"
                         + " were both born after the world began; \\\"fert/co\\\" counts pairs fertility"
                         + " V1 can conceive for and pairs sharing a household; \\\"fco\\\" counts the pairs"
@@ -111,10 +113,10 @@ class MeasurePairingContinuityTest {
         runCentury(1L, false);
 
         System.out.printf(Locale.ROOT,
-                "%nRead honestly:%n"
-                        + "  The cliff moves. Without a pairing rule the control reaches the same two"
-                        + " living people at year 100 Campaign A recorded, with no pair left at all;"
-                        + " with the rule every seed ends the century holding living pairs whose"
+                "%nRead honestly, with the B1.4.2 lifecycle now in both runs:%n"
+                        + "  The cliff moves. Without a pairing rule the control reaches the one living"
+                        + " person at year 100 Campaign A recorded, with its last current pair gone by"
+                        + " year 75; with the rule every seed ends the century holding living pairs whose"
                         + " partners were both born after the world began, so descendants pair and"
                         + " descendants reproduce.%n"
                         + "  No equilibrium is claimed and none is shown. Every run peaks in the middle"
@@ -125,13 +127,16 @@ class MeasurePairingContinuityTest {
                         + " this rule moves nobody and the second-generation pairs it forms are"
                         + " cross-household. Relationship continuity is what this slice restores;"
                         + " co-residential continuity is B2.%n"
-                        + "  The widowed column is the ontology's own cost and it grows: a survivor"
-                        + " still carries the canonical link to a dead partner, so they are permanently"
-                        + " unavailable to this rule. That is B1.4's question and it is visible here"
-                        + " rather than hidden.%n"
+                        + "  The widowed now return to the pool, which is B1.4.2's change and not this"
+                        + " harness's. \\\"widows\\\" counts living people whose pair ended and who hold"
+                        + " no current link, and \\\"unpair\\\" counts those of them this rule could pair"
+                        + " at the boundary. The old ontology stranded them permanently; the "
+                        + "\\\"stale\\\" column asserts that a living person never holds a link to a dead"
+                        + " partner, and the century at 50/1000 now contains second pairs through the"
+                        + " same rule at the same rate (B1.4.3 re-validated that rate and kept it).%n"
                         + "  Nobody wrote a fact. \\\"pair-facts\\\" is checked to be zero at every"
                         + " boundary: no PairFormed, no Marriage and no RelationshipStarted exists in"
-                        + " this model, deliberately, and B1.4 owns whether one ever should.%n%n");
+                        + " this model, deliberately.%n%n");
     }
 
     /** One century of one founded world, pairing registered or not, reporting the years. */
@@ -141,7 +146,7 @@ class MeasurePairingContinuityTest {
         // The founding policy's own initial pairs, by the lower id that carries each link. Anything
         // outside this set was formed by the pairing rule, which is why the column can separate the
         // pairs the founding policy made from the pairs a rule made.
-        Set<Long> foundingPairs = canonicalLowerIds(world);
+        Set<String> foundingPairs = canonicalKeys(world);
         long formed = 0L;
         int nextReport = 0;
         for (int window = 0; window <= CENTURY; window++) {
@@ -165,7 +170,7 @@ class MeasurePairingContinuityTest {
      * @return the pairs this rule has formed by this boundary, counting the ones whose partners have
      *     since died: a canonical link is never erased, so it is the century's running total
      */
-    private static long report(WorldSimulation world, long epoch, int year, Set<Long> foundingPairs) {
+    private static long report(WorldSimulation world, long epoch, int year, Set<String> foundingPairs) {
         long living = 0L;
         long livePairs = 0L;
         long descendantPairs = 0L;
@@ -174,6 +179,7 @@ class MeasurePairingContinuityTest {
         long fertileAble = 0L;
         long widowed = 0L;
         long unpairedEligible = 0L;
+        long stale = 0L;
         for (Person person : world.persons().all()) {
             if (!person.alive()) {
                 continue;
@@ -184,11 +190,17 @@ class MeasurePairingContinuityTest {
                 if (PairingV1Policy.available(person, world.persons(), world.tickCount())) {
                     unpairedEligible++;
                 }
+                // A pair that ended leaves no current link, so this is the corrected meaning the
+                // B1.4.2 lifecycle made possible: a living person whose pair is over and who has no
+                // current one. Under the old ontology this column counted stale links instead.
+                if (!world.endedPairsOf(person.id()).isEmpty()) {
+                    widowed++;
+                }
                 continue;
             }
             if (world.persons().find(spouse.orElseThrow()).map(partner -> !partner.alive())
                     .orElse(true)) {
-                widowed++;
+                stale++;
                 continue;
             }
             if (spouse.orElseThrow().value() < person.id().value()) {
@@ -202,40 +214,58 @@ class MeasurePairingContinuityTest {
             Optional<HouseholdId> mine = world.households().householdOf(person.id()).map(Household::id);
             Optional<HouseholdId> theirs = world.households().householdOf(partner.id())
                     .map(Household::id);
-            boolean together = mine.isPresent() && mine.equals(theirs);
-            if (together) {
-                coResident++;
-                // The loop is on the lower endpoint here, because the higher one was skipped above, so
-                // this person's own id is the pair's canonical id — the same thing `foundingPairs` holds.
-                if (!foundingPairs.contains(person.id().value())) {
-                    formedCoResident++;
-                }
-            }
+            boolean together = mine.isPresent() && mine.equals(theirs);                        if (together) {
+                            coResident++;
+                            if (!foundingPairs.contains(key(person.id(), spouse.orElseThrow()))) {
+                                formedCoResident++;
+                            }
+                        }
             if (FertilityV1Policy.whyNotEligible(world.tickCount(), person, partner,
                     together ? mine : Optional.empty(), OptionalLong.empty()).isEmpty()) {
                 fertileAble++;
             }
         }
-        Set<Long> allPairs = canonicalLowerIds(world);
-        long formed = allPairs.stream().filter(lower -> !foundingPairs.contains(lower)).count();
+        // Every episode this rule has formed, ended ones included: a pair's identity is its two
+        // endpoints, so the founding set is compared by key rather than by the lower id alone — the
+        // survivor of a founding pair may hold a later pair on the same id.
+        long formed = 0L;
+        for (Person person : world.persons().all()) {
+            Optional<PersonId> current = person.canonicalSpouse();
+            if (current.isPresent() && !foundingPairs.contains(key(person.id(), current.orElseThrow()))) {
+                formed++;
+            }
+        }
+        for (EndedPair record : world.endedPairs()) {
+            if (!foundingPairs.contains(key(record.first(), record.second()))) {
+                formed++;
+            }
+        }
+        Set<String> allPairs = canonicalKeys(world);
         System.out.printf(Locale.ROOT,
                 "%5d %8d %10d %7d %7d %7d %8d %6d %8d %7d %7d %6d %8d %8d %8d %10d%n",
                 year, living, world.persons().size(), facts(world, PersonBorn.class),
                 facts(world, PersonDied.class), allPairs.size(), livePairs, descendantPairs, formed,
-                fertileAble, coResident, formedCoResident, widowed, unpairedEligible,
+                fertileAble, coResident, formedCoResident,                widowed, unpairedEligible,
                 world.history().size(), relationshipFacts(world));
+        if (stale != 0L) {
+            throw new AssertionError("a living person holds a canonical link to a dead partner at "
+                    + year + ": the death commit should have cleared it");
+        }
         return formed;
     }
 
-    /** The lower id of every canonical link the world holds, which is one per pair. */
-    private static Set<Long> canonicalLowerIds(WorldSimulation world) {
-        Set<Long> lowerIds = new LinkedHashSet<>();
+    /** The canonical key of every link the world holds, which is one per current pair. */
+    private static Set<String> canonicalKeys(WorldSimulation world) {
+        Set<String> keys = new LinkedHashSet<>();
         for (Person person : world.persons().all()) {
-            if (person.canonicalSpouse().isPresent()) {
-                lowerIds.add(person.id().value());
-            }
+            person.canonicalSpouse().ifPresent(spouse -> keys.add(key(person.id(), spouse)));
         }
-        return lowerIds;
+        return keys;
+    }
+
+    private static String key(PersonId first, PersonId second) {
+        return first.value() < second.value() ? first.value() + ":" + second.value()
+                : second.value() + ":" + first.value();
     }
 
     /** Every historical fact that is about a relationship. There is no such type, so this is zero. */
